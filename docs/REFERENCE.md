@@ -196,8 +196,9 @@ when that button is clicked. On Windows neither the app nor its backend opens a 
   (`/api/pcm`).
 - **Map**: every entity of the game's map files, 2,628,003 in 157,050 map files of 1.0.2.1, each a point at its
   position, coloured by its file's layer (hd, lod, slod or other; each can be switched off). **2D** looks from above:
-  drag to move, wheel to zoom, and a click on an entity shows its archetype, layer and position, and **Open its map
-  file** shows that file's XML. **Jump to map file** accepts a full archive path or filename fragment; choose a match to
+  drag to move, wheel to zoom, and a click on an entity shows its archetype, layer and position, highlights its point,
+  and **Center on entity** recentres the active camera on it; **Open its map file** shows that file's XML. **Jump to map
+  file** accepts a full archive path or filename fragment; choose a match to
   enable its layer, isolate that file's entities and fit the view to its bounds. **Show all** returns to the whole map.
   **Jump to coordinates** accepts game-world `X, Y` or `X, Y, Z`, separated by commas or spaces; omitted Z defaults
   to zero. It centres the 2D or 3D camera on that position, clears file isolation and enables all four layers. Pan or
