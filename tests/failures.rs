@@ -28,6 +28,7 @@ fn every_command_fails_with_one_error_line_and_exit_code_1() {
     let (rpf, entry, file) = (format!("{missing}/x.rpf"), format!("{missing}/x.rpf/a.txt"), s(&d.join("missing.txt")));
     let out = s(&d.join("out"));
     let cases: Vec<Vec<&str>> = vec![
+        vec!["profile", "inspect", &file],
         vec!["info", &rpf],
         vec!["ls", &rpf],
         vec!["convert", &rpf],
