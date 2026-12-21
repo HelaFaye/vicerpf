@@ -47,6 +47,23 @@ a summary is one object. These give JSON:
   `kind`, `name`, `reading` and `source`.
 - `refs`, `search` and `texture` take `--json` too. Run one and read the fields.
 
+## Access-profile inspection
+
+`vicerpf profile inspect <access.json>` validates a version 1
+`repack.upload/access-profile` sidecar and prints a sanitized summary. It needs no game folder,
+executable, decryption key or name list. Add `--json` for one machine-readable summary object.
+
+The inspection reports source/range counts, exact versus approximate versus address-only provenance,
+collector completeness, and DirectStorage file/memory counters. It does not print source paths, raw
+addresses or offsets. It does not open archives, map source ranges to entries, generate a repack or
+prefetch plan, or modify any file.
+
+Mapping is deliberately not inferred from a filename. The current OpenEra/SixEra exporter leaves source
+sizes and SHA-256 fingerprints unknown, and a consumer must independently verify source identity against
+a local archive before mapping offsets. Even a profile with fingerprints is only inspected by this
+command; archive mapping remains a separate, explicit operation. CPU loads, GPU shader loads and ordinary
+file I/O are not observed by the current DirectStorage instrumentation.
+
 ## Without the name list
 
 Every command works without a name list. Entries it doesn't name show as their 64-bit hash (`common.rpf/fe9d2147482661cc`),
