@@ -314,6 +314,14 @@ impl MapView {
                 Some(t.t("No map files matched").to_string())
             } else if count == 1 {
                 None
+            } else if count > self.file_matches.len() {
+                Some(format!(
+                    "{} {} ({}; {})",
+                    count,
+                    t.t("matches"),
+                    format!("{} {}", t.t("showing the first"), self.file_matches.len()),
+                    t.t("refine the search to see other matches"),
+                ))
             } else {
                 Some(format!("{} {}", count, t.t("matches; choose a file below")))
             };
