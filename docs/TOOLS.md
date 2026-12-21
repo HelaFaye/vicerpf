@@ -54,7 +54,11 @@ a summary is one object. These give JSON:
 executable, decryption key or name list. Add `--json` for one machine-readable summary object.
 
 The inspection reports source/range counts, exact versus approximate versus address-only provenance,
-collector completeness, and DirectStorage file/memory counters. It does not print source paths, raw
+collector completeness, and DirectStorage file/memory counters. Request counts are per touched 64 KiB
+bucket; exact file-byte buckets partition file-source bytes, while non-exact full-extent memory records
+can aggregate the same operation across several buckets. Their memory byte/request/duration fields may
+therefore exceed the run-level totals and are not unique-operation totals. The inspector validates those
+relationships without treating bucket aggregates as run totals. It does not print source paths, raw
 addresses or offsets. It does not open archives, map source ranges to entries, generate a repack or
 prefetch plan, or modify any file.
 
