@@ -172,6 +172,10 @@ jobs:
           persist-credentials: false
       - name: Check local publisher shell syntax
         run: bash -n belobug/scripts/publish-private-rpf-map-smoke.sh
+      - name: Run synthetic private-bundle self-test
+        run: |
+          pwsh --version
+          bash belobug/scripts/tests/rpf-map-smoke-selftest.sh
 
   private-bundle:
     name: Private GTA VI RPF/ZMAP smoke
