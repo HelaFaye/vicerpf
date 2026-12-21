@@ -316,6 +316,7 @@ fn validate(profile: &Value) -> Result<Summary> {
     let mut range_file_requests = 0_u64;
     let mut range_memory_requests = 0_u64;
     let mut range_file_bytes = 0_u64;
+    let mut exact_memory_bytes = 0_u64;
     let mut address_only_memory_requests = 0_u64;
 
     for range in ranges {
@@ -358,6 +359,7 @@ fn validate(profile: &Value) -> Result<Summary> {
 
         match precision {
             "exact" => {
+                exact_memory_bytes = checked_add(exact_memory_bytes, memory_bytes, "exact memory byte count")?;
                 let id = source_id.as_str().context("exact range source_id must be a string")?;
                 ensure!(source_ids.contains_key(id), "exact range references an unknown source_id");
                 let offset = offset.as_u64().context("exact range offset_bytes must be an unsigned integer")?;
@@ -435,6 +437,10 @@ fn validate(profile: &Value) -> Result<Summary> {
             "address-only bucket requests are fewer than the run total"
         );
     }
+    ensure!(
+        exact_memory_bytes <= summary.memory_bytes,
+        "exact memory range bytes exceed run-level memory bytes"
+    );
     ensure!(
         summary.unattributed_memory_requests <= summary.memory_requests,
         "unattributed memory requests exceed total memory requests"
@@ -670,6 +676,13 @@ mod tests {
         assert_eq!(summary.unattributed_memory_requests, 1);
         assert_eq!(summary.source_span_ranges, 1);
         assert_eq!(summary.address_only_ranges, 1);
+    }
+
+    #[test]
+    fn rejects_exact_memory_bytes_above_run_total() {
+        let mut value = profile();
+        value["totals"]["memory_bytes"] = json!(65_535);
+        assert!(validate(&value).is_err());
     }
 
     #[test]
