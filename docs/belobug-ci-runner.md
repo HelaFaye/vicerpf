@@ -56,9 +56,10 @@ gh workflow run belobug-validation.yml \
 ```
 
 Only tags with the `asset-bundle-gta6-map-smoke-` prefix are accepted for
-the proprietary-data job. The workflow is `workflow_dispatch` only: public
-fork pull requests and ordinary pushes to this public runner cannot access
-the Belobug secret or start the private-data test.
+the proprietary-data job. The private-source and private-bundle jobs run only
+on `workflow_dispatch`. The separate `pull_request` trigger runs only
+actionlint against the public workflow; it does not check out Belobug or use
+the secret. Public fork pull requests cannot start the private-data test.
 
 ## Runner billing
 
