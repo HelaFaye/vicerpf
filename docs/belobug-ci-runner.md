@@ -1,0 +1,67 @@
+# Belobug CI runner integration
+
+This public repository hosts the GitHub Actions workflow that validates the
+private `HelaFaye/Belobug-HUD-Audit-Handoff` source and its private RPF test
+bundles. Belobug intentionally contains **no GitHub Actions workflow files or
+CI jobs**.
+
+## Required repository secret
+
+Add a repository Actions secret in this repository:
+
+- Name: `BELOBUG_READ_TOKEN`
+- Value: a fine-grained personal access token owned by `HelaFaye`
+- Repository access: only `HelaFaye/Belobug-HUD-Audit-Handoff`
+- Repository permission: **Contents: read** (Metadata read is automatic)
+
+Do not grant Contents write, Actions write, Administration, or access to other
+private repositories. The same read-only credential is used for the private
+source checkout and private release download.
+
+The workflow uses `actions/checkout` with `persist-credentials: false`.
+The token is not supplied to Rust builds, test scripts, or the vicerpf parser.
+The private bundle is downloaded directly to the ephemeral Windows runner's
+`RUNNER_TEMP`; the ZIP, executable, archives, extracted resource and XML
+conversion are never uploaded as artifacts. Only the validator's sanitized
+summary and runner hardware metadata are retained.
+
+## Trigger a source-only validation
+
+From a checkout of the private Belobug repository, after pushing the commit:
+
+```bash
+SOURCE_SHA=$(git rev-parse HEAD)
+gh workflow run belobug-validation.yml \
+  --repo HelaFaye/vicerpf \
+  --ref main \
+  --field source_sha="$SOURCE_SHA"
+```
+
+The workflow accepts an exact 40-character commit SHA. It checks that the
+source repository is still private and that the commit exists before any
+build jobs start.
+
+## Trigger source validation plus the private bundle test
+
+The local Belobug publisher performs this dispatch automatically after both
+private release assets have been uploaded and the draft release is published.
+For a manual retry:
+
+```bash
+gh workflow run belobug-validation.yml \
+  --repo HelaFaye/vicerpf \
+  --ref main \
+  --field source_sha="$SOURCE_SHA" \
+  --field bundle_tag="asset-bundle-gta6-map-smoke-..."
+```
+
+Only tags with the `asset-bundle-gta6-map-smoke-` prefix are accepted for
+the proprietary-data job. The workflow is `workflow_dispatch` only: public
+fork pull requests and ordinary pushes to this public runner cannot access
+the Belobug secret or start the private-data test.
+
+## Runner billing
+
+Use standard GitHub-hosted runners such as `ubuntu-latest` and
+`windows-latest`. Standard GitHub-hosted runner usage in a public repository
+is free; do not select larger runners for these jobs.
