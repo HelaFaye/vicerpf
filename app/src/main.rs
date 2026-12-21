@@ -243,29 +243,9 @@ fn remember(game: &str) {
     }
 }
 
-/// The window's icon, drawn: a pink V on a dark rounded square, 64 x 64.
+/// The window and taskbar icon, assets/icon-256.png (assets/src/icon.py makes it).
 fn icon() -> egui::IconData {
-    const N: usize = 64;
-    let mut rgba = vec![0u8; N * N * 4];
-    for y in 0..N {
-        for x in 0..N {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            // the rounded square: inside unless in a corner beyond a radius of 12
-            let (cx, cy) = (fx.clamp(12.0, 52.0), fy.clamp(12.0, 52.0));
-            if (fx - cx).hypot(fy - cy) > 12.0 {
-                continue;
-            }
-            // the V: two strokes from the top corners to the bottom middle, 7 px wide
-            let stroke = |x0: f32, x1: f32| {
-                let (ax, ay, bx, by) = (x0, 14.0, x1, 50.0);
-                let t = (((fx - ax) * (bx - ax) + (fy - ay) * (by - ay)) / ((bx - ax).powi(2) + (by - ay).powi(2))).clamp(0.0, 1.0);
-                (fx - (ax + t * (bx - ax))).hypot(fy - (ay + t * (by - ay))) < 3.5
-            };
-            let c = if stroke(16.0, 32.0) || stroke(48.0, 32.0) { [0xF0, 0x6E, 0xAA, 255] } else { [0x1E, 0x1E, 0x24, 255] };
-            rgba[(y * N + x) * 4..(y * N + x) * 4 + 4].copy_from_slice(&c);
-        }
-    }
-    egui::IconData { rgba, width: N as u32, height: N as u32 }
+    eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon-256.png")).expect("assets/icon-256.png is a PNG")
 }
 
 fn main() -> eframe::Result {

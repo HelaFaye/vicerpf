@@ -529,6 +529,10 @@ impl BrowseView {
             if !e.store && ui.button(t.t("Extract")).clicked() {
                 acts.push(Act::Save(format!("/api/raw{q}"), name.clone()));
             }
+            // a resource: the entry under its RSC8 header, as a loose file of the stream folder
+            if info["resource"].is_object() && ui.button(t.t("Extract with RSC8 header")).clicked() {
+                acts.push(Act::Save(format!("/api/raw{q}&loose=1"), name.clone()));
+            }
             let extra = match e.kind {
                 Kind::Xml => Some(("Extract as XML", "/api/text", "xml")),
                 Kind::Table => Some(("Extract as JSON", "/api/text", "json")),

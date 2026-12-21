@@ -116,7 +116,9 @@ PSO resources (map files among them) and RBF0 layouts as XML in an editor (**Sta
 `n`, as for `mod pack`), models (`.zdr`, `.zdd`, `.zft`, a vehicle with its wheels) in a 3D view (WebGL2:
 drag to turn, wheel to zoom; **Export glTF** gives the file `convert` writes), text, and hex. A store's texture is replaced as a dictionary's
 (Replace... or a dropped PNG or DDS); a store itself is not extracted or replaced whole (its row has no
-Extract, Replace... or drag). Extract with the buttons or by dragging an entry out of the window (the page
+Extract, Replace... or drag). A resource (a model, a texture dictionary, ...) also gets **Extract with RSC8 header**: the
+entry as a loose streamed resource, as `cat --loose` writes it (`/api/raw?p=...&loose=1`; `/api/info` gives its blocks'
+exact sizes, the resource location's first two words and the 16-byte header under `resource`). Extract with the buttons or by dragging an entry out of the window (the page
 puts a download address into the drag; checked in headless Chrome only as the drag's data and that the
 address gives the entry's bytes, not that WebView2 or WKWebView hand it to the desktop, which may not take
 it); replace by dropping a file on a texture's picture (PNG or DDS), on a sound (Ogg Opus, or WAV for a PCM
@@ -183,7 +185,7 @@ when that button is clicked. On Windows neither the app nor its backend opens a 
 - **Browse**: the package as a tree and each entry's preview, as in the window above: texture dictionaries and
   stores as a grid (PNG, Replace…, an Exposure slider for HDR formats), text tables as an editable list (Add a
   label…, Stage edits), PSIN, PSO and RBF0 entries as XML in an editor (Stage edits, Back to the game's), models in
-  3D (drag to turn, wheel to zoom, Export glTF; the picador in about 0.9 s), Hex, Extract, Extract as XML or JSON,
+  3D (drag to turn, wheel to zoom, Export glTF; the picador in about 0.9 s), Hex, Extract, Extract with RSC8 header (a resource), Extract as XML or JSON,
   Replace… (or drop a file on the window), Used by, and a plugin's output.
 - **Changes**: the staged files, the mod's name, version, author and description, Check, Build and install, Live,
   the installed mods with their load order and Uninstall, Redeploy all, and the mod loader (Download or Choose).
@@ -1581,6 +1583,32 @@ code of d12c9f8): `vicerpf mod loader --yes` fetched vicerpf-modloader v0.2.4 (S
 `mod install` took V10's billboards zip. Both runs read all three changed models, and the steel below the billboard's
 sign was 0.1367 and 0.1262 against 0.3871 and 0.4192 with no mod. Logs in
 `H:\GTA6\layers\results\vicerpf-v27-v78-rel092-1-larp-20261220-222223` and `vicerpf-v27-v78-rel092-2-larp-20261220-223002`.
+
+A release check for 0.9.3 (2026-12-20, larp 23:11 and 23:20, ViceHook 0.25.0) did the same with the 0.9.3 build (the
+code of 22bb8aa): `vicerpf mod loader --yes` fetched vicerpf-modloader v0.2.4 (SHA-256 `e4d6ed85...0d7bd7c5`), and
+`mod install` took V10's billboards zip. Both runs read all three changed models, and the steel below the billboard's
+sign was 0.1446 and 0.1467 against 0.3871 and 0.4192 with no mod. A first try at 23:02 read the three models too, but
+the menu walk never reached the pause menu (five START presses, no state seen), so it took no pictures and the game
+was stopped; it was run again, unchanged. Logs in `H:\GTA6\layers\results\vicerpf-v27-v79-rel093-2-larp-20261220-231143`
+and `vicerpf-v27-v79-rel093-1-larp-20261220-232008` (the first try: `vicerpf-v27-v79-rel093-1-larp-20261220-230208`).
+
+A release check for 0.9.4 (2026-12-20, larp 23:50 and 23:57, ViceHook 0.25.0) did the same with the 0.9.4 build (the
+code of 21ad3d6): `vicerpf mod loader --yes` fetched vicerpf-modloader v0.2.4 (SHA-256 `e4d6ed85...0d7bd7c5`), and
+`mod install` took V10's billboards zip. Both runs read all three changed models, and the steel below the billboard's
+sign was 0.1379 and 0.1632 against 0.3871 and 0.4192 with no mod. Logs in
+`H:\GTA6\layers\results\vicerpf-v27-v80-rel094-1-larp-20261220-235008` and `vicerpf-v27-v80-rel094-2-larp-20261220-235720`.
+
+A release check for 0.9.5 (2026-12-21, larp 09:51 and 09:59, ViceHook 0.25.0) did the same with the 0.9.5 build (the
+code of ae4726f): `vicerpf mod loader --yes` fetched vicerpf-modloader v0.2.4 (SHA-256 `e4d6ed85...`), and `mod install`
+took V10's billboards zip. Both runs read all three changed models, and the steel below the billboard's sign was 0.1205
+and 0.1454 against 0.3871 and 0.4192 with no mod. Logs in
+`H:\GTA6\layers\results\vicerpf-v27-v82-rel095-1-larp-20261221-095149` and `vicerpf-v27-v82-rel095-2-larp-20261221-095913`.
+
+A release check for 0.9.6 (2026-12-21, larp 10:49 and 10:57, ViceHook 0.25.0) did the same with the 0.9.6 build (the
+code of 852b450, the icon): `vicerpf mod loader --yes` fetched vicerpf-modloader v0.2.4 (SHA-256 `e4d6ed85...`), and
+`mod install` took V10's billboards zip. Both runs read all three changed models, and the steel below the billboard's
+sign was 0.1247 and 0.1675 against 0.3871 and 0.4192 with no mod. Logs in
+`H:\GTA6\layers\results\vicerpf-v27-v83-rel096-1-larp-20261221-104913` and `vicerpf-v27-v83-rel096-2-larp-20261221-105708`.
 
 A launch on 2026-12-20 (larp 13:44, V43) installed V10's three billboards as sized resource files (`VRES`) with each
 block 4 KiB larger than the game's, from a zip. The game read all three and drew them: the steel below the sign was

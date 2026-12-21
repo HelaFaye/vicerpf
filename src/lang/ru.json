@@ -45,6 +45,7 @@
   "Export glTF": "Экспорт glTF",
   "Exposure": "Экспозиция",
   "Extract": "Извлечь",
+  "Extract with RSC8 header": "Извлечь с заголовком RSC8",
   "file": "файл",
   "files": "файлы",
   "Filter {n} labels…": "Фильтр по {n} меткам…",

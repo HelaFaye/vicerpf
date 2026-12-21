@@ -45,6 +45,7 @@
   "Export glTF": "glTF 내보내기",
   "Exposure": "노출",
   "Extract": "추출",
+  "Extract with RSC8 header": "RSC8 헤더 포함 추출",
   "file": "파일",
   "files": "파일",
   "Filter {n} labels…": "라벨 {n}개 필터…",

@@ -22,12 +22,42 @@ jobs:
           - { target: x86_64-apple-darwin, os: macos-latest, name: macos-x64 }
           - { target: aarch64-apple-darwin, os: macos-latest, name: macos-arm64 }
     runs-on: ${{ matrix.os }}
+    # the signing app's federated credential trusts this environment, since a tag name can't be matched by pattern
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - run: cargo build --release --target ${{ matrix.target }}
+      # Windows builds are signed with Azure Artifact Signing once the repo variable ARTIFACT_SIGNING_ACCOUNT is set
+      # (with the variables ARTIFACT_SIGNING_ENDPOINT and ARTIFACT_SIGNING_PROFILE and the secrets AZURE_CLIENT_ID,
+      # AZURE_TENANT_ID and AZURE_SUBSCRIPTION_ID); until then they go out unsigned, as before
+      - if: contains(matrix.target, 'windows') && vars.ARTIFACT_SIGNING_ACCOUNT != ''
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - if: contains(matrix.target, 'windows') && vars.ARTIFACT_SIGNING_ACCOUNT != ''
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\target\${{ matrix.target }}\release\vicerpf.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - if: contains(matrix.target, 'windows') && vars.ARTIFACT_SIGNING_ACCOUNT != ''
+        shell: pwsh
+        run: |
+          $s = Get-AuthenticodeSignature "target\${{ matrix.target }}\release\vicerpf.exe"
+          if ($s.Status -ne 'Valid') { throw "vicerpf.exe is not signed: $($s.Status) $($s.StatusMessage)" }
+          "signed by $($s.SignerCertificate.Subject)"
       - name: package
         shell: bash
         run: |

@@ -396,6 +396,7 @@ async function select(row, path) {
     <div class="meta">${info.what || kinds[info.kind]} · ${fmt(info.size)}</div>
     <div class="bar">
       ${store ? '' : `<a href="${u('/api/raw?p=' + enc(path))}" download="${esc(name)}"><button>Extract</button></a>`}
+      ${info.resource ? `<a href="${u('/api/raw?p=' + enc(path) + '&loose=1')}" download="${esc(name)}" title="A loose streamed resource: the entry under the 16-byte RSC8 header (virtual block ${fmt(info.resource.virtual)}, physical block ${fmt(info.resource.physical)})"><button>Extract with RSC8 header</button></a>` : ''}
       ${['xml', 'table'].includes(info.kind) ? `<a href="${u('/api/text?p=' + enc(path))}" download="${esc(name)}.${info.kind === 'xml' ? 'xml' : 'json'}"><button>Extract as ${info.kind === 'xml' ? 'XML' : 'JSON'}</button></a>` : ''}
       ${info.kind === 'model' ? `<a href="${u('/api/glb?p=' + enc(path))}" download="${esc(name)}.glb"><button>Export glTF</button></a>` : ''}
       ${store ? '' : '<button id="replace">Replace…</button>'}

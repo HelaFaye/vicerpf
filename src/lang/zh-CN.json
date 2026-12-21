@@ -45,6 +45,7 @@
   "Export glTF": "导出 glTF",
   "Exposure": "曝光",
   "Extract": "提取",
+  "Extract with RSC8 header": "带 RSC8 头提取",
   "file": "文件",
   "files": "文件",
   "Filter {n} labels…": "筛选 {n} 个标签…",

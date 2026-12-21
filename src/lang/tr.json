@@ -45,6 +45,7 @@
   "Export glTF": "glTF dışa aktar",
   "Exposure": "Pozlama",
   "Extract": "Çıkar",
+  "Extract with RSC8 header": "RSC8 başlığıyla çıkar",
   "file": "dosya",
   "files": "dosya",
   "Filter {n} labels…": "{n} etiketi filtrele…",

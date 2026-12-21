@@ -634,7 +634,9 @@ pub fn dictionary(ctx: &Ctx, exe: &Path) -> HashMap<u32, String> {
 pub fn script_consts(ctx: &Ctx, exe: &Path) -> crate::decompile::Consts {
     let joaat: HashMap<u32, String> = dictionary(ctx, exe).into_iter().filter(|(_, t)| name_like(t)).collect();
     let mut labels = HashMap::new();
-    if let Some(game) = exe.parent() {
+    {
+        // a bare `game_scarlett_master.exe` (run from the game folder) has an empty parent: the game is `.`
+        let game = exe.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
         if let Ok((a, _)) = ctx.open(&format!("{}/data.rpf/data/lang/american_final.rpf", game.display())) {
             for e in a.entries.iter().filter(|e| !a.is_archive(e)) {
                 if let Ok(Some(list)) = a.read(&ctx.exe, e).map_err(anyhow::Error::from).and_then(|d| if texttable::is_table(&d) { texttable::entries(&d) } else { Ok(None) }) {

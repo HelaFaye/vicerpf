@@ -17,6 +17,7 @@
 //! | 32, 33 | f16, f32 |
 //! | 48, 49, 50, 51, 52, 53, 54 | 2, 3, 3, 4, 4 floats (8, 16, 12, 16, 16 bytes), 3x4 and 4x4 floats |
 //! | 74, 75 | 32-bit name hash (joaat) |
+//! | 77 | 32-bit hash of a name in a namespace, the low 6 bits of sub (29: a text label in the item catalogs) |
 //! | 96, 97, 98 | enum of 1, 2, 4 bytes; extra = the enum's hash (LENM) |
 //! | 5 | struct inside this one; extra = its hash |
 //! | 7 | reference to a struct (the block's type) |
@@ -26,7 +27,7 @@
 //! | 113 | map { u8 1, 7 bytes, u64 ref, u16 count, u16 capacity }: count structs of the type of the block ref points into |
 //! | 117 | hash map { u32 groups, u32 count, u64 ref } of a hash to a reference (`Doc::hash_map`); each pair an `<Item key="...">` with its `<value>` |
 //!
-//! Other types (8, 12, 66, 68, 77, 79, 83, 99, 101, ...) are shown as hex. The XML holds
+//! Other types (8, 12, 66, 68, 79, 83, 99, 101, ...) are shown as hex. The XML holds
 //! one element per value, in order; converting back walks the same order and writes only the values
 //! whose text changed, in place, so an unedited file gives the same bytes. References can not change;
 //! items may be added to an array or a map, anywhere in it (`grown`). XML whose root element has no `block` attribute was written before the
@@ -165,11 +166,17 @@ struct Arr {
     el: Member,
 }
 
+thread_local! {
+    /// Type 77 as builds up to 0.9.4 showed it, as hex, while XML they wrote is applied (`apply`).
+    static HEX77: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn size(ty: u8) -> Option<usize> {
     Some(match ty {
         1 | 16 | 17 | 96 => 1,
         18 | 19 | 32 | 97 => 2,
         20 | 21 | 33 | 74 | 75 | 98 => 4,
+        77 if !HEX77.get() => 4,
         22 | 23 | 48 | 7 => 8,
         50 => 12,
         49 | 51 | 52 | 82 | 92 => 16,
@@ -637,7 +644,7 @@ impl<'a> Doc<'a> {
             51 | 52 => floats(4),
             53 => floats(12),
             54 => floats(16),
-            74 | 75 => {
+            74 | 75 | 77 => {
                 let h = u32::from_le_bytes(b.try_into().unwrap());
                 dict.and_then(|dict| (dict.0)(h)).filter(|_| h != 0).unwrap_or_else(|| format!("0x{h:08X}"))
             }
@@ -695,7 +702,7 @@ impl<'a> Doc<'a> {
             51 | 52 => floats(4, 16)?,
             53 => floats(12, 48)?,
             54 => floats(16, 64)?,
-            74 | 75 => match t.strip_prefix("0x").and_then(|h| u32::from_str_radix(h, 16).ok()) {
+            74 | 75 | 77 => match t.strip_prefix("0x").and_then(|h| u32::from_str_radix(h, 16).ok()) {
                 Some(h) => h.to_le_bytes().to_vec(),
                 None => joaat(t).to_le_bytes().to_vec(),
             },
@@ -747,8 +754,22 @@ pub fn to_xml(d: &[u8], virt: u64, dict: &Dict) -> Result<Option<String>> {
 /// `d` with the values of `xml` (as `to_xml` wrote it, edited) put in, in place; also the items it adds
 /// to arrays and maps (`grown`), which make a PSO resource's virtual block or a PSIN file longer.
 pub fn apply(d: &[u8], virt: u64, xml: &str) -> Result<Vec<u8>> {
+    let now = apply_as(d, virt, xml);
+    // XML of builds up to 0.9.4, which showed type 77 (text labels) as hex
+    if now.is_err() && xml.contains("hex=\"1\"") {
+        HEX77.set(true);
+        let before = apply_as(d, virt, xml);
+        HEX77.set(false);
+        if before.is_ok() {
+            return before;
+        }
+    }
+    now
+}
+
+fn apply_as(d: &[u8], virt: u64, xml: &str) -> Result<Vec<u8>> {
     if let Some((d, xml)) = removed(d, virt, xml)? {
-        return apply(&d, virt, &xml);
+        return apply_as(&d, virt, &xml);
     }
     let x = roxmltree::Document::parse(xml).context("reading the XML")?;
     match grown(d, virt, &x)? {
@@ -1523,6 +1544,42 @@ mod tests {
         let odd = copy.replace("<_0x00000052 n=\"2\">", "<_0x00000052 n=\"3\">").replace("<Item>6</Item>", "<Item>6</Item>\n        <Item>7</Item>");
         let z = format!("{}{odd}{}", &x[..j], &x[j..]).replace("<_0x00000061 n=\"2\">", "<_0x00000061 n=\"3\">");
         assert!(format!("{:#}", apply(&d, 0, &z).unwrap_err()).contains("no item of the array has the shape of this one"));
+    }
+
+    /// The item catalogs' form: an item's labels are an array of type 77 (a text label's hash) in a block
+    /// of their own. A copy of the item gets labels of its own, so its label changes apart from the
+    /// item it copies; XML of builds that showed type 77 as hex still applies.
+    #[test]
+    fn a_copied_item_gets_labels_of_its_own() {
+        let item: &[_] = &[(0x51, 0, 77, 0, 0), (0x52, 8, 82, 2, 0), (0x100, 0, 77, 0, 0)];
+        let top: &[_] = &[(0x61, 0, 82, 1, 0), (0x100, 0, 5, 0, 0xA1)];
+        let mut items = u32s(&[0x7318_6832, 0]);
+        items.extend((2u64 | 4 << 20).to_le_bytes()); // block 2, offset 4
+        items.extend([1, 0, 1, 0, 0, 0, 0, 0]);
+        let mut root = 1u64.to_le_bytes().to_vec();
+        root.extend([1, 0, 1, 0, 0, 0, 0, 0]);
+        let d = psin(&[(0xA1, items), (0x4D, u32s(&[0x1111_1111, 0xB77A_8708])), (0xC1, root)], &[(0xA1, 0x18, item), (0xC1, 0x10, top)], 3);
+        let none = |_: u32| None;
+        let x = to_xml(&d, 0, &Dict(&none)).unwrap().unwrap();
+        assert!(x.contains("<_0x00000051>0x73186832</_0x00000051>") && x.contains("<Item>0xB77A8708</Item>"), "{x}");
+        let i = x[..x.find("<Item type=").unwrap()].rfind('\n').unwrap() + 1;
+        let j = i + x[i..].find("\n    </Item>\n").unwrap() + 13;
+        let copy = x[i..j].replace("0xB77A8708", "0xC00C2F64");
+        let y = format!("{}{copy}{}", &x[..j], &x[j..]).replace("<_0x00000061 n=\"1\">", "<_0x00000061 n=\"2\">");
+        let g = apply(&d, 0, &y).unwrap();
+        assert_eq!(to_xml(&g, 0, &Dict(&none)).unwrap().unwrap(), y);
+        let doc = Doc::parse(&g, 0).unwrap().unwrap();
+        assert!(doc.blocks[1].2 > 8, "the copy's label is a new one in the labels' block");
+        let pool = &g[doc.blocks[1].1..doc.blocks[1].1 + 8];
+        assert_eq!(pool, &u32s(&[0x1111_1111, 0xB77A_8708])[..], "the item's label stays");
+        // as builds up to 0.9.4 wrote it: hex, a label edited in place
+        HEX77.set(true);
+        let old = to_xml(&d, 0, &Dict(&none)).unwrap().unwrap();
+        HEX77.set(false);
+        assert!(old.contains("<_0x00000051 hex=\"1\">3268187300000000</_0x00000051>"), "{old}");
+        let e = apply(&d, 0, &old.replace("3268187300000000", "bba1321e00000000")).unwrap();
+        assert!(to_xml(&e, 0, &Dict(&none)).unwrap().unwrap().contains("<_0x00000051>0x1E32A1BB</_0x00000051>"));
+        assert_eq!(apply(&d, 0, &old).unwrap(), d);
     }
 
     /// A map of a PSO resource gets a pair in the middle: its pairs' region moves to the end of the

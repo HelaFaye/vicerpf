@@ -45,6 +45,7 @@
   "Export glTF": "glTF exportieren",
   "Exposure": "Belichtung",
   "Extract": "Extrahieren",
+  "Extract with RSC8 header": "Mit RSC8-Header extrahieren",
   "file": "Datei",
   "files": "Dateien",
   "Filter {n} labels…": "{n} Beschriftungen filtern…",

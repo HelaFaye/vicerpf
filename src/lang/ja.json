@@ -45,6 +45,7 @@
   "Export glTF": "glTF を書き出し",
   "Exposure": "露出",
   "Extract": "抽出",
+  "Extract with RSC8 header": "RSC8 ヘッダー付きで抽出",
   "file": "ファイル",
   "files": "ファイル",
   "Filter {n} labels…": "{n} 件のラベルを絞り込み…",

@@ -2581,7 +2581,7 @@ mod tests {
     }
 
     /// With VICERPF_GAME_DIR: constants read as names (V48): with the user's name list, the executable's strings
-    /// and the English text labels, discoverables f_2a429 names its characters and its floats, and the package's
+    /// and the English text labels, discoverables f_2a429 names its characters and its floats, conciergeguesthelp shows a label's text, and the package's
     /// shares are printed (they only go up).
     #[test]
     #[ignore = "reads the package: VICERPF_GAME_DIR=... cargo test --release -- --ignored --nocapture"]
@@ -2597,6 +2597,8 @@ mod tests {
         for want in ["joaat(\"Jason\")", "joaat(\"Lucia\")", "-1.0f, -1.0f", "180.0f"] {
             assert!(f.contains(want), "{want} in\n{f}");
         }
+        let help = pk.program("conciergeguesthelp", None).unwrap();
+        assert!(help.contains("1323359517 /* \"Interrupt\" */"), "a text label in conciergeguesthelp");
         let (mut named, mut labels, mut floats) = (0, 0, 0);
         for n in &pk.names {
             let t = pk.program(n, None).unwrap();

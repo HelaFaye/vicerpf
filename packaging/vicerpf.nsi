@@ -6,6 +6,9 @@ Name "vicerpf ${VERSION}"
 OutFile "vicerpf-${VERSION}-windows-x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\vicerpf"
 RequestExecutionLevel user
+; the setup and its uninstaller carry vicerpf's icon (assets/src/icon.py makes it; paths are from this folder)
+Icon "..\assets\icon.ico"
+UninstallIcon "..\assets\icon.ico"
 !include "WinMessages.nsh"
 !include "LogicLib.nsh"
 !include "StrFunc.nsh"
