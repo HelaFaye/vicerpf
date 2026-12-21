@@ -407,20 +407,34 @@ fn validate(profile: &Value) -> Result<Summary> {
         number(totals, "dropped_event_count", "totals")? == dropped_events,
         "totals.dropped_event_count conflicts with coverage"
     );
-    ensure!(range_file_bytes == summary.file_bytes, "range file_bytes do not match totals");
-    ensure!(range_memory_bytes == summary.memory_bytes, "range memory_bytes do not match totals");
+    // Exact file-byte buckets partition the source bytes. With a complete collector, their sum
+    // must therefore equal the run total. A dropped event can leave the range view incomplete.
     ensure!(
-        range_file_requests >= summary.file_requests,
-        "range file_requests are fewer than the run total"
+        range_file_bytes <= summary.file_bytes,
+        "range file_bytes exceed the run total"
     );
-    ensure!(
-        range_memory_requests >= summary.memory_requests,
-        "range memory_requests are fewer than the run total"
-    );
-    ensure!(
-        address_only_memory_requests == summary.unattributed_memory_requests,
-        "address-only memory_requests do not match unattributed_memory_requests"
-    );
+    if dropped_events == 0 {
+        ensure!(range_file_bytes == summary.file_bytes, "complete range file_bytes do not match totals");
+        ensure!(
+            range_file_requests >= summary.file_requests,
+            "range file_requests are fewer than the run total"
+        );
+        ensure!(
+            range_memory_requests >= summary.memory_requests,
+            "range memory_requests are fewer than the run total"
+        );
+        ensure!(
+            address_only_memory_requests >= summary.unattributed_memory_requests,
+            "address-only range requests are fewer than the run total"
+        );
+        // Exact memory bytes are partitioned by bucket. Approximate and address-only spans
+        // attribute the complete observed read to each touched 64 KiB bucket, so their range
+        // byte sum can exceed the run-level memory total.
+        ensure!(
+            range_memory_bytes >= summary.memory_bytes,
+            "range memory_bytes are fewer than the run total"
+        );
+    }
     ensure!(
         summary.unattributed_memory_requests <= summary.memory_requests,
         "unattributed memory requests exceed total memory requests"
@@ -612,6 +626,38 @@ mod tests {
         let mut value = profile();
         value["ranges"][1]["memory_requests"] = json!(0);
         assert!(validate(&value).is_err());
+    }
+
+    #[test]
+    fn accepts_bucket_repeated_bytes_for_multibucket_memory_provenance() {
+        let mut value = profile();
+        value["ranges"][1]["extent_bytes"] = json!(131072);
+        value["ranges"][1]["memory_requests"] = json!(2);
+        value["ranges"][1]["memory_bytes"] = json!(16384);
+        let summary = validate(&value).unwrap();
+        assert_eq!(summary.memory_requests, 4);
+        assert_eq!(summary.memory_bytes, 77_824);
+        assert_eq!(summary.source_span_ranges, 1);
+    }
+
+    #[test]
+    fn rejects_range_memory_bytes_below_run_total_for_complete_profiles() {
+        let mut value = profile();
+        value["totals"]["memory_bytes"] = json!(80_000);
+        assert!(validate(&value).is_err());
+    }
+
+    #[test]
+    fn accepts_incomplete_profiles_with_dropped_range_events() {
+        let mut value = profile();
+        value["coverage"]["dropped_event_count"] = json!(1);
+        value["coverage"]["ranges_complete"] = json!(false);
+        value["totals"]["dropped_event_count"] = json!(1);
+        value["totals"]["file_bytes"] = json!(100_000);
+        value["totals"]["file_requests"] = json!(4);
+        let summary = validate(&value).unwrap();
+        assert!(!summary.ranges_complete);
+        assert!(summary.mapping_blockers.iter().any(|item| item.contains("incomplete")));
     }
 
     #[test]
