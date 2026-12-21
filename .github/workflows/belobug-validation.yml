@@ -243,7 +243,10 @@ jobs:
         shell: pwsh
         run: |
           $installRoot = Join-Path $env:RUNNER_TEMP 'vicerpf-install'
-          cargo install --git https://github.com/0x000NULL/vicerpf --rev da73bb551b74d46595198d1cb95aa91b78365fe9 --locked --bin vicerpf --root $installRoot
+          # The repository has several packages with binaries (speechsearch, vicerpf,
+          # vicerpf-app, vicerpf-fuzz): name the package, or cargo stops with
+          # "multiple packages with binaries found".
+          cargo install --git https://github.com/0x000NULL/vicerpf --rev da73bb551b74d46595198d1cb95aa91b78365fe9 --locked --bin vicerpf --root $installRoot vicerpf
           if ($LASTEXITCODE -ne 0) { throw "Building the pinned vicerpf 0.9.1 CLI failed." }
           (Join-Path $installRoot 'bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Run private archive and ZMAP checks without the repository token
