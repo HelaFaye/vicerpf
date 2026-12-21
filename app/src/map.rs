@@ -68,7 +68,9 @@ fn parse_coordinates(input: &str) -> Result<[f32; 3], &'static str> {
     }
     let mut point = [0.0; 3];
     for (i, part) in parts.iter().enumerate() {
-        let value = part.parse::<f32>().map_err(|_| "Coordinates must be finite numbers")?;
+        let value = part
+            .parse::<f32>()
+            .map_err(|_| "Coordinates must be finite numbers")?;
         if !value.is_finite() {
             return Err("Coordinates must be finite numbers");
         }
@@ -839,15 +841,19 @@ mod tests {
         assert_eq!(m.pick([true; 4], [1.5, 2.0], 5.0, None), Some(1));
         assert_eq!(m.pick([true; 4], [1.5, 2.0], 5.0, Some(1)), None);
         assert_eq!(m.pick([true; 4], [9.0, -19.0], 5.0, Some(1)), Some(2));
+        assert!(parse(&b[..b.len() - 1]).is_err());
+        assert!(parse(b"nope").is_err());
+        assert_ne!(parse(&b).unwrap().id, m.id);
+    }
+
+    #[test]
+    fn coordinates_accept_xy_and_xyz_and_reject_invalid_values() {
         assert_eq!(parse_coordinates("-1485.451, 101.75, 1.33"), Ok([-1485.451, 101.75, 1.33]));
         assert_eq!(parse_coordinates("10 20"), Ok([10.0, 20.0, 0.0]));
         assert_eq!(parse_coordinates("10, -20"), Ok([10.0, -20.0, 0.0]));
         assert!(parse_coordinates("1, 2, 3, 4").is_err());
         assert!(parse_coordinates("NaN, 2").is_err());
         assert!(parse_coordinates("inf 2").is_err());
-        assert!(parse(&b[..b.len() - 1]).is_err());
-        assert!(parse(b"nope").is_err());
-        assert_ne!(parse(&b).unwrap().id, m.id);
     }
 
     #[test]
