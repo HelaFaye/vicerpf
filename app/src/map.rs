@@ -848,7 +848,10 @@ mod tests {
 
     #[test]
     fn coordinates_accept_xy_and_xyz_and_reject_invalid_values() {
-        assert_eq!(parse_coordinates("-1485.451, 101.75, 1.33"), Ok([-1485.451, 101.75, 1.33]));
+        assert_eq!(
+            parse_coordinates("-1485.451, 101.75, 1.33"),
+            Ok([-1485.451, 101.75, 1.33])
+        );
         assert_eq!(parse_coordinates("10 20"), Ok([10.0, 20.0, 0.0]));
         assert_eq!(parse_coordinates("10, -20"), Ok([10.0, -20.0, 0.0]));
         assert!(parse_coordinates("1, 2, 3, 4").is_err());
