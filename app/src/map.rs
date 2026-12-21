@@ -112,10 +112,13 @@ impl Index {
     }
 
     /// The nearest entity to `g` (game x, y) of the layers on, within `r`.
-    fn pick(&self, on: [bool; 4], g: [f32; 2], r: f32) -> Option<usize> {
+    fn pick(&self, on: [bool; 4], g: [f32; 2], r: f32, file_filter: Option<usize>) -> Option<usize> {
         let mut best = (r * r, None);
         for i in 0..self.n() {
             if !on[self.layer(i)] {
+                continue;
+            }
+            if file_filter.is_some_and(|file| (self.word(i, 4) & 0xFF_FFFF) as usize != file) {
                 continue;
             }
             let p = self.pos(i);
@@ -349,7 +352,7 @@ impl MapView {
                 self.xml = None;
                 self.file_matches.clear();
                 self.file_match_count = 0;
-                self.file_search_message = Some(format!("{} ({} entities)", t.t("Focused map file"), bounds.count));
+                self.file_search_message = Some(format!("{} ({} entities; {})", t.t("Focused map file"), bounds.count, t.t("only this file is shown")));
             } else {
                 self.file_search_message = Some(t.t("Map file has no indexed entities").to_string());
             }
@@ -478,10 +481,15 @@ impl MapView {
         }
         // a point is a 2-pixel square: its half, in clip units
         (uni[20], uni[21]) = (2.0 / px[0] as f32, 2.0 / px[1] as f32);
+        // half.z enables a single-file view; half.w is the file index (24-bit, exactly representable as f32).
+        if let Some(file) = self.focus_file {
+            uni[22] = 1.0;
+            uni[23] = file as f32;
+        }
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(rect, Draw { id: m.id, recs: m.recs.clone(), uni, px }));
 
         if let Some(g) = clicked {
-            self.pick = m.pick(self.on, g, 8.0 / self.scale).map(|i| {
+            self.pick = m.pick(self.on, g, 8.0 / self.scale, self.focus_file).map(|i| {
                 let arch = m.word(i, 3);
                 let name = match b.json(&format!("/api/joaat?h={arch:08X}")) {
                     Ok(serde_json::Value::String(s)) => s,
@@ -575,7 +583,7 @@ struct P { @builtin(position) p: vec4<f32>, @location(0) c: vec3<f32> }
     let l = min(w >> 24u, 3u);
     var o: P;
     o.c = colour[l];
-    if (u.on[l] < 0.5) {
+    if (u.on[l] < 0.5 || (u.half.z > 0.5 && (w & 0x00FF_FFFFu) != u32(u.half.w))) {
         o.p = vec4(2.0, 2.0, 2.0, 1.0);
         return o;
     }
@@ -759,9 +767,11 @@ mod tests {
         assert_eq!(m.find_files("m_", 1), (vec![0], 2));
         assert_eq!(m.find_files("not-a-map-file", 8), (Vec::new(), 0));
         // the slod entity is the nearest, but only found with slod on
-        assert_eq!(m.pick([true, true, false, false], [9.0, -19.0], 5.0), None);
-        assert_eq!(m.pick([true, true, true, false], [9.0, -19.0], 5.0), Some(2));
-        assert_eq!(m.pick([true; 4], [1.5, 2.0], 5.0), Some(1));
+        assert_eq!(m.pick([true, true, false, false], [9.0, -19.0], 5.0, None), None);
+        assert_eq!(m.pick([true, true, true, false], [9.0, -19.0], 5.0, None), Some(2));
+        assert_eq!(m.pick([true; 4], [1.5, 2.0], 5.0, None), Some(1));
+        assert_eq!(m.pick([true; 4], [1.5, 2.0], 5.0, Some(1)), None);
+        assert_eq!(m.pick([true; 4], [9.0, -19.0], 5.0, Some(1)), Some(2));
         assert!(parse(&b[..b.len() - 1]).is_err());
         assert!(parse(b"nope").is_err());
         assert_ne!(parse(&b).unwrap().id, m.id);
