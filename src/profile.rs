@@ -316,7 +316,6 @@ fn validate(profile: &Value) -> Result<Summary> {
     let mut range_file_requests = 0_u64;
     let mut range_memory_requests = 0_u64;
     let mut range_file_bytes = 0_u64;
-    let mut range_memory_bytes = 0_u64;
     let mut address_only_memory_requests = 0_u64;
 
     for range in ranges {
@@ -348,7 +347,6 @@ fn validate(profile: &Value) -> Result<Summary> {
         range_file_requests = checked_add(range_file_requests, file_requests, "file request count")?;
         range_memory_requests = checked_add(range_memory_requests, memory_requests, "memory request count")?;
         range_file_bytes = checked_add(range_file_bytes, file_bytes, "file byte count")?;
-        range_memory_bytes = checked_add(range_memory_bytes, memory_bytes, "memory byte count")?;
         ensure!(
             file_requests != 0 || memory_requests != 0,
             "range contains no observed requests"
@@ -416,13 +414,14 @@ fn validate(profile: &Value) -> Result<Summary> {
         number(totals, "dropped_event_count", "totals")? == dropped_events,
         "totals.dropped_event_count conflicts with coverage"
     );
-    // Exact source ranges partition the successful read bytes. Dropped events can make the
-    // serialized ranges incomplete, but a range total must never exceed the run-level total.
+    // File-source bytes partition the source offsets, so exact file buckets must account for
+    // every successful file byte. Memory-source bucket counters have different semantics:
+    // exact ranges partition attributed bytes, while source_span/address_only observations are
+    // represented as one full extent whose counters include each touched 64 KiB bucket. Their
+    // summed bytes can therefore exceed run-level memory_bytes, even for a complete profile.
     ensure!(range_file_bytes <= summary.file_bytes, "range file_bytes exceed the run total");
-    ensure!(range_memory_bytes <= summary.memory_bytes, "range memory_bytes exceed the run total");
     if dropped_events == 0 {
         ensure!(range_file_bytes == summary.file_bytes, "complete range file_bytes do not match totals");
-        ensure!(range_memory_bytes == summary.memory_bytes, "complete range memory_bytes do not match totals");
         ensure!(
             range_file_requests >= summary.file_requests,
             "range file_requests are fewer than the run total"
@@ -432,8 +431,8 @@ fn validate(profile: &Value) -> Result<Summary> {
             "range memory_requests are fewer than the run total"
         );
         ensure!(
-            address_only_memory_requests == summary.unattributed_memory_requests,
-            "address-only memory_requests do not match unattributed_memory_requests"
+            address_only_memory_requests >= summary.unattributed_memory_requests,
+            "address-only bucket requests are fewer than the run total"
         );
     }
     ensure!(
@@ -655,10 +654,22 @@ mod tests {
     }
 
     #[test]
-    fn rejects_range_memory_bytes_below_run_total_for_complete_profiles() {
+    fn accepts_multibucket_approximate_and_address_only_memory_counters() {
         let mut value = profile();
-        value["totals"]["memory_bytes"] = json!(73_728);
-        assert!(validate(&value).is_err());
+        // A source span and an address-only range each touch two 64 KiB buckets.
+        // The v1 collector folds both bucket contributions into one full-extent row.
+        value["ranges"][1]["extent_bytes"] = json!(131_072);
+        value["ranges"][1]["memory_requests"] = json!(2);
+        value["ranges"][1]["memory_bytes"] = json!(16_384);
+        value["ranges"][2]["extent_bytes"] = json!(131_072);
+        value["ranges"][2]["memory_requests"] = json!(2);
+        value["ranges"][2]["memory_bytes"] = json!(8_192);
+
+        let summary = validate(&value).unwrap();
+        assert_eq!(summary.memory_requests, 4);
+        assert_eq!(summary.unattributed_memory_requests, 1);
+        assert_eq!(summary.source_span_ranges, 1);
+        assert_eq!(summary.address_only_ranges, 1);
     }
 
     #[test]
