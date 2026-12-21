@@ -209,6 +209,8 @@ fn parse(b: &[u8]) -> Result<Index, String> {
 struct Picked {
     name: String,
     arch: u32,
+    /// Record index in map.bin, used to highlight the selected point in the GPU renderer.
+    record: usize,
     layer: usize,
     pos: [f32; 3],
     file: String,
@@ -464,6 +466,7 @@ impl MapView {
         }
 
         let mut open = false;
+        let mut center_entity = false;
         let mut edit = None;
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.three, false, t.t("2D"));
@@ -479,6 +482,7 @@ impl MapView {
             ui.horizontal(|ui| {
                 ui.label(&p.file);
                 open = ui.button(t.t("Open its map file")).clicked();
+                center_entity = ui.button(t.t("Center on entity")).clicked();
             });
         }
         if let Some(p) = &mut self.pick {
@@ -501,6 +505,15 @@ impl MapView {
 
         let (rect, resp) = ui.allocate_exact_size(ui.available_size().max(egui::vec2(1.0, 1.0)), egui::Sense::click_and_drag());
         let (w, h) = (rect.width(), rect.height());
+        if center_entity {
+            if let Some(p) = &self.pick {
+                self.c = [p.pos[0], p.pos[1]];
+                self.tgt = p.pos;
+                if !self.three && self.scale == 0.0 {
+                    self.scale = (w / ext[0]).min(h / ext[1]) * 0.95;
+                }
+            }
+        }
         let wheel = if resp.hovered() { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
         let mut clicked = None;
         let u = if self.three {
@@ -543,7 +556,7 @@ impl MapView {
         };
         let ppp = ui.ctx().pixels_per_point();
         let px = [(w * ppp).round().max(1.0) as u32, (h * ppp).round().max(1.0) as u32];
-        let mut uni = [0f32; 24];
+        let mut uni = [0f32; 28];
         uni[..16].copy_from_slice(&u);
         for (k, on) in self.on.iter().enumerate() {
             uni[16 + k] = *on as u8 as f32;
@@ -555,6 +568,11 @@ impl MapView {
             uni[22] = 1.0;
             uni[23] = file as f32;
         }
+        if let Some(p) = &self.pick {
+            // map.bin has fewer than 2^24 records, so the index is exact in an f32 uniform.
+            uni[24] = 1.0;
+            uni[25] = p.record as f32;
+        }
         ui.painter().add(egui_wgpu::Callback::new_paint_callback(rect, Draw { id: m.id, recs: m.recs.clone(), uni, px }));
 
         if let Some(g) = clicked {
@@ -564,7 +582,7 @@ impl MapView {
                     Ok(serde_json::Value::String(s)) => s,
                     _ => format!("0x{arch:08X}"),
                 };
-                Picked { name, arch, layer: m.layer(i), pos: m.pos(i), file: m.file(i).to_string(), to: m.pos(i), said: None }
+                Picked { name, arch, record: i, layer: m.layer(i), pos: m.pos(i), file: m.file(i).to_string(), to: m.pos(i), said: None }
             });
         }
         if let (Some(w), Some(p)) = (edit, &mut self.pick) {
@@ -641,12 +659,12 @@ fn look(eye: [f32; 3], at: [f32; 3]) -> [f32; 16] {
 }
 
 const SHADER: &str = r#"
-struct U { vp: mat4x4<f32>, on: vec4<f32>, half: vec4<f32> }
+struct U { vp: mat4x4<f32>, on: vec4<f32>, half: vec4<f32>, selected: vec4<f32> }
 @group(0) @binding(0) var<uniform> u: U;
 struct P { @builtin(position) p: vec4<f32>, @location(0) c: vec3<f32> }
 
 // one entity a quad (6 corners), its layer switched off by putting it outside the view
-@vertex fn vs(@builtin(vertex_index) v: u32, @location(0) pos: vec3<f32>, @location(1) w: u32) -> P {
+@vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) instance: u32, @location(0) pos: vec3<f32>, @location(1) w: u32) -> P {
     var corner = array<vec2<f32>, 6>(vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(1.0, 1.0));
     var colour = array<vec3<f32>, 4>(vec3(1.0, 0.82, 0.35), vec3(0.35, 0.78, 1.0), vec3(0.75, 0.5, 1.0), vec3(0.6, 0.6, 0.6));
     let l = min(w >> 24u, 3u);
@@ -656,8 +674,14 @@ struct P { @builtin(position) p: vec4<f32>, @location(0) c: vec3<f32> }
         o.p = vec4(2.0, 2.0, 2.0, 1.0);
         return o;
     }
+    var point_half = u.half.xy;
+    if (u.selected.x > 0.5 && instance == u32(u.selected.y)) {
+        // Make the selected point conspicuous without adding another draw call or vertex buffer.
+        point_half *= 3.0;
+        o.c = vec3(1.0, 0.9, 0.2);
+    }
     let q = u.vp * vec4(pos, 1.0);
-    o.p = vec4(q.xy + corner[v] * u.half.xy * q.w, q.zw);
+    o.p = vec4(q.xy + corner[v] * point_half * q.w, q.zw);
     return o;
 }
 @fragment fn fs(i: P) -> @location(0) vec4<f32> { return vec4(i.c, 1.0); }
@@ -683,7 +707,7 @@ struct B { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> }
 struct Draw {
     id: usize,
     recs: Arc<Vec<u8>>,
-    uni: [f32; 24],
+    uni: [f32; 28],
     px: [u32; 2],
 }
 
@@ -741,7 +765,7 @@ impl Gpu {
         let depth = wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() };
         let draw = pipeline(&uni_layout, "vs", "fs", &[Some(records)], Some(depth), COLOUR);
         let blit = pipeline(&blit_layout, "bv", "bf", &[], None, window);
-        let uni = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 96, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let uni = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 112, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         let uni_bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &uni_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: uni.as_entire_binding() }] });
         Gpu { id: 0, n: 0, points: None, uni, uni_bind, draw, blit, blit_layout, target: None }
     }
