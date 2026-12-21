@@ -1,6 +1,9 @@
 name: Belobug source and private-bundle validation
 
 on:
+  pull_request:
+    paths:
+      - .github/workflows/belobug-validation.yml
   workflow_dispatch:
     inputs:
       source_sha:
@@ -25,7 +28,22 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  lint-public-workflow:
+    name: Lint public runner workflow (no secrets)
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install actionlint
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          echo "$HOME/go/bin" >> "$GITHUB_PATH"
+      - name: Lint workflow
+        run: actionlint .github/workflows/belobug-validation.yml
+
   preflight:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     name: Verify private source access and immutable revision
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -53,6 +71,7 @@ jobs:
           echo "source_sha=$resolved" >> "$GITHUB_OUTPUT"
 
   clippy:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     name: Clippy (default and diagnostics)
     needs: preflight
     runs-on: windows-latest
@@ -77,6 +96,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   test-default:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     name: Default tests and PowerShell parse
     needs: preflight
     runs-on: windows-latest
@@ -112,6 +132,7 @@ jobs:
           }
 
   test-diagnostics:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     name: Diagnostics tests
     needs: preflight
     runs-on: windows-latest
@@ -133,6 +154,7 @@ jobs:
         run: cargo test --workspace --all-features --locked -- --test-threads=1
 
   bundle-tooling:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     name: Publisher and host-workflow validation
     needs: preflight
     runs-on: ubuntu-latest
@@ -150,24 +172,9 @@ jobs:
           persist-credentials: false
       - name: Check local publisher shell syntax
         run: bash -n belobug/scripts/publish-private-rpf-map-smoke.sh
-      - name: Parse private PowerShell test script
-        shell: pwsh
-        run: |
-          $tokens = $null
-          $parseErrors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/belobug/scripts/ci/test-private-rpf-map-smoke.ps1", [ref]$tokens, [ref]$parseErrors) | Out-Null
-          if ($parseErrors.Count -gt 0) {
-            $parseErrors | ForEach-Object { Write-Error $_.Message }
-            throw "Private RPF test script has PowerShell syntax errors."
-          }
-      - name: Install actionlint
-        run: |
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
-          echo "$HOME/go/bin" >> "$GITHUB_PATH"
-      - name: Lint this public-host workflow
-        run: actionlint .github/workflows/belobug-validation.yml
 
   private-bundle:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     name: Private GTA VI RPF/ZMAP smoke
     needs: preflight
     if: ${{ inputs.bundle_tag != '' }}
