@@ -327,7 +327,7 @@ fn validate(profile: &Value) -> Result<Summary> {
         let file_requests = number(range, "file_requests", "range")?;
         let file_bytes = number(range, "file_bytes", "range")?;
         let memory_requests = number(range, "memory_requests", "range")?;
-        let _memory_bytes = number(range, "memory_bytes", "range")?;
+        let memory_bytes = number(range, "memory_bytes", "range")?;
         let _duration_ns = number(range, "duration_ns", "range")?;
         let allowed_fields: &[&str] = match precision {
             "exact" => &[
