@@ -199,7 +199,9 @@ when that button is clicked. On Windows neither the app nor its backend opens a 
   drag to move, wheel to zoom, and a click on an entity shows its archetype, layer and position, and **Open its map
   file** shows that file's XML. **Jump to map file** accepts a full archive path or filename fragment; choose a match to
   enable its layer, isolate that file's entities and fit the view to its bounds. **Show all** returns to the whole map.
-  **3D**: drag to turn, right-drag to move, wheel to zoom. The points are drawn with
+  **Jump to coordinates** accepts game-world `X, Y` or `X, Y, Z`, separated by commas or spaces; omitted Z defaults
+  to zero. It centres the 2D or 3D camera on that position, clears file isolation and enables all four layers. Pan or
+  zoom to adjust the initial surrounding view. **3D**: drag to turn, right-drag to move, wheel to zoom. The points are drawn with
   wgpu from one buffer. Here (RTX 5060 Ti) the map opens 0.23 s after the backend is ready, and 100 frames of
   panning take 3.1 ms a frame on average (6 ms at most; `VICERPF_APP_MAPTIME=<file>` measures it). It reads
   `map.bin`, which **Build the map index** or `vicerpf map build <game folder>` writes once (1 min 43 s here, 69 MB).
