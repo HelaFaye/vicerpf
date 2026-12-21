@@ -349,6 +349,14 @@ fn validate(profile: &Value) -> Result<Summary> {
         range_memory_requests = checked_add(range_memory_requests, memory_requests, "memory request count")?;
         range_file_bytes = checked_add(range_file_bytes, file_bytes, "file byte count")?;
         ensure!(
+            (file_requests == 0) == (file_bytes == 0),
+            "range file request and byte counters are inconsistent"
+        );
+        ensure!(
+            (memory_requests == 0) == (memory_bytes == 0),
+            "range memory request and byte counters are inconsistent"
+        );
+        ensure!(
             file_requests != 0 || memory_requests != 0,
             "range contains no observed requests"
         );
@@ -364,18 +372,19 @@ fn validate(profile: &Value) -> Result<Summary> {
                 ensure!(source_ids.contains_key(id), "exact range references an unknown source_id");
                 let offset = offset.as_u64().context("exact range offset_bytes must be an unsigned integer")?;
                 ensure!(offset % EXACT_BIN_BYTES == 0, "exact range offset is not 64 KiB aligned");
-                ensure!(
-                    number(range, "bin_size_bytes", "range")? == EXACT_BIN_BYTES,
-                    "exact range bin_size_bytes must be 65536"
-                );
+                let bin_size = number(range, "bin_size_bytes", "range")?;
+                ensure!(bin_size == EXACT_BIN_BYTES, "exact range bin_size_bytes must be 65536");
+                ensure_range_fits(offset, bin_size, "exact range")?;
                 ensure!(!range.contains_key("extent_bytes"), "exact range must not have extent_bytes");
                 summary.exact_ranges += 1;
             }
             "source_span" => {
                 let id = source_id.as_str().context("source-span range source_id must be a string")?;
                 ensure!(source_ids.contains_key(id), "source-span range references an unknown source_id");
-                offset.as_u64().context("source-span offset_bytes must be an unsigned integer")?;
-                ensure!(number(range, "extent_bytes", "range")? > 0, "source-span extent_bytes must be positive");
+                let offset = offset.as_u64().context("source-span offset_bytes must be an unsigned integer")?;
+                let extent = number(range, "extent_bytes", "range")?;
+                ensure!(extent > 0, "source-span extent_bytes must be positive");
+                ensure_range_fits(offset, extent, "source-span range")?;
                 ensure!(!range.contains_key("bin_size_bytes"), "source-span range must not have bin_size_bytes");
                 ensure!(file_requests == 0 && file_bytes == 0, "source-span ranges cannot count file-source reads");
                 ensure!(
@@ -412,6 +421,14 @@ fn validate(profile: &Value) -> Result<Summary> {
     summary.memory_requests = number(totals, "memory_requests", "totals")?;
     summary.memory_bytes = number(totals, "memory_bytes", "totals")?;
     summary.unattributed_memory_requests = number(totals, "unattributed_memory_requests", "totals")?;
+    ensure!(
+        (summary.file_requests == 0) == (summary.file_bytes == 0),
+        "run-level file request and byte totals are inconsistent"
+    );
+    ensure!(
+        (summary.memory_requests == 0) == (summary.memory_bytes == 0),
+        "run-level memory request and byte totals are inconsistent"
+    );
     ensure!(
         number(totals, "dropped_event_count", "totals")? == dropped_events,
         "totals.dropped_event_count conflicts with coverage"
@@ -523,6 +540,11 @@ fn optional_u64(object: &serde_json::Map<String, Value>, key: &str, parent: &str
 
 fn checked_add(left: u64, right: u64, name: &str) -> Result<u64> {
     left.checked_add(right).with_context(|| format!("{name} overflow"))
+}
+
+fn ensure_range_fits(offset: u64, extent: u64, name: &str) -> Result<()> {
+    ensure!(offset.checked_add(extent).is_some(), "{name} offset + extent overflows u64");
+    Ok(())
 }
 
 #[cfg(test)]
@@ -745,5 +767,54 @@ mod tests {
         let mut value = profile();
         value["totals"]["file_bytes"] = json!(98_303);
         assert!(validate(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_exact_and_source_span_ranges_that_overflow_u64() {
+        let mut value = profile();
+        value["ranges"][0]["offset_bytes"] = json!(u64::MAX - (EXACT_BIN_BYTES - 1));
+        assert!(validate(&value).is_err(), "an exact 64 KiB interval must not wrap");
+
+        let mut value = profile();
+        value["ranges"][1]["offset_bytes"] = json!(u64::MAX - 4095);
+        value["ranges"][1]["extent_bytes"] = json!(4096);
+        assert!(validate(&value).is_err(), "a source span must not wrap");
+    }
+
+    #[test]
+    fn rejects_range_request_byte_counter_mismatches() {
+        let mut value = profile();
+        value["ranges"][0]["file_requests"] = json!(0);
+        assert!(validate(&value).is_err(), "file bytes without file requests");
+
+        let mut value = profile();
+        value["ranges"][0]["memory_requests"] = json!(0);
+        assert!(validate(&value).is_err(), "memory bytes without memory requests");
+
+        let mut value = profile();
+        value["ranges"][0]["file_bytes"] = json!(0);
+        assert!(validate(&value).is_err(), "file requests without file bytes");
+
+        let mut value = profile();
+        value["ranges"][0]["memory_bytes"] = json!(0);
+        assert!(validate(&value).is_err(), "memory requests without memory bytes");
+    }
+
+    #[test]
+    fn rejects_inconsistent_run_level_request_byte_totals_even_when_incomplete() {
+        for (request_key, byte_key) in [
+            ("file_requests", "file_bytes"),
+            ("memory_requests", "memory_bytes"),
+        ] {
+            let mut value = profile();
+            value["ranges"] = json!([]);
+            value["coverage"]["range_count"] = json!(0);
+            value["coverage"]["ranges_complete"] = json!(false);
+            value["coverage"]["dropped_event_count"] = json!(1);
+            value["totals"]["dropped_event_count"] = json!(1);
+            value["totals"][request_key] = json!(1);
+            value["totals"][byte_key] = json!(0);
+            assert!(validate(&value).is_err(), "{request_key} without {byte_key}");
+        }
     }
 }
