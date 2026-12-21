@@ -588,7 +588,30 @@ mod tests {
         assert_eq!(summary.address_only_ranges, 1);
         assert_eq!(summary.memory_bytes, 77_824);
         assert_eq!(summary.fingerprinted_sources, 0);
+        assert!(summary.mapping_blockers.iter().any(|item| item.contains("address-only")));
         assert!(!summary.mapping_blockers.is_empty());
+    }
+
+    #[test]
+    fn rejects_missing_or_malformed_run_metadata() {
+        let mut value = profile();
+        value.as_object_mut().unwrap().remove("run");
+        assert!(validate(&value).is_err());
+
+        let mut value = profile();
+        value["run"]["host"]["architecture"] = json!("aarch64");
+        assert!(validate(&value).is_err());
+
+        let mut value = profile();
+        value["run"]["storage"]["medium"] = json!(false);
+        assert!(validate(&value).is_err());
+    }
+
+    #[test]
+    fn rejects_ranges_without_observed_requests() {
+        let mut value = profile();
+        value["ranges"][1]["memory_requests"] = json!(0);
+        assert!(validate(&value).is_err());
     }
 
     #[test]
