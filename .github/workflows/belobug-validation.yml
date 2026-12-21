@@ -174,10 +174,9 @@ jobs:
         run: bash -n belobug/scripts/publish-private-rpf-map-smoke.sh
 
   private-bundle:
-    if: ${{ github.event_name == 'workflow_dispatch' }}
     name: Private GTA VI RPF/ZMAP smoke
     needs: preflight
-    if: ${{ inputs.bundle_tag != '' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.bundle_tag != '' }}
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
