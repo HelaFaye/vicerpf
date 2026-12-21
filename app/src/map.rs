@@ -17,6 +17,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 const LAYERS: [&str; 4] = ["hd", "lod", "slod", "other"];
+const COORDINATE_2D_SCALE: f32 = 2.0;
+const COORDINATE_3D_DISTANCE: f32 = 500.0;
 
 /// The 3D bounds and entity count for one map file in the spatial index.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +54,27 @@ impl Default for Bounds {
     fn default() -> Self {
         Self::empty()
     }
+}
+
+/// Parse game-world coordinates as X, Y or X, Y, Z. Commas or whitespace may separate the values.
+fn parse_coordinates(input: &str) -> Result<[f32; 3], &'static str> {
+    let parts: Vec<&str> = if input.contains(',') {
+        input.split(',').map(str::trim).collect()
+    } else {
+        input.split_whitespace().collect()
+    };
+    if parts.len() != 2 && parts.len() != 3 {
+        return Err("Enter X, Y or X, Y, Z");
+    }
+    let mut point = [0.0; 3];
+    for (i, part) in parts.iter().enumerate() {
+        let value = part.parse::<f32>().map_err(|_| "Coordinates must be finite numbers")?;
+        if !value.is_finite() {
+            return Err("Coordinates must be finite numbers");
+        }
+        point[i] = value;
+    }
+    Ok(point)
 }
 
 /// map.bin, read: its map files, and its entities' 20-byte records as they are (f32 x, y, z, u32 archetype,
@@ -211,6 +234,7 @@ pub struct MapView {
     on: [bool; 4],
     /// Search text, capped matches and currently focused map file.
     file_query: String,
+    coordinate_query: String,
     file_matches: Vec<usize>,
     file_match_count: usize,
     file_search_message: Option<String>,
@@ -232,7 +256,7 @@ pub struct MapView {
 impl Default for MapView {
     fn default() -> Self {
         let timing = std::env::var_os("VICERPF_APP_MAPTIME").map(|p| Timing { out: p.into(), start: None, last: Instant::now(), seen: 0, open: 0.0, d2: Vec::new(), d3: Vec::new() });
-        MapView { map: None, loading: false, three: false, on: [true, true, false, false], file_query: String::new(), file_matches: Vec::new(), file_match_count: 0, file_search_message: None, focus_file: None, c: [0.0; 2], scale: 0.0, yaw: 0.6, pitch: 0.6, dist: 0.0, tgt: [0.0; 3], pick: None, xml: None, timing }
+        MapView { map: None, loading: false, three: false, on: [true, true, false, false], file_query: String::new(), coordinate_query: String::new(), file_matches: Vec::new(), file_match_count: 0, file_search_message: None, focus_file: None, c: [0.0; 2], scale: 0.0, yaw: 0.6, pitch: 0.6, dist: 0.0, tgt: [0.0; 3], pick: None, xml: None, timing }
     }
 }
 
@@ -274,6 +298,7 @@ impl MapView {
 
         let mut find = false;
         let mut show_all = false;
+        let mut jump_coordinates = false;
         ui.horizontal_wrapped(|ui| {
             ui.label(t.t("Jump to map file"));
             let response = ui.add(
@@ -292,6 +317,16 @@ impl MapView {
                 ui.label(format!("{} {}", t.t("Focused:"), path));
                 show_all = ui.button(t.t("Show all")).clicked();
             }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t.t("Jump to coordinates"));
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.coordinate_query)
+                    .desired_width(280.0)
+                    .hint_text(t.t("Game X, Y or X, Y, Z")),
+            );
+            jump_coordinates = ui.button(t.t("Go")).clicked()
+                || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
         });
 
         if show_all {
@@ -365,6 +400,30 @@ impl MapView {
                 self.file_search_message = Some(t.t("Map file has no indexed entities").to_string());
             }
         }
+        if jump_coordinates {
+            match parse_coordinates(&self.coordinate_query) {
+                Ok(point) => {
+                    self.focus_file = None;
+                    self.c = [point[0], point[1]];
+                    self.scale = COORDINATE_2D_SCALE;
+                    self.tgt = point;
+                    self.dist = COORDINATE_3D_DISTANCE;
+                    self.on = [true; 4];
+                    self.pick = None;
+                    self.xml = None;
+                    self.file_matches.clear();
+                    self.file_match_count = 0;
+                    self.file_search_message = Some(format!(
+                        "{} ({:.3}, {:.3}, {:.3})",
+                        t.t("Centered on"), point[0], point[1], point[2],
+                    ));
+                }
+                Err(message) => {
+                    self.file_search_message = Some(t.t(message).to_string());
+                }
+            }
+        }
+
         if let Some(message) = &self.file_search_message {
             ui.label(message);
         }
@@ -780,6 +839,12 @@ mod tests {
         assert_eq!(m.pick([true; 4], [1.5, 2.0], 5.0, None), Some(1));
         assert_eq!(m.pick([true; 4], [1.5, 2.0], 5.0, Some(1)), None);
         assert_eq!(m.pick([true; 4], [9.0, -19.0], 5.0, Some(1)), Some(2));
+        assert_eq!(parse_coordinates("-1485.451, 101.75, 1.33"), Ok([-1485.451, 101.75, 1.33]));
+        assert_eq!(parse_coordinates("10 20"), Ok([10.0, 20.0, 0.0]));
+        assert_eq!(parse_coordinates("10, -20"), Ok([10.0, -20.0, 0.0]));
+        assert!(parse_coordinates("1, 2, 3, 4").is_err());
+        assert!(parse_coordinates("NaN, 2").is_err());
+        assert!(parse_coordinates("inf 2").is_err());
         assert!(parse(&b[..b.len() - 1]).is_err());
         assert!(parse(b"nope").is_err());
         assert_ne!(parse(&b).unwrap().id, m.id);
