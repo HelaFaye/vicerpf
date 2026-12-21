@@ -7,6 +7,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 const FORMAT: &str = "repack.upload/access-profile";
@@ -37,13 +38,21 @@ struct Summary {
 }
 
 pub fn inspect(path: &Path, json_output: bool) -> Result<()> {
-    let metadata = fs::metadata(path).context("reading access-profile metadata")?;
+    let file = fs::File::open(path).context("opening access profile")?;
+    let metadata = file.metadata().context("reading access-profile metadata")?;
     ensure!(metadata.is_file(), "access profile is not a regular file");
     ensure!(
         metadata.len() <= MAX_PROFILE_BYTES,
         "access profile exceeds the 64 MiB inspection limit"
     );
-    let bytes = fs::read(path).context("reading access profile")?;
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(MAX_PROFILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .context("reading access profile")?;
+    ensure!(
+        bytes.len() as u64 <= MAX_PROFILE_BYTES,
+        "access profile exceeds the 64 MiB inspection limit"
+    );
     let value: Value = serde_json::from_slice(&bytes).context("parsing access-profile JSON")?;
     let summary = validate(&value)?;
 
@@ -148,6 +157,27 @@ fn validate(profile: &Value) -> Result<Summary> {
     ensure!(
         string(producer, "instrumentation", "producer")? == "directstorage-source-v1",
         "unsupported access-profile instrumentation"
+    );
+    let revision = required(producer, "revision", "producer")?;
+    ensure!(
+        revision.is_null() || revision.as_str().is_some(),
+        "producer.revision must be a string or null"
+    );
+
+    let run = object(required(root, "run", "profile")?, "run")?;
+    for key in ["started_at", "ended_at", "game_build", "workload_id"] {
+        nullable_string(run, key, "run")?;
+    }
+    let _cache_state = string(run, "cache_state", "run")?;
+    let storage = object(required(run, "storage", "run")?, "run.storage")?;
+    let _medium = string(storage, "medium", "run.storage")?;
+    nullable_string(storage, "device", "run.storage")?;
+    nullable_string(storage, "filesystem", "run.storage")?;
+    let host = object(required(run, "host", "run")?, "run.host")?;
+    ensure!(string(host, "os", "run.host")? == "Windows", "unsupported access-profile host OS");
+    ensure!(
+        string(host, "architecture", "run.host")? == "x86_64",
+        "unsupported access-profile host architecture"
     );
 
     let coverage = object(required(root, "coverage", "profile")?, "coverage")?;
@@ -310,6 +340,14 @@ fn validate(profile: &Value) -> Result<Summary> {
         range_memory_requests = checked_add(range_memory_requests, memory_requests, "memory request count")?;
         range_file_bytes = checked_add(range_file_bytes, file_bytes, "file byte count")?;
         range_memory_bytes = checked_add(range_memory_bytes, memory_bytes, "memory byte count")?;
+        ensure!(
+            file_requests != 0 || memory_requests != 0,
+            "range contains no observed requests"
+        );
+        ensure!(
+            file_bytes != 0 || memory_bytes != 0,
+            "range contains no observed bytes"
+        );
 
         match precision {
             "exact" => {
@@ -331,6 +369,10 @@ fn validate(profile: &Value) -> Result<Summary> {
                 ensure!(number(range, "extent_bytes", "range")? > 0, "source-span extent_bytes must be positive");
                 ensure!(!range.contains_key("bin_size_bytes"), "source-span range must not have bin_size_bytes");
                 ensure!(file_requests == 0 && file_bytes == 0, "source-span ranges cannot count file-source reads");
+                ensure!(
+                    memory_requests > 0 && memory_bytes > 0,
+                    "source-span ranges must describe an observed memory-source read"
+                );
                 summary.source_span_ranges += 1;
             }
             "address_only" => {
@@ -339,6 +381,10 @@ fn validate(profile: &Value) -> Result<Summary> {
                 ensure!(number(range, "extent_bytes", "range")? > 0, "address-only extent_bytes must be positive");
                 ensure!(!range.contains_key("bin_size_bytes"), "address-only range must not have bin_size_bytes");
                 ensure!(file_requests == 0 && file_bytes == 0, "address-only ranges cannot count file-source reads");
+                ensure!(
+                    memory_requests > 0 && memory_bytes > 0,
+                    "address-only ranges must describe an observed memory-source read"
+                );
                 ensure!(
                     !range.keys().any(|key| key.to_ascii_lowercase().contains("address")),
                     "address-only range must not serialize a process address"
@@ -375,7 +421,14 @@ fn validate(profile: &Value) -> Result<Summary> {
         address_only_memory_requests == summary.unattributed_memory_requests,
         "address-only memory_requests do not match unattributed_memory_requests"
     );
+    ensure!(
+        summary.unattributed_memory_requests <= summary.memory_requests,
+        "unattributed memory requests exceed total memory requests"
+    );
 
+    if summary.address_only_ranges != 0 {
+        summary.mapping_blockers.push("address-only ranges cannot be mapped to archive entries");
+    }
     if !summary.ranges_complete {
         summary.mapping_blockers.push("the collector reported dropped events; this profile is incomplete");
     }
@@ -414,6 +467,15 @@ fn string<'a>(object: &'a serde_json::Map<String, Value>, key: &str, parent: &st
 
 fn number(object: &serde_json::Map<String, Value>, key: &str, parent: &str) -> Result<u64> {
     required(object, key, parent)?.as_u64().with_context(|| format!("{parent}.{key} must be an unsigned integer"))
+}
+
+fn nullable_string(object: &serde_json::Map<String, Value>, key: &str, parent: &str) -> Result<()> {
+    let value = required(object, key, parent)?;
+    ensure!(
+        value.is_null() || value.as_str().is_some(),
+        "{parent}.{key} must be a string or null"
+    );
+    Ok(())
 }
 
 fn optional_u64(object: &serde_json::Map<String, Value>, key: &str, parent: &str) -> Result<Option<u64>> {
