@@ -23,7 +23,8 @@ The token is not supplied to Rust builds, test scripts, or the vicerpf parser.
 The private bundle is downloaded directly to the ephemeral Windows runner's
 `RUNNER_TEMP`; the ZIP, executable, archives, extracted resource and XML
 conversion are never uploaded as artifacts. Only the validator's sanitized
-summary and runner hardware metadata are retained.
+summary and runner hardware metadata are written to the GitHub Actions run
+summary. No workflow artifacts are uploaded, avoiding artifact-storage use.
 
 ## Trigger a source-only validation
 
@@ -64,5 +65,6 @@ the secret. Public fork pull requests cannot start the private-data test.
 ## Runner billing
 
 Use standard GitHub-hosted runners such as `ubuntu-latest` and
-`windows-latest`. Standard GitHub-hosted runner usage in a public repository
-is free; do not select larger runners for these jobs.
+`windows-latest`. Standard GitHub-hosted runner compute in a public repository is free; do not
+select larger runners. The workflow also avoids Actions artifact uploads;
+its small sanitized report and hardware record are placed in the run summary.

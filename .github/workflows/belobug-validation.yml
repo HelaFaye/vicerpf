@@ -244,7 +244,7 @@ jobs:
           BELOBUG_SOURCE_SHA: ${{ needs.preflight.outputs.source_sha }}
         run: |
           & belobug/scripts/ci/test-private-rpf-map-smoke.ps1 -BundleDirectory $env:BUNDLE_DIRECTORY -ResultsDirectory (Join-Path $env:RUNNER_TEMP 'private-rpf-results')
-      - name: Add sanitized test summary
+      - name: Add sanitized results and runner hardware metadata to the run summary
         if: always()
         shell: pwsh
         run: |
@@ -253,11 +253,12 @@ jobs:
             Get-Content -LiteralPath $summary -Raw |
               Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           }
-      - name: Retain sanitized test report and runner hardware metadata only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: private-rpf-test-report-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/private-rpf-results/
-          if-no-files-found: warn
-          retention-days: 14
+          $report = Join-Path $env:RUNNER_TEMP 'private-rpf-results/test-report.json'
+          if (Test-Path -LiteralPath $report) {
+            "## Sanitized report and runner hardware" |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            '```json' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            Get-Content -LiteralPath $report -Raw |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          }
