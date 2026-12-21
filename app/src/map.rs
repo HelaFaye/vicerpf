@@ -18,6 +18,42 @@ use std::time::Instant;
 
 const LAYERS: [&str; 4] = ["hd", "lod", "slod", "other"];
 
+/// The 3D bounds and entity count for one map file in the spatial index.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Bounds {
+    lo: [f32; 3],
+    hi: [f32; 3],
+    count: usize,
+}
+
+impl Bounds {
+    fn empty() -> Self {
+        Self { lo: [f32::INFINITY; 3], hi: [f32::NEG_INFINITY; 3], count: 0 }
+    }
+
+    fn include(&mut self, p: [f32; 3]) {
+        for (i, value) in p.into_iter().enumerate() {
+            self.lo[i] = self.lo[i].min(value);
+            self.hi[i] = self.hi[i].max(value);
+        }
+        self.count += 1;
+    }
+
+    fn center(self) -> [f32; 3] {
+        std::array::from_fn(|i| (self.lo[i] + self.hi[i]) / 2.0)
+    }
+
+    fn extent(self) -> [f32; 3] {
+        std::array::from_fn(|i| self.hi[i] - self.lo[i])
+    }
+}
+
+impl Default for Bounds {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
 /// map.bin, read: its map files, and its entities' 20-byte records as they are (f32 x, y, z, u32 archetype,
 /// u32 file | layer << 24), which is also the GPU's vertex buffer.
 pub struct Index {
@@ -27,6 +63,10 @@ pub struct Index {
     recs: Arc<Vec<u8>>,
     lo: [f32; 3],
     hi: [f32; 3],
+    /// Bounds are accumulated while parsing, so jumping to a file does not rescan all entities.
+    file_bounds: Vec<Bounds>,
+    /// The layer encoded in each file's entity records.
+    file_layers: Vec<usize>,
 }
 
 impl Index {
@@ -44,6 +84,31 @@ impl Index {
     }
     fn file(&self, i: usize) -> &str {
         self.files.get((self.word(i, 4) & 0xFF_FFFF) as usize).map_or("?", String::as_str)
+    }
+
+    /// Find map files by full path or a case-insensitive path/filename fragment.
+    /// Exact paths take precedence over substring matches. The returned list is capped, but the
+    /// total count is retained so the UI can ask for a narrower query when it is ambiguous.
+    fn find_files(&self, query: &str, limit: usize) -> (Vec<usize>, usize) {
+        let query = query.trim();
+        if query.is_empty() {
+            return (Vec::new(), 0);
+        }
+        if let Some(i) = self.files.iter().position(|path| path.eq_ignore_ascii_case(query)) {
+            return (vec![i], 1);
+        }
+        let needle = query.to_ascii_lowercase();
+        let mut found = Vec::with_capacity(limit);
+        let mut count = 0;
+        for (i, path) in self.files.iter().enumerate() {
+            if path.to_ascii_lowercase().contains(&needle) {
+                count += 1;
+                if found.len() < limit {
+                    found.push(i);
+                }
+            }
+        }
+        (found, count)
     }
 
     /// The nearest entity to `g` (game x, y) of the layers on, within `r`.
@@ -82,11 +147,27 @@ fn parse(b: &[u8]) -> Result<Index, String> {
     }
     let n = int(at, 4)?;
     let recs = b.get(at + 4..at + 4 + 20 * n).ok_or_else(short)?.to_vec();
-    let mut m = Index { id: LOADS.fetch_add(1, Ordering::Relaxed), files, recs: Arc::new(recs), lo: [f32::INFINITY; 3], hi: [f32::NEG_INFINITY; 3] };
+    let file_count = files.len();
+    let mut m = Index {
+        id: LOADS.fetch_add(1, Ordering::Relaxed),
+        files,
+        recs: Arc::new(recs),
+        lo: [f32::INFINITY; 3],
+        hi: [f32::NEG_INFINITY; 3],
+        file_bounds: vec![Bounds::default(); file_count],
+        file_layers: vec![3; file_count],
+    };
     for i in 0..n {
-        for (c, v) in m.pos(i).into_iter().enumerate() {
+        let p = m.pos(i);
+        for (c, v) in p.into_iter().enumerate() {
             m.lo[c] = m.lo[c].min(v);
             m.hi[c] = m.hi[c].max(v);
+        }
+        let packed = m.word(i, 4);
+        let file = (packed & 0xFF_FFFF) as usize;
+        if let Some(bounds) = m.file_bounds.get_mut(file) {
+            bounds.include(p);
+            m.file_layers[file] = ((packed >> 24) as usize).min(3);
         }
     }
     if n == 0 {
@@ -125,6 +206,12 @@ pub struct MapView {
     loading: bool,
     three: bool,
     on: [bool; 4],
+    /// Search text, capped matches and currently focused map file.
+    file_query: String,
+    file_matches: Vec<usize>,
+    file_match_count: usize,
+    file_search_message: Option<String>,
+    focus_file: Option<usize>,
     /// 2D: the centre (game x, y) and points per game unit (0: fit the map)
     c: [f32; 2],
     scale: f32,
@@ -142,7 +229,7 @@ pub struct MapView {
 impl Default for MapView {
     fn default() -> Self {
         let timing = std::env::var_os("VICERPF_APP_MAPTIME").map(|p| Timing { out: p.into(), start: None, last: Instant::now(), seen: 0, open: 0.0, d2: Vec::new(), d3: Vec::new() });
-        MapView { map: None, loading: false, three: false, on: [true, true, false, false], c: [0.0; 2], scale: 0.0, yaw: 0.6, pitch: 0.6, dist: 0.0, tgt: [0.0; 3], pick: None, xml: None, timing }
+        MapView { map: None, loading: false, three: false, on: [true, true, false, false], file_query: String::new(), file_matches: Vec::new(), file_match_count: 0, file_search_message: None, focus_file: None, c: [0.0; 2], scale: 0.0, yaw: 0.6, pitch: 0.6, dist: 0.0, tgt: [0.0; 3], pick: None, xml: None, timing }
     }
 }
 
@@ -181,11 +268,105 @@ impl MapView {
             }
             None => return,
         };
-        let ext = [m.hi[0] - m.lo[0], m.hi[1] - m.lo[1]].map(|e| e.max(1.0));
+
+        let mut find = false;
+        let mut show_all = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t.t("Jump to map file"));
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.file_query)
+                    .desired_width(360.0)
+                    .hint_text(t.t("Full path or filename fragment")),
+            );
+            if response.changed() {
+                self.file_matches.clear();
+                self.file_match_count = 0;
+                self.file_search_message = None;
+            }
+            find = ui.button(t.t("Find")).clicked()
+                || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+            if let Some(path) = self.focus_file.and_then(|i| m.files.get(i)) {
+                ui.label(format!("{} {}", t.t("Focused:"), path));
+                show_all = ui.button(t.t("Show all")).clicked();
+            }
+        });
+
+        if show_all {
+            self.focus_file = None;
+            self.scale = 0.0;
+            self.dist = 0.0;
+            self.pick = None;
+            self.xml = None;
+            self.file_matches.clear();
+            self.file_match_count = 0;
+            self.file_search_message = Some(t.t("Showing the whole map").to_string());
+        }
+
+        let mut focus_request = None;
+        if find {
+            let (matches, count) = m.find_files(&self.file_query, 8);
+            self.file_matches = matches;
+            self.file_match_count = count;
+            self.file_search_message = if count == 0 {
+                Some(t.t("No map files matched").to_string())
+            } else if count == 1 {
+                None
+            } else {
+                Some(format!("{} {}", count, t.t("matches; choose a file below")))
+            };
+            if count == 1 {
+                focus_request = self.file_matches.first().copied();
+            }
+        }
+
+        let mut chosen_result = None;
+        if self.file_match_count > 1 {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(t.t("Matching map files"));
+                for index in self.file_matches.iter().copied() {
+                    if ui.small_button(m.files[index].as_str()).clicked() {
+                        chosen_result = Some(index);
+                    }
+                }
+            });
+        }
+        if chosen_result.is_some() {
+            focus_request = chosen_result;
+        }
+
+        if let Some(index) = focus_request {
+            if let Some(bounds) = m.file_bounds.get(index).copied().filter(|b| b.count > 0) {
+                let layer = m.file_layers.get(index).copied().unwrap_or(3).min(3);
+                let center = bounds.center();
+                let size = bounds.extent().map(|e| e.max(1.0));
+                self.focus_file = Some(index);
+                self.on[layer] = true;
+                self.c = [center[0], center[1]];
+                self.scale = 0.0;
+                self.dist = size[0].max(size[1]).max(size[2]);
+                self.tgt = center;
+                self.pick = None;
+                self.xml = None;
+                self.file_matches.clear();
+                self.file_match_count = 0;
+                self.file_search_message = Some(format!("{} ({} entities)", t.t("Focused map file"), bounds.count));
+            } else {
+                self.file_search_message = Some(t.t("Map file has no indexed entities").to_string());
+            }
+        }
+        if let Some(message) = &self.file_search_message {
+            ui.label(message);
+        }
+
+        let focused_bounds = self.focus_file
+            .and_then(|i| m.file_bounds.get(i).copied())
+            .filter(|bounds| bounds.count > 0);
+        let (view_lo, view_hi) = focused_bounds.map_or((m.lo, m.hi), |bounds| (bounds.lo, bounds.hi));
+        let ext = [view_hi[0] - view_lo[0], view_hi[1] - view_lo[1]].map(|e| e.max(1.0));
         if self.dist == 0.0 {
-            self.c = [(m.lo[0] + m.hi[0]) / 2.0, (m.lo[1] + m.hi[1]) / 2.0];
-            self.dist = ext[0].max(ext[1]);
-            self.tgt = [self.c[0], self.c[1], 0.0];
+            self.c = [(view_lo[0] + view_hi[0]) / 2.0, (view_lo[1] + view_hi[1]) / 2.0];
+            self.dist = ext[0].max(ext[1]).max((view_hi[2] - view_lo[2]).max(1.0));
+            self.tgt = [self.c[0], self.c[1], if focused_bounds.is_some() { (view_lo[2] + view_hi[2]) / 2.0 } else { 0.0 }];
         }
 
         // the measure (VICERPF_APP_MAPTIME): the open time at the first frame after the map was drawn, then
@@ -571,6 +752,12 @@ mod tests {
         assert_eq!((m.n(), m.pos(0), m.word(0, 3), m.layer(0), m.file(0)), (3, [-1485.451, 101.75, 1.33], 0xEA2C0718, 0, "a.rpf/m_hd.zmap"));
         assert_eq!((m.layer(2), m.file(2), m.pos(2)), (2, "b.rpf/m_slod1.zmap", [10.0, -20.0, 30.0]));
         assert_eq!((m.lo, m.hi), ([-1485.451, -20.0, 1.33], [10.0, 101.75, 30.0]));
+        assert_eq!(m.file_layers, [0, 2]);
+        assert_eq!(m.file_bounds[0], Bounds { lo: [-1485.451, 2.0, 1.33], hi: [1.0, 101.75, 3.0], count: 2 });
+        assert_eq!(m.file_bounds[1], Bounds { lo: [10.0, -20.0, 30.0], hi: [10.0, -20.0, 30.0], count: 1 });
+        assert_eq!(m.find_files("A.RPF/M_HD.ZMAP", 8), (vec![0], 1));
+        assert_eq!(m.find_files("m_", 1), (vec![0], 2));
+        assert_eq!(m.find_files("not-a-map-file", 8), (Vec::new(), 0));
         // the slod entity is the nearest, but only found with slod on
         assert_eq!(m.pick([true, true, false, false], [9.0, -19.0], 5.0), None);
         assert_eq!(m.pick([true, true, true, false], [9.0, -19.0], 5.0), Some(2));
