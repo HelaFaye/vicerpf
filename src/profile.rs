@@ -728,9 +728,9 @@ mod tests {
     }
 
     #[test]
-    fn rejects_byte_total_mismatch() {
+    fn rejects_file_byte_total_mismatch_for_complete_profiles() {
         let mut value = profile();
-        value["totals"]["memory_bytes"] = json!(73728);
+        value["totals"]["file_bytes"] = json!(98_303);
         assert!(validate(&value).is_err());
     }
 }
