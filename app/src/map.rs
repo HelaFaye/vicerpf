@@ -652,7 +652,7 @@ struct P { @builtin(position) p: vec4<f32>, @location(0) c: vec3<f32> }
     let l = min(w >> 24u, 3u);
     var o: P;
     o.c = colour[l];
-    if (u.on[l] < 0.5 || (u.half.z > 0.5 && (w & 0x00FF_FFFFu) != u32(u.half.w))) {
+    if (u.on[l] < 0.5 || (u.half.z > 0.5 && (w & 0x00FFFFFFu) != u32(u.half.w))) {
         o.p = vec4(2.0, 2.0, 2.0, 1.0);
         return o;
     }
