@@ -407,14 +407,13 @@ fn validate(profile: &Value) -> Result<Summary> {
         number(totals, "dropped_event_count", "totals")? == dropped_events,
         "totals.dropped_event_count conflicts with coverage"
     );
-    // Exact file-byte buckets partition the source bytes. With a complete collector, their sum
-    // must therefore equal the run total. A dropped event can leave the range view incomplete.
-    ensure!(
-        range_file_bytes <= summary.file_bytes,
-        "range file_bytes exceed the run total"
-    );
+    // Exact source ranges partition the successful read bytes. Dropped events can make the
+    // serialized ranges incomplete, but a range total must never exceed the run-level total.
+    ensure!(range_file_bytes <= summary.file_bytes, "range file_bytes exceed the run total");
+    ensure!(range_memory_bytes <= summary.memory_bytes, "range memory_bytes exceed the run total");
     if dropped_events == 0 {
         ensure!(range_file_bytes == summary.file_bytes, "complete range file_bytes do not match totals");
+        ensure!(range_memory_bytes == summary.memory_bytes, "complete range memory_bytes do not match totals");
         ensure!(
             range_file_requests >= summary.file_requests,
             "range file_requests are fewer than the run total"
@@ -424,15 +423,8 @@ fn validate(profile: &Value) -> Result<Summary> {
             "range memory_requests are fewer than the run total"
         );
         ensure!(
-            address_only_memory_requests >= summary.unattributed_memory_requests,
-            "address-only range requests are fewer than the run total"
-        );
-        // Exact memory bytes are partitioned by bucket. Approximate and address-only spans
-        // attribute the complete observed read to each touched 64 KiB bucket, so their range
-        // byte sum can exceed the run-level memory total.
-        ensure!(
-            range_memory_bytes >= summary.memory_bytes,
-            "range memory_bytes are fewer than the run total"
+            address_only_memory_requests == summary.unattributed_memory_requests,
+            "address-only memory_requests do not match unattributed_memory_requests"
         );
     }
     ensure!(
@@ -629,21 +621,19 @@ mod tests {
     }
 
     #[test]
-    fn accepts_bucket_repeated_bytes_for_multibucket_memory_provenance() {
+    fn accepts_bucket_request_counts_exceeding_run_totals() {
         let mut value = profile();
-        value["ranges"][1]["extent_bytes"] = json!(131072);
-        value["ranges"][1]["memory_requests"] = json!(2);
-        value["ranges"][1]["memory_bytes"] = json!(16384);
+        value["ranges"][0]["file_requests"] = json!(4);
+        value["ranges"][0]["memory_requests"] = json!(3);
         let summary = validate(&value).unwrap();
+        assert_eq!(summary.file_requests, 3);
         assert_eq!(summary.memory_requests, 4);
-        assert_eq!(summary.memory_bytes, 77_824);
-        assert_eq!(summary.source_span_ranges, 1);
     }
 
     #[test]
     fn rejects_range_memory_bytes_below_run_total_for_complete_profiles() {
         let mut value = profile();
-        value["totals"]["memory_bytes"] = json!(80_000);
+        value["totals"]["memory_bytes"] = json!(73_728);
         assert!(validate(&value).is_err());
     }
 
