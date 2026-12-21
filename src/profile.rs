@@ -154,6 +154,7 @@ fn validate(profile: &Value) -> Result<Summary> {
     let event_sources = required(coverage, "event_sources", "coverage")?
         .as_array()
         .context("coverage.event_sources must be an array")?;
+    ensure!(event_sources.len() == 2, "coverage.event_sources must contain exactly two event classes");
     let observed: BTreeSet<&str> = event_sources
         .iter()
         .map(|v| v.as_str().context("coverage.event_sources contains a non-string"))
@@ -205,6 +206,7 @@ fn validate(profile: &Value) -> Result<Summary> {
     let sources = required(root, "sources", "profile")?
         .as_array()
         .context("sources must be an array")?;
+    ensure!(sources.len() <= 65_536, "access profile exceeds the 65,536 source limit");
     let mut source_ids = BTreeMap::<String, &'static str>::new();
     let mut title_relative_sources = 0_u64;
     let mut outside_title_sources = 0_u64;
@@ -288,6 +290,21 @@ fn validate(profile: &Value) -> Result<Summary> {
         let memory_requests = number(range, "memory_requests", "range")?;
         let memory_bytes = number(range, "memory_bytes", "range")?;
         let _duration_ns = number(range, "duration_ns", "range")?;
+        let allowed_fields: &[&str] = match precision {
+            "exact" => &[
+                "source_id", "precision", "offset_bytes", "bin_size_bytes", "file_requests",
+                "file_bytes", "memory_requests", "memory_bytes", "duration_ns"
+            ],
+            "source_span" | "address_only" => &[
+                "source_id", "precision", "offset_bytes", "extent_bytes", "file_requests",
+                "file_bytes", "memory_requests", "memory_bytes", "duration_ns"
+            ],
+            _ => bail!("unsupported range precision"),
+        };
+        ensure!(
+            range.keys().all(|key| allowed_fields.contains(&key.as_str())),
+            "range contains an unsupported field (possible private address or unrecognized metadata)"
+        );
 
         range_file_requests = checked_add(range_file_requests, file_requests, "file request count")?;
         range_memory_requests = checked_add(range_memory_requests, memory_requests, "memory request count")?;
