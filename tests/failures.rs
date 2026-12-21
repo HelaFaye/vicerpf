@@ -71,6 +71,94 @@ fn every_command_fails_with_one_error_line_and_exit_code_1() {
 }
 
 #[test]
+fn profile_inspect_is_read_only_sanitized_and_needs_no_game() {
+    let d = scratch("profile-inspect");
+    let path = d.join("access.json");
+    let profile = serde_json::json!({
+        "format": "repack.upload/access-profile",
+        "format_version": 1,
+        "producer": {
+            "name": "SixEra",
+            "revision": null,
+            "instrumentation": "directstorage-source-v1"
+        },
+        "run": {
+            "started_at": null,
+            "ended_at": null,
+            "game_build": null,
+            "workload_id": null,
+            "cache_state": "unknown",
+            "storage": {"medium": "unknown", "device": null, "filesystem": null},
+            "host": {"os": "Windows", "architecture": "x86_64"}
+        },
+        "coverage": {
+            "event_sources": [
+                "directstorage_file_source",
+                "directstorage_explicit_memory_source"
+            ],
+            "cpu_loads": "not_observed",
+            "gpu_shader_loads": "not_observed",
+            "ordinary_file_io": "not_observed",
+            "sampling": "unsampled",
+            "ranges_complete": true,
+            "range_count": 1,
+            "omitted_range_count": 0,
+            "dropped_event_count": 0,
+            "duration_semantics": "source_operation_time_inclusive_per_touched_bucket"
+        },
+        "sources": [{
+            "source_id": "s0",
+            "path": "data/common.rpf",
+            "path_scope": "title_relative",
+            "size_bytes": null,
+            "sha256": null
+        }],
+        "ranges": [{
+            "source_id": "s0",
+            "precision": "exact",
+            "offset_bytes": 0,
+            "bin_size_bytes": 65536,
+            "file_requests": 1,
+            "file_bytes": 4096,
+            "memory_requests": 0,
+            "memory_bytes": 0,
+            "duration_ns": 1000
+        }],
+        "totals": {
+            "file_requests": 1,
+            "file_bytes": 4096,
+            "memory_requests": 0,
+            "memory_bytes": 0,
+            "unattributed_memory_requests": 0,
+            "dropped_event_count": 0
+        }
+    });
+    let bytes = serde_json::to_vec_pretty(&profile).unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let path_arg = path.to_string_lossy().into_owned();
+    let output = Command::new(env!("CARGO_BIN_EXE_vicerpf"))
+        .args(["profile", "inspect", &path_arg, "--json"])
+        .env_remove("VICERPF_NAMES")
+        .output()
+        .unwrap();
+
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let summary: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(summary["valid"], true);
+    assert_eq!(summary["source_identity"]["quality"], "missing_fingerprints");
+    assert_eq!(summary["source_identity"]["verified_against_archive"], false);
+    assert_eq!(summary["archive_mapping"]["performed"], false);
+    assert_eq!(summary["optimization_allowed"], false);
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("data/common.rpf"));
+    assert!(!stdout.contains("offset_bytes"));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn a_wrong_command_line_exits_2() {
     assert_eq!(run(&["ls"]).0, 2);
     assert_eq!(run(&["no-such-command"]).0, 2);
