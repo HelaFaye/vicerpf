@@ -78,6 +78,10 @@ pub fn inspect(path: &Path, json_output: bool) -> Result<()> {
                     "unknown": summary.unknown_sources,
                     "with_size_and_sha256": summary.fingerprinted_sources
                 },
+                "source_identity": {
+                    "quality": source_identity_quality(&summary),
+                    "verified_against_archive": false
+                },
                 "coverage": {
                     "ranges_complete": summary.ranges_complete,
                     "dropped_event_count": summary.dropped_events,
@@ -96,7 +100,8 @@ pub fn inspect(path: &Path, json_output: bool) -> Result<()> {
                     "memory_bytes": summary.memory_bytes,
                     "unattributed_memory_requests": summary.unattributed_memory_requests
                 },
-                "mapping_performed": false,
+                "archive_mapping": { "status": "not_attempted", "performed": false },
+                "optimization_allowed": false,
                 "repack_plan_generated": false,
                 "mapping_blockers": blockers
             })
@@ -133,8 +138,12 @@ pub fn inspect(path: &Path, json_output: bool) -> Result<()> {
             summary.memory_bytes,
             summary.unattributed_memory_requests
         );
-        println!("Archive mapping: not performed; this command is read-only.");
-        println!("Repack/prefetch planning: not performed.");
+        println!(
+            "Source identity: {} (not verified against a local archive)",
+            source_identity_quality(&summary)
+        );
+        println!("Archive mapping: not attempted; this command is read-only.");
+        println!("Optimization/repack/prefetch: not allowed or performed.");
         for blocker in &summary.mapping_blockers {
             println!("Mapping blocker: {blocker}");
         }
@@ -447,6 +456,20 @@ fn validate(profile: &Value) -> Result<Summary> {
     Ok(summary)
 }
 
+fn source_identity_quality(summary: &Summary) -> &'static str {
+    if summary.sources == 0 {
+        "no_sources"
+    } else if summary.fingerprinted_sources == summary.sources
+        && summary.title_relative_sources == summary.sources
+    {
+        "fingerprints_present_but_unverified"
+    } else if summary.fingerprinted_sources == 0 {
+        "missing_fingerprints"
+    } else {
+        "partial_fingerprints"
+    }
+}
+
 fn safe_relative_path(path: &str) -> bool {
     if path.is_empty()
         || path.starts_with('/')
@@ -594,6 +617,7 @@ mod tests {
         assert_eq!(summary.address_only_ranges, 1);
         assert_eq!(summary.memory_bytes, 77_824);
         assert_eq!(summary.fingerprinted_sources, 0);
+        assert_eq!(source_identity_quality(&summary), "missing_fingerprints");
         assert!(summary.mapping_blockers.iter().any(|item| item.contains("address-only")));
         assert!(!summary.mapping_blockers.is_empty());
     }
@@ -657,6 +681,7 @@ mod tests {
         value["sources"][0]["sha256"] = json!("a".repeat(64));
         let summary = validate(&value).unwrap();
         assert_eq!(summary.fingerprinted_sources, 1);
+        assert_eq!(source_identity_quality(&summary), "fingerprints_present_but_unverified");
         assert!(summary.mapping_blockers.iter().any(|item| item.contains("no local archive")));
     }
 
