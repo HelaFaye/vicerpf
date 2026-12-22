@@ -15,6 +15,11 @@ on:
         required: false
         default: ""
         type: string
+      test_output:
+        description: Also run victory-shader's GPU test modules with their output shown, to see which dispatched on WARP and which skipped
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -123,6 +128,13 @@ jobs:
       - name: Default tests
         working-directory: belobug
         run: cargo test --workspace --locked
+      # A GPU test that finds no device it can use prints why and still reports `ok`;
+      # only its output tells a dispatch from a skip. One thread keeps each test's
+      # lines together.
+      - name: victory-shader GPU tests with their output
+        if: ${{ inputs.test_output }}
+        working-directory: belobug
+        run: "cargo test -p victory-shader --locked -- --test-threads=1 --nocapture emit::"
       - name: Parse private bundle test script
         shell: pwsh
         working-directory: belobug
