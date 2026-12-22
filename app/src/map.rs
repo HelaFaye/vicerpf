@@ -931,4 +931,99 @@ mod tests {
         let open: f32 = report.lines().find_map(|l| l.strip_prefix("open ")?.strip_suffix(" s")?.parse().ok()).unwrap();
         assert!(open < 30.0, "{report}");
     }
+
+    /// The map's navigation on the game's whole map, by clicks and typing into the Map view with no window:
+    /// VICERPF_GAME_DIR and VICERPF_BIN set, `cargo test --release -- --ignored navigation`.
+    #[test]
+    #[ignore = "reads the game's whole map"]
+    fn navigation_works_on_the_games_map() {
+        use egui::{Event, Modifiers, PointerButton, Shape};
+        let game = PathBuf::from(std::env::var_os("VICERPF_GAME_DIR").expect("VICERPF_GAME_DIR"));
+        let (backend, texts, mut view, ctx) = (Backend::start(&game), Texts::default(), MapView::default(), egui::Context::default());
+        // one frame with these events; gives the text drawn and where its middle is
+        let frame = |view: &mut MapView, events: Vec<Event>| -> Vec<(String, egui::Pos2)> {
+            fn texts_of(s: &Shape, out: &mut Vec<(String, egui::Pos2)>) {
+                match s {
+                    Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect().center())),
+                    Shape::Vec(v) => v.iter().for_each(|s| texts_of(s, out)),
+                    _ => {}
+                }
+            }
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))), events, ..Default::default() };
+            let o = ctx.run_ui(raw, |ui| view.ui(ui, &backend, &texts));
+            let mut out = Vec::new();
+            o.shapes.iter().for_each(|s| texts_of(&s.shape, &mut out));
+            out
+        };
+        let click = |view: &mut MapView, at: egui::Pos2| {
+            let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            for e in [Event::PointerMoved(at), press(true), press(false)] {
+                frame(view, vec![e]);
+            }
+            frame(view, vec![])
+        };
+        let at = |drawn: &[(String, egui::Pos2)], what: &str| drawn.iter().find(|d| d.0 == what).unwrap_or_else(|| panic!("no {what:?} in {drawn:?}")).1;
+        let start = Instant::now();
+        while !matches!(backend.state(), crate::backend::State::Ready) || view.map.is_none() {
+            assert!(start.elapsed().as_secs() < 120, "the map did not open");
+            if matches!(backend.state(), crate::backend::State::Ready) {
+                frame(&mut view, vec![]);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        // a file by a part of its name: only its entities, all in its bounds
+        let drawn = frame(&mut view, vec![]);
+        click(&mut view, at(&drawn, "Full path or filename fragment"));
+        frame(&mut view, vec![Event::Text("ap_08_hd_8_60_76".into())]);
+        let drawn = frame(&mut view, vec![]);
+        let drawn = click(&mut view, at(&drawn, "Find"));
+        let file = view.focus_file.expect("a file is focused");
+        let m = view.map.as_ref().unwrap().as_ref().unwrap();
+        let b = m.file_bounds[file];
+        eprintln!("{} {b:?}", m.files[file]);
+        assert!(m.files[file].contains("ap_08_hd_8_60_76") && b.count > 0);
+        assert_eq!(view.tgt, b.center());
+        assert!(drawn.iter().any(|d| d.0.starts_with("Focused map file")));
+
+        // Show all, then a place: the camera is on it and the four layers are on
+        click(&mut view, at(&drawn, "Show all"));
+        assert_eq!(view.focus_file, None);
+        let drawn = frame(&mut view, vec![]);
+        click(&mut view, at(&drawn, "Game X, Y or X, Y, Z"));
+        frame(&mut view, vec![Event::Text("-2517.03, -718.626, 4.192".into())]);
+        let drawn = frame(&mut view, vec![]);
+        click(&mut view, at(&drawn, "Go"));
+        assert_eq!((view.c, view.tgt, view.on), ([-2517.03, -718.626], [-2517.03, -718.626, 4.192], [true; 4]));
+
+        // the entity a click there picks (a road cone of that file), then Center on entity after a drag away
+        view.pick = None;
+        let m = view.map.as_ref().unwrap().as_ref().unwrap();
+        let near = m.pick(view.on, view.c, 8.0 / view.scale, None).expect("an entity at that place");
+        let pos = m.pos(near);
+        let drag = |p: [f32; 2], view: &mut MapView| {
+            let (a, b) = (egui::pos2(700.0, 600.0), egui::pos2(700.0 + p[0], 600.0 + p[1]));
+            let press = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            for e in [Event::PointerMoved(a), press(a, true), Event::PointerMoved(b), press(b, false)] {
+                frame(view, vec![e]);
+            }
+        };
+        // the map's rect starts below the controls: its middle is where view.c is drawn, so click along the middle
+        // column until the entity is picked
+        for y in 0..900 {
+            click(&mut view, egui::pos2(700.0, y as f32));
+            if view.pick.is_some() {
+                break;
+            }
+        }
+        let p = view.pick.as_ref().expect("a click picks an entity");
+        let (name, picked) = (p.name.clone(), p.pos);
+        eprintln!("picked {name} at {picked:?}; nearest to the place {pos:?}");
+        drag([150.0, 90.0], &mut view);
+        assert_ne!(view.c, [picked[0], picked[1]]);
+        assert!(view.pick.is_some(), "a drag keeps the pick");
+        let drawn = frame(&mut view, vec![]);
+        click(&mut view, at(&drawn, "Center on entity"));
+        assert_eq!((view.c, view.tgt), ([picked[0], picked[1]], picked));
+    }
 }

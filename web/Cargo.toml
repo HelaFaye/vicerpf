@@ -1,6 +1,6 @@
 [package]
 name = "vicerpf-web"
-version = "0.9.6"
+version = "0.9.7"
 edition = "2021"
 description = "vicerpf in the browser: GTA VI RPF9 archives read from the user's own files, nothing uploaded"
 license = "MIT"

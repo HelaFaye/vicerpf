@@ -627,15 +627,8 @@ fn loose_from(ctx: &Ctx, game: &Path, list: &[(String, PathBuf)], work: &Path, o
             put(format!("g/{top}"), &whole(&top)?)?;
             continue;
         };
-        // the entry this file changes: itself, itself less a converted form's suffix (x.zmt.xml, x.zdr.glb), or the
-        // entry it is inside of (x.ztd/<texture>.png)
         let inner = parts[k..].join("/");
-        let mut tries = vec![inner.clone()];
-        if let Some((stem, _)) = inner.rsplit_once('.') {
-            tries.push(stem.to_string());
-        }
-        let segs: Vec<&str> = inner.split('/').collect();
-        tries.extend((1..segs.len()).rev().map(|j| segs[..j].join("/")));
+        let tries = entries_of(&inner);
         let base = work.join(&top).to_string_lossy().replace('\\', "/");
         let (path, a, e) = tries
             .iter()
@@ -672,6 +665,16 @@ fn nested_of(game: &Path, rel: &str) -> Option<(String, String)> {
     Some((top, parts[k..=j].join("/")))
 }
 
+/// The entries a mod's file may be for, the likeliest first: itself, itself less a converted form's or a patch's
+/// suffix (x.zmt.xml, x.zdr.glb, x.zmt.patch.json), or one it is inside of (x.ztd/<texture>.png).
+fn entries_of(inner: &str) -> Vec<String> {
+    let mut tries = vec![inner.to_string()];
+    tries.extend(crate::patch::stem(inner).or(inner.rsplit_once('.').map(|x| x.0)).map(str::to_string));
+    let segs: Vec<&str> = inner.split('/').collect();
+    tries.extend((1..segs.len()).rev().map(|j| segs[..j].join("/")));
+    tries
+}
+
 type Streamed = (Vec<(String, Vec<u8>)>, Vec<(String, PathBuf)>);
 /// The files of `list` that make loose streamed resources, as (`stream/<file name>`, the file's bytes), and the
 /// rest of `list`. A resource's files are found in the game's own archives (a nested one in levels.rpf is read where
@@ -696,12 +699,7 @@ fn loose_streamed(ctx: &Ctx, game: &Path, list: &[(String, PathBuf)]) -> Result<
             continue;
         };
         let (top, inner) = (parts[..k].join("/"), parts[k..].join("/"));
-        let mut tries = vec![inner.clone()];
-        if let Some((stem, _)) = inner.rsplit_once('.') {
-            tries.push(stem.to_string());
-        }
-        let segs: Vec<&str> = inner.split('/').collect();
-        tries.extend((1..segs.len()).rev().map(|j| segs[..j].join("/")));
+        let tries = entries_of(&inner);
         let base = game.join(&top).to_string_lossy().replace('\\', "/");
         let found = tries.iter().find_map(|c| match ctx.open_unmapped(&format!("{base}/{c}")) {
             Ok((a, Some(e))) => Some((c.clone(), a, e)),
@@ -1093,6 +1091,29 @@ pub(crate) mod tests {
         assert_eq!(mount_of("pack/story000_restofworld/story000_restofworld.rpf"), None);
     }
 
+    /// A GTA V car's handling (`gta5 handling`) packs loose (VICERPF_GAME_DIR): each value reads back on the banshee,
+    /// both axles' suspension too, and no other line of the file changes.
+    #[test]
+    #[ignore]
+    fn a_gta5_handling_packs_loose() {
+        let Some((dir, ctx)) = crate::tests::game() else { return };
+        let tmp = std::env::temp_dir().join(format!("vicerpf-handling-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let meta = "<CHandlingDataMgr><HandlingData><Item type=\"CHandlingData\"><handlingName>MYCAR</handlingName><fMass value=\"3210\" /><fDriveBiasFront value=\"0.77\" /><fSteeringLock value=\"20\" /><fInitialDriveMaxFlatVel value=\"90\" /><fSuspensionRaise value=\"0.0321\" /></Item></HandlingData></CHandlingDataMgr>";
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("handling.meta"), meta).unwrap();
+        crate::gta5::print_handling(&tmp.join("handling.meta"), None, "banshee", &tmp.join("mod"), true).unwrap();
+        assert_eq!(pack_loose(&ctx, &dir, &tmp.join("mod"), &tmp.join("out")).unwrap(), ["platform/data/vehiclehandling.zmt"]);
+        let (a, e) = ctx.open(&format!("{}/data.rpf/data/vehiclehandling.zmt", dir.to_string_lossy().replace('\\', "/"))).unwrap();
+        let xml = |b: &[u8]| crate::pso::to_xml(b, 0, &crate::psin::Dict(&|_| None)).unwrap().unwrap();
+        let old = xml(&a.read(&ctx.exe, &e.unwrap()).unwrap());
+        let new = xml(&std::fs::read(tmp.join("out/platform/data/vehiclehandling.zmt")).unwrap());
+        assert_eq!(old.lines().count(), new.lines().count());
+        let changed: Vec<_> = old.lines().zip(new.lines()).filter(|(o, n)| o != n).map(|(_, n)| n.trim().to_string()).collect();
+        assert_eq!(changed, ["<_0x23762435>3210</_0x23762435>", "<_0xB52D7A76>36.666668</_0xB52D7A76>", "<_0x72D22009>0.0321</_0x72D22009>", "<_0x72D22009>0.0321</_0x72D22009>", "<_0xD9CD734B>0.34906584</_0xD9CD734B>", "<_0xBD115D49>0.77</_0xBD115D49>"]);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     /// `pack --loose` with streamed resources (VICERPF_GAME_DIR): a .ztyp's XML, inside an archive nested in levels.rpf,
     /// comes out as stream/<name> with the header the game's archive would give it and the entry read back from it;
     /// a file the mod has under stream/ is copied when it reads as a loose resource and refused when it doesn't.
@@ -1245,7 +1266,7 @@ pub(crate) mod tests {
     #[test]
     fn loose_files_are_left_out_and_wrong_forms_named() {
         let ctx = ctx();
-        let dir = std::env::temp_dir().join(format!("vicerpf-loose-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vicerpf-forms-{}", std::process::id()));
         let game = dir.join("game");
         std::fs::create_dir_all(&game).unwrap();
         archive(&ctx, &game.join("x.rpf"), &[(COL_LOC, 24), (COL_NAME, 8)], vec![("lang", None, table())]);
