@@ -42,6 +42,13 @@ The workflow accepts an exact 40-character commit SHA. It checks that the
 source repository is still private and that the commit exists before any
 build jobs start.
 
+The Windows diagnostics job also runs the recorder/replayer integration
+test separately with `VICTORY_WARP=1` and `--nocapture`. That explicitly
+selects DXGI's WARP software adapter (rather than trusting the default adapter)
+and prints whether the adapter was created; the test fails instead of silently
+skipping when explicitly requested WARP creation fails. This is the replay
+fixture gate, not a substitute for testing on the owner's Vega under Wine.
+
 ## Trigger source validation plus the private bundle test
 
 The local Belobug publisher performs this dispatch automatically after both
