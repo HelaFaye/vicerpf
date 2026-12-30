@@ -1,7 +1,7 @@
 # Belobug CI runner integration
 
 This public repository hosts the GitHub Actions workflow that validates the
-private `HelaFaye/Belobug-HUD-Audit-Handoff` source and its private RPF test
+private `HelaFaye/Belobug-VIctory` source and its private RPF test
 bundles. Belobug intentionally contains **no GitHub Actions workflow files or
 CI jobs**.
 
@@ -11,7 +11,7 @@ Add a repository Actions secret in this repository:
 
 - Name: `BELOBUG_READ_TOKEN`
 - Value: a fine-grained personal access token owned by `HelaFaye`
-- Repository access: only `HelaFaye/Belobug-HUD-Audit-Handoff`
+- Repository access: only `HelaFaye/Belobug-VIctory`
 - Repository permission: **Contents: read** (Metadata read is automatic)
 
 Do not grant Contents write, Actions write, Administration, or access to other
