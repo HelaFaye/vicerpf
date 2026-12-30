@@ -170,6 +170,11 @@ jobs:
       - name: Diagnostics tests
         working-directory: belobug
         run: cargo test --workspace --all-features --locked -- --test-threads=1
+      - name: Replay recorder regression on WARP (must create an adapter)
+        working-directory: belobug
+        env:
+          VICTORY_WARP: "1"
+        run: cargo test --locked -p victory-gpu --features diagnostics --test replay a_frame_is_recorded_and_replayed -- --exact --test-threads=1 --nocapture
 
   bundle-tooling:
     # Publisher scripts are required only for an explicit private-bundle validation.
