@@ -144,11 +144,9 @@ impl Converter for CommandPlugin {
             return None;
         }
         Some((|| {
-            let tmp = std::env::temp_dir().join(format!("vicerpf-original-{}-{:x}", std::process::id(), crate::hash::name64(name)));
-            std::fs::write(&tmp, original)?;
-            let r = run(&self.dir, &self.back, name, file, Some(&tmp));
-            let _ = std::fs::remove_file(&tmp);
-            r
+            let tmp = crate::temp::folder("original")?;
+            std::fs::write(tmp.join("original"), original)?;
+            run(&self.dir, &self.back, name, file, Some(&tmp.join("original")))
         })()
         .with_context(|| format!("plugin {}", self.name)))
     }

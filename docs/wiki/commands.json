@@ -1,0 +1,1986 @@
+{
+ "everywhere": [
+  {
+   "name": "--exe <EXE>",
+   "text": "The game executable the keys are read from (default: the game's executable above the archive)"
+  },
+  {
+   "name": "--names <NAMES>",
+   "text": "The name list (default: VICERPF_NAMES, else names.txt in the vicerpf data folder)"
+  },
+  {
+   "name": "--json",
+   "text": "Output JSON: one object per line for lists, one object for summaries"
+  },
+  {
+   "name": "--layer <LAYER>",
+   "text": "The layer the game runs under, for the default mods folder: victory (the default), larp, darner or vodka [possible values: victory, larp, darner, vodka]"
+  }
+ ],
+ "commands": {
+  "info": {
+   "since": "0.1.0",
+   "about": "Header and table-of-contents summary of an archive",
+   "usage": "vicerpf info [OPTIONS] <PATH>",
+   "arguments": [
+    {
+     "name": "<PATH>",
+     "text": ""
+    }
+   ],
+   "options": []
+  },
+  "ls": {
+   "since": "0.1.0",
+   "about": "List the entries of an archive",
+   "usage": "vicerpf ls [OPTIONS] <PATH>",
+   "arguments": [
+    {
+     "name": "<PATH>",
+     "text": ""
+    }
+   ],
+   "options": [
+    {
+     "name": "-r, --recursive",
+     "text": "Also list inside nested archives",
+     "since": "0.1.0"
+    },
+    {
+     "name": "-l, --long",
+     "text": "Sizes, location and how each entry is stored",
+     "since": "0.1.0"
+    }
+   ]
+  },
+  "convert": {
+   "since": "0.2.0",
+   "about": "Convert entries to formats other tools read: PSIN and RBF0 files (menu and HUD layouts) and other PSO resources to XML, text tables to JSON, textures to PNG/DDS (also loose .ttpf stores), AWC audio to Ogg Opus (PCM sounds and impulse responses to WAV, XMA2 sounds to XMA), models to glTF, menus to SWF",
+   "usage": "vicerpf convert [OPTIONS] <PATH>",
+   "arguments": [
+    {
+     "name": "<PATH>",
+     "text": "An entry, or an archive (all its entries)"
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "[default: out]",
+     "since": "0.2.0"
+    },
+    {
+     "name": "-r, --recursive",
+     "text": "Also inside nested archives",
+     "since": "0.2.0"
+    },
+    {
+     "name": "--dds",
+     "text": "Write each texture as DDS, with all its levels, instead of PNG (a format without a PNG form always is: BC2, BC6H and the floats DXGI 10 and 41). `mod pack` takes it back as it is",
+     "since": "0.2.1"
+    },
+    {
+     "name": "--wav",
+     "text": "Write each Opus sound as a 16-bit WAV at 48 kHz instead of Ogg Opus (PCM sounds are WAV anyway). `mod pack` takes a WAV, Ogg Vorbis, FLAC or MP3 back and encodes it as the sound is held",
+     "since": "0.5.0"
+    },
+    {
+     "name": "--overwrite",
+     "text": "Write over files that are there with other contents (without it they stay as they are, each is named, and the command ends with an error)",
+     "since": "0.16.0"
+    },
+    {
+     "name": "--join <PATTERN>",
+     "text": "Write the models of the archive whose name matches (* and ?) into one glTF, named after the pattern, on the bones of --skeleton: a ped's parts (\"cs_name_*+hi.zdd\") as one model with one armature. Give it several times to pick the parts (head, shirt, trousers, ...); \"<archive>/<pattern>\" takes parts of another archive (the arms of metapeds_hand.rpf); a pattern that matches no model is an error. A part whose shaders name no base colour gets a stand-in: the one a kit lists for it (a skin tone), else its texture set's albedo (<set>_c0_000_ab), not the colours the game composes",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--skeleton <ENTRY>",
+     "text": "With --join: the entry that holds the skeleton, by its full path. A ped's is a fragment (.zft) of metaped_fragments.rpf; a part's bones meet its bones by the hash of their name",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--clip <ENTRY>",
+     "text": "An animation clip (a .zcd or .zad entry, by its full path) to add to each model written, as a glTF animation: the bone rotations and translations of the bones the model has (a ped's walk on its skeleton)",
+     "since": "0.5.0"
+    },
+    {
+     "name": "--face",
+     "text": "Add the expressions of a ped's head to its model as shape keys (glTF morph targets): `expression 0` and on, one for each weight the game gives a face. With --join the head of the whole ped gets them",
+     "since": "0.15.0"
+    }
+   ]
+  },
+  "script": {
+   "since": "0.9.0",
+   "about": "A script program (a .zscript entry) as C-like text, to standard output: its functions with if/else, loops and switches, natives by name (VICERPF_NATIVES), calls into other programs by their program's name. It reads every program of the entry's archive (calls, types and vtables come from the others), which takes a few seconds. A function whose stack effects are not all known comes out as its listing",
+   "usage": "vicerpf script [OPTIONS] <PATH>",
+   "arguments": [
+    {
+     "name": "<PATH>",
+     "text": "The program, by its full path (.../story000_script.rpf/<nested>.rpf/<name>.zscript)"
+    }
+   ],
+   "options": [
+    {
+     "name": "--function <FUNCTION>",
+     "text": "Only the function that starts at this code offset (f_1a2b or 0x1a2b)",
+     "since": "0.9.0"
+    }
+   ]
+  },
+  "toc": {
+   "since": "0.2.0",
+   "about": "Write an archive's header and table of contents, decrypted, to standard output (for a hex editor: docs/rpf9.hexpat is an ImHex pattern for it)",
+   "usage": "vicerpf toc [OPTIONS] <PATH>",
+   "arguments": [
+    {
+     "name": "<PATH>",
+     "text": ""
+    }
+   ],
+   "options": []
+  },
+  "cat": {
+   "since": "0.1.0",
+   "about": "Write one entry, decoded, to standard output",
+   "usage": "vicerpf cat [OPTIONS] <PATH>",
+   "arguments": [
+    {
+     "name": "<PATH>",
+     "text": ""
+    }
+   ],
+   "options": [
+    {
+     "name": "--raw",
+     "text": "The stored bytes, not decrypted or decompressed",
+     "since": "0.1.0"
+    },
+    {
+     "name": "--loose",
+     "text": "A resource (a model, a texture dictionary) as a loose streamed file for the mod loader: the decoded entry under its 16-byte RSC8 header (loose\\<mod>\\stream\\<file> in the mods folder)",
+     "since": "0.6.0"
+    }
+   ]
+  },
+  "extract": {
+   "since": "0.1.0",
+   "about": "Extract entries, decoded, into a folder (named entries go to their own paths)",
+   "usage": "vicerpf extract [OPTIONS] <PATH>",
+   "arguments": [
+    {
+     "name": "<PATH>",
+     "text": ""
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "Output folder [default: out]",
+     "since": "0.1.0"
+    },
+    {
+     "name": "-p, --pattern <PATTERN>",
+     "text": "Only entries whose name matches (* and ?) [default: *]",
+     "since": "0.1.0"
+    },
+    {
+     "name": "-r, --recursive",
+     "text": "Extract the contents of nested archives instead of the archives themselves",
+     "since": "0.1.0"
+    },
+    {
+     "name": "--overwrite",
+     "text": "Write over files that are there with other contents (without it they stay as they are, each is named, and the command ends with an error)",
+     "since": "0.16.0"
+    }
+   ]
+  },
+  "find": {
+   "since": "0.1.0",
+   "about": "Search every archive under a folder (nested ones included) for entries matching a pattern; instant once `index` has been run",
+   "usage": "vicerpf find [OPTIONS] <DIR> <PATTERN>",
+   "arguments": [
+    {
+     "name": "<DIR>",
+     "text": ""
+    },
+    {
+     "name": "<PATTERN>",
+     "text": ""
+    }
+   ],
+   "options": []
+  },
+  "tui": {
+   "since": "0.2.0",
+   "about": "Browse a package or an archive in the terminal: folders and archives, a preview of each entry, a filter (/), and marked entries (Space) extracted with x",
+   "usage": "vicerpf tui [OPTIONS] <PATH>",
+   "arguments": [
+    {
+     "name": "<PATH>",
+     "text": "A game folder or one archive"
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "Where x extracts to [default: out]",
+     "since": "0.2.0"
+    },
+    {
+     "name": "--overwrite",
+     "text": "x writes over files that are there with other contents (without it they stay as they are and count as failed)",
+     "since": "0.16.0"
+    }
+   ]
+  },
+  "mount": {
+   "since": "0.2.0",
+   "about": "Serve the package as a read-only WebDAV share: archives are folders, entries files decoded when read. Map it as a drive (Windows: net use V: http://127.0.0.1:8090/) or open it in a file manager",
+   "usage": "vicerpf mount [OPTIONS] <DIR>",
+   "arguments": [
+    {
+     "name": "<DIR>",
+     "text": ""
+    }
+   ],
+   "options": [
+    {
+     "name": "--port <PORT>",
+     "text": "[default: 8090]",
+     "since": "0.2.0"
+    }
+   ]
+  },
+  "mcp": {
+   "since": "0.2.0",
+   "about": "Serve the package to AI agents over the Model Context Protocol (stdio): list, info, read, find, convert, refs and hash tools; with --out (outside the game folder) also extract, convert's `out`, check, pack and patch, which read and write only below that folder",
+   "usage": "vicerpf mcp [OPTIONS] <DIR>",
+   "arguments": [
+    {
+     "name": "<DIR>",
+     "text": ""
+    }
+   ],
+   "options": [
+    {
+     "name": "--out <OUT>",
+     "text": "The folder the agent may write below (made when it is first written to); without it the agent can write nothing",
+     "since": "0.3.0"
+    }
+   ]
+  },
+  "index": {
+   "since": "0.2.0",
+   "about": "Save a list of every entry of the package, which `find` then searches instead of the archives",
+   "usage": "vicerpf index [OPTIONS] <DIR>",
+   "arguments": [
+    {
+     "name": "<DIR>",
+     "text": ""
+    }
+   ],
+   "options": []
+  },
+  "grep": {
+   "since": "0.2.0",
+   "about": "Entries whose decoded contents contain a string",
+   "usage": "vicerpf grep [OPTIONS] <PATH> <PATTERN>",
+   "arguments": [
+    {
+     "name": "<PATH>",
+     "text": "A folder of archives, or one archive"
+    },
+    {
+     "name": "<PATTERN>",
+     "text": ""
+    }
+   ],
+   "options": [
+    {
+     "name": "-i, --ignore-case",
+     "text": "ASCII case-insensitive",
+     "since": "0.2.0"
+    },
+    {
+     "name": "--max-mb <MAX_MB>",
+     "text": "Skip entries larger than this many MB [default: 64]",
+     "since": "0.2.0"
+    }
+   ]
+  },
+  "diff": {
+   "since": "0.2.0",
+   "about": "Entries added, removed and changed between two builds (folders) or two archives, by name; an entry has changed when its digest or size has, so no data is read",
+   "usage": "vicerpf diff [OPTIONS] <OLD> <NEW>",
+   "arguments": [
+    {
+     "name": "<OLD>",
+     "text": ""
+    },
+    {
+     "name": "<NEW>",
+     "text": ""
+    }
+   ],
+   "options": [
+    {
+     "name": "--changelog <CHANGELOG>",
+     "text": "Also write the changes as a Markdown changelog (per archive and type, then every entry)",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--overwrite",
+     "text": "Write over a --changelog file that is there already (without it that is an error)",
+     "since": "0.16.0"
+    },
+    {
+     "name": "--mods [<MODS>]",
+     "text": "Also name the installed mods (in this mods folder, or the default one with an empty value) that change entries the new build changed or removed: they need checking and `mod redeploy`",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--things",
+     "text": "Compare what the builds hold instead of their entries: vehicles, weapons, clothing and other items, text labels and natives (two game folders; Xbox against PS5 works)",
+     "since": "0.7.0"
+    }
+   ]
+  },
+  "replace": {
+   "since": "0.2.0",
+   "about": "Write a copy of an archive with one entry's contents replaced (nested archives included)",
+   "usage": "vicerpf replace [OPTIONS] --out <OUT> <PATH> <FILE>",
+   "arguments": [
+    {
+     "name": "<PATH>",
+     "text": "The entry: archive.rpf/inner.rpf/name.ext"
+    },
+    {
+     "name": "<FILE>",
+     "text": "Its new contents"
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The archive to write (a copy of the outermost archive)",
+     "since": "0.2.0"
+    },
+    {
+     "name": "--overwrite",
+     "text": "Write over an archive that is there already (without it that is an error)",
+     "since": "0.16.0"
+    }
+   ]
+  },
+  "delete": {
+   "since": "0.5.0",
+   "about": "Write a copy of an archive with an entry taken out (nested archives included)",
+   "usage": "vicerpf delete [OPTIONS] --out <OUT> <PATH>",
+   "arguments": [
+    {
+     "name": "<PATH>",
+     "text": "The entry: archive.rpf/inner.rpf/name.ext"
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The archive to write (a copy of the outermost archive)",
+     "since": "0.5.0"
+    },
+    {
+     "name": "--overwrite",
+     "text": "Write over an archive that is there already (without it that is an error)",
+     "since": "0.16.0"
+    }
+   ]
+  },
+  "rename": {
+   "since": "0.5.0",
+   "about": "Write a copy of an archive with an entry renamed: it keeps its contents",
+   "usage": "vicerpf rename [OPTIONS] --out <OUT> <PATH> <NAME>",
+   "arguments": [
+    {
+     "name": "<PATH>",
+     "text": "The entry: archive.rpf/inner.rpf/name.ext"
+    },
+    {
+     "name": "<NAME>",
+     "text": "Its new name, with its extension (`setup2.xml`, `foo.zmt`): it stays in its folder. With a folder (`data/foo.zmt`) it is the whole path in the archive, and `/foo.zmt` puts it in no folder"
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "",
+     "since": "0.5.0"
+    },
+    {
+     "name": "--overwrite",
+     "text": "Write over an archive that is there already (without it that is an error)",
+     "since": "0.16.0"
+    }
+   ]
+  },
+  "add": {
+   "since": "0.2.0",
+   "about": "Write a copy of an archive with a file added (or the entry of that name replaced)",
+   "usage": "vicerpf add [OPTIONS] --out <OUT> <ARCHIVE> <NAME> <FILE>",
+   "arguments": [
+    {
+     "name": "<ARCHIVE>",
+     "text": "The archive (nested ones included)"
+    },
+    {
+     "name": "<NAME>",
+     "text": "The entry's name, with its type's extension (`data/foo.zmt`) or its own (`setup2.xml`)"
+    },
+    {
+     "name": "<FILE>",
+     "text": ""
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "",
+     "since": "0.2.0"
+    },
+    {
+     "name": "--overwrite",
+     "text": "Write over an archive that is there already (without it that is an error)",
+     "since": "0.16.0"
+    },
+    {
+     "name": "--like <LIKE>",
+     "text": "Take the other columns of this entry of the archive, of the same type (a stock prop's, for a new prop)",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--textures <TEXTURES>",
+     "text": "The model's texture list, by name or 16-digit hash (default: the textures the model names)",
+     "since": "0.10.0"
+    }
+   ]
+  },
+  "repack": {
+   "since": "0.2.0",
+   "about": "Write a copy of an archive with every file under a folder added or replaced (their paths relative to the folder are the entry names, as `extract` writes them)",
+   "usage": "vicerpf repack [OPTIONS] --out <OUT> <ARCHIVE> <DIR>",
+   "arguments": [
+    {
+     "name": "<ARCHIVE>",
+     "text": ""
+    },
+    {
+     "name": "<DIR>",
+     "text": ""
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "",
+     "since": "0.2.0"
+    },
+    {
+     "name": "--overwrite",
+     "text": "Write over an archive that is there already (without it that is an error)",
+     "since": "0.16.0"
+    },
+    {
+     "name": "--only",
+     "text": "The folder's files are the only entries: a new archive, laid out (columns, encryption) as `archive` is",
+     "since": "0.5.0"
+    },
+    {
+     "name": "--like <LIKE>",
+     "text": "Added entries take the other columns of this entry of `archive`, of the same type (a stock prop's, for new props)",
+     "since": "0.10.0"
+    }
+   ]
+  },
+  "verify": {
+   "since": "0.2.0",
+   "about": "Check archives: signatures, entry layout, names against their joaat, with --data that every entry decodes, with --deep also that it reads as what it is. Exits non-zero when anything fails",
+   "usage": "vicerpf verify [OPTIONS] <PATH>",
+   "arguments": [
+    {
+     "name": "<PATH>",
+     "text": "An archive (nested ones included), a folder of them, or a texture store (.ttpf)"
+    }
+   ],
+   "options": [
+    {
+     "name": "--data",
+     "text": "Also decode every entry (every texture of a store)",
+     "since": "0.2.0"
+    },
+    {
+     "name": "--deep",
+     "text": "Also decode every entry and read each of a kind vicerpf reads (text tables, PSIN and PSO, RBF0, texture dictionaries, AWC, models) as `convert` does: about three times as long as --data",
+     "since": "0.3.0"
+    }
+   ]
+  },
+  "names": {
+   "since": "0.2.0",
+   "about": "Build or inspect the name list"
+  },
+  "names build": {
+   "since": "0.2.0",
+   "about": "Collect names from the game's own files (the executable and every entry's contents) and add the ones that match an entry to the name list",
+   "usage": "vicerpf names build [OPTIONS] <DIR>",
+   "arguments": [
+    {
+     "name": "<DIR>",
+     "text": "The game folder"
+    }
+   ],
+   "options": [
+    {
+     "name": "--max-mb <MAX_MB>",
+     "text": "Skip entries larger than this many MB [default: 32]",
+     "since": "0.2.0"
+    },
+    {
+     "name": "--no-scan",
+     "text": "Skip reading the archives' contents (only the lists and the loose files)",
+     "since": "0.2.0"
+    },
+    {
+     "name": "--add <ADD>",
+     "text": "Also add the names in these files that match an entry (other name lists: any text, one or more names per line, such as `name`, `name<TAB>source` or `0xHASH name`)",
+     "since": "0.2.0"
+    },
+    {
+     "name": "--offline",
+     "text": "Do not download ViceViewerVI's public name list (MIT, github.com/rpfexplorer/ViceViewerVI), which is otherwise added as with --add",
+     "since": "0.2.1"
+    },
+    {
+     "name": "--quick-first",
+     "text": "Save the quick part of the list first (the list in vicerpf, the public list, the loose files and the quick rules), then go on with the rest. The window makes its list this way",
+     "since": "0.16.0"
+    },
+    {
+     "name": "--with-source <FILE>",
+     "text": "Also write each name the build found with how it found it, `name<TAB>how` (a game file, or a rule of the names build: format, number, letter, ...; gzip when FILE ends in .gz); names/vicerpf-names.tsv.gz is this file for the package alone (--offline, from an empty list)",
+     "since": "0.5.0"
+    }
+   ]
+  },
+  "names textures": {
+   "since": "0.9.2",
+   "about": "Label the texture stores' textures whose names the build left out, from where the game uses them (vehicle stickers and liveries by their vehicle, textures by the models that name them), and write the labels beside the name list (texture-labels.tsv); the viewer and convert show them next to the hash",
+   "usage": "vicerpf names textures [OPTIONS] <DIR>",
+   "arguments": [
+    {
+     "name": "<DIR>",
+     "text": "The game folder"
+    }
+   ],
+   "options": []
+  },
+  "names stats": {
+   "since": "0.2.0",
+   "about": "How many entries of each archive the name list names; with --unnamed, which archives and entry types have the most entries it does not name",
+   "usage": "vicerpf names stats [OPTIONS] <DIR>",
+   "arguments": [
+    {
+     "name": "<DIR>",
+     "text": ""
+    }
+   ],
+   "options": [
+    {
+     "name": "--unnamed",
+     "text": "List archives and entry types by number of unnamed entries, most first",
+     "since": "0.3.0"
+    }
+   ]
+  },
+  "names export": {
+   "since": "0.3.0",
+   "about": "Write the name list as ViceViewerVI's list is laid out (gzip, `name<TAB>source` lines): names only, no game data; to share names with other tools",
+   "usage": "vicerpf names export [OPTIONS] <OUT>",
+   "arguments": [
+    {
+     "name": "<OUT>",
+     "text": "The file to write (.gz: compressed)"
+    }
+   ],
+   "options": [
+    {
+     "name": "--missing-from <MISSING_FROM>",
+     "text": "Only the names this list (any layout, .gz or not) does not have: what yours adds to it",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--all",
+     "text": "Every name, each with its source (the third-party list's file, or vicerpf); without this only the names no list under the data folder's `third_party` holds",
+     "since": "0.3.0"
+    }
+   ]
+  },
+  "refs": {
+   "since": "0.3.0",
+   "about": "Which entries mention a name (as text, joaat or name64; a 32-bit hash as the joaat of the names that have it), and which an entry mentions (for a model also the textures its shaders name, every map, and where each is held); `refs <game> build` first reads the package once",
+   "usage": "vicerpf refs [OPTIONS] <DIR> <WHAT>",
+   "arguments": [
+    {
+     "name": "<DIR>",
+     "text": "The game folder"
+    },
+    {
+     "name": "<WHAT>",
+     "text": "A name (picador), an entry path, a name64 or a 32-bit hash (0x...); \"build\" builds the index"
+    }
+   ],
+   "options": [
+    {
+     "name": "--all",
+     "text": "Also list, among the names an entry uses, joaat matches and text matches of names under 6 characters or shared by more than 8 entries (some are chance matches)",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--max-mb <MAX_MB>",
+     "text": "With build: skip entries larger than this many MB [default: 64]",
+     "since": "0.3.0"
+    }
+   ]
+  },
+  "refs-native": {
+   "since": "0.7.0",
+   "about": "Every call of a native in the game's scripts, with its arguments: by name (with VICERPF_NATIVES, ViceHook's native table) or by its id (0x and 16 hex digits)",
+   "usage": "vicerpf refs-native [OPTIONS] <DIR> <NATIVE>",
+   "arguments": [
+    {
+     "name": "<DIR>",
+     "text": "The game folder"
+    },
+    {
+     "name": "<NATIVE>",
+     "text": "The native: NAME, NAMESPACE::NAME or its id"
+    }
+   ],
+   "options": []
+  },
+  "search": {
+   "since": "0.3.0",
+   "about": "Entries whose path or decoded text (PSIN and RBF0 as XML, text tables, texture names, text files) holds all the words, or a \"quoted phrase\", each with the line that matched; `search <game> build` first builds the full-text index",
+   "usage": "vicerpf search [OPTIONS] <DIR> <QUERY>...",
+   "arguments": [
+    {
+     "name": "<DIR>",
+     "text": "The game folder"
+    },
+    {
+     "name": "<QUERY>...",
+     "text": "Words, or \"build\" to build the index"
+    }
+   ],
+   "options": [
+    {
+     "name": "--max-mb <MAX_MB>",
+     "text": "With build: skip entries larger than this many MB [default: 64]",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--resources",
+     "text": "With build: also index the XML of the PSO resources that are not text tables (map files, vehicle metadata ...), which are otherwise found by their path only",
+     "since": "0.3.0"
+    }
+   ]
+  },
+  "lang": {
+   "since": "0.5.0",
+   "about": "A whole language of the game's text tables as one PO file for translators, and back as a mod"
+  },
+  "lang export": {
+   "since": "0.5.0",
+   "about": "Write every text table of a language (data.rpf/data/lang/<language>_final.rpf) as one PO file: msgctxt <table>/0x<label hash>, msgid the --source language's text, msgstr this language's",
+   "usage": "vicerpf lang export [OPTIONS] --out <OUT> <GAME> <LANGUAGE>",
+   "arguments": [
+    {
+     "name": "<GAME>",
+     "text": "The game folder"
+    },
+    {
+     "name": "<LANGUAGE>",
+     "text": "The language: american, german, chinesesimp, ... (its archive's name without _final.rpf)"
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The PO file to write",
+     "since": "0.5.0"
+    },
+    {
+     "name": "--source <SOURCE>",
+     "text": "The language whose texts go in msgid, for the translator to read (default: the language itself)",
+     "since": "0.5.0"
+    },
+    {
+     "name": "--overwrite",
+     "text": "Write over a file that is there (without it, that is an error)",
+     "since": "0.16.0"
+    }
+   ]
+  },
+  "lang import": {
+   "since": "0.5.0",
+   "about": "Make a mod folder of the texts a PO file (from `lang export`) changes: one JSON a table, as `convert` writes them, for `mod init`, `mod pack` and `mod install`",
+   "usage": "vicerpf lang import [OPTIONS] --out <OUT> <GAME> <PO>",
+   "arguments": [
+    {
+     "name": "<GAME>",
+     "text": "The game folder"
+    },
+    {
+     "name": "<PO>",
+     "text": "The PO file"
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The mod folder to write into",
+     "since": "0.5.0"
+    },
+    {
+     "name": "--overwrite",
+     "text": "Write over tables that are there with other contents (without it, that is an error)",
+     "since": "0.16.0"
+    }
+   ]
+  },
+  "car": {
+   "since": "0.10.0",
+   "about": "Makes a car mod: `copy` adds one of the game's cars again under a new name"
+  },
+  "car copy": {
+   "since": "0.10.0",
+   "about": "Write a mod that adds one of the game's cars again under a new name, with its own handling, class and shown name and the same models, sound and parts; every car of the game stays as it is",
+   "usage": "vicerpf car copy [OPTIONS] --game <GAME> --out <OUT> <CAR> <NAME>",
+   "arguments": [
+    {
+     "name": "<CAR>",
+     "text": "The car to copy, by its model name (banshee)"
+    },
+    {
+     "name": "<NAME>",
+     "text": "The new car's name: 1 to 15 of a-z, 0-9 and _"
+    }
+   ],
+   "options": [
+    {
+     "name": "--game <GAME>",
+     "text": "The game folder",
+     "since": "0.10.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The mod folder to write, for `mod install`: a new one, or an empty one",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--shown <SHOWN>",
+     "text": "The name players see (default: the new car's name)",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--mods <MODS>",
+     "text": "The mods folder whose mods may not have the new name (default: the --layer's, as for `mod install`)",
+     "since": "0.10.0"
+    }
+   ]
+  },
+  "gta5": {
+   "since": "0.9.7",
+   "about": "Turns GTA V mods into GTA VI ones: `ls` lists what is in a mod, `model` and `car` write a .glb, and the others convert it"
+  },
+  "gta5 ls": {
+   "since": "0.9.7",
+   "about": "Every file in a mod, with its kind, size and resource version, and where an .oiv package puts it",
+   "usage": "vicerpf gta5 ls [OPTIONS] <PATH>",
+   "arguments": [
+    {
+     "name": "<PATH>",
+     "text": "An .oiv package, an .rpf archive that isn't encrypted, a folder, or a single file"
+    }
+   ],
+   "options": []
+  },
+  "gta5 handling": {
+   "since": "0.9.7",
+   "about": "The cars of a GTA V handling.meta as a mod for the GTA VI cars of the same name, or one car's for the car --to names",
+   "usage": "vicerpf gta5 handling [OPTIONS] --out <OUT> <META>",
+   "arguments": [
+    {
+     "name": "<META>",
+     "text": "The handling.meta"
+    }
+   ],
+   "options": [
+    {
+     "name": "--to <TO>",
+     "text": "The GTA VI car that gets one car's values, by its handling name (banshee)",
+     "since": "0.9.7"
+    },
+    {
+     "name": "--car <CAR>",
+     "text": "With --to: the car in the handling.meta, when it has more than one",
+     "since": "0.9.7"
+    },
+    {
+     "name": "--game <GAME>",
+     "text": "The game folder: converts every car that GTA VI has too. It is only read",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--exact",
+     "text": "With --game: only cars with the same name in both games, no guesses from names that are alike",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--pair <NAME=GTA6NAME>",
+     "text": "With --game: this GTA V car goes on this GTA VI car (dominator2=dominator7); give it once for each pair",
+     "since": "0.10.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The mod folder to write, for `mod init` and `mod pack`",
+     "since": "0.9.7"
+    }
+   ]
+  },
+  "gta5 model": {
+   "since": "0.10.0",
+   "about": "A GTA V model (.ydr) as a .glb, with the diffuse textures and normal maps that are inside it. Static models only: a prop or a piece of a building, not a ped or a car. What is not converted is listed",
+   "usage": "vicerpf gta5 model [OPTIONS] --out <OUT> <YDR>",
+   "arguments": [
+    {
+     "name": "<YDR>",
+     "text": "The .ydr"
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The .glb to write",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--collision <COLLISION>",
+     "text": "Also write the collision inside it to this .glb, its triangles only",
+     "since": "0.10.0"
+    }
+   ]
+  },
+  "gta5 car": {
+   "since": "0.10.0",
+   "about": "A GTA V car (.yft) as a .glb: its body on its bones, each wheel in its place, every level, and the doors and extras by name. Most cars have their textures in a .ytd, and the ones inside the .yft come with it. What is not converted is listed",
+   "usage": "vicerpf gta5 car [OPTIONS] --out <OUT> <YFT>",
+   "arguments": [
+    {
+     "name": "<YFT>",
+     "text": "The .yft"
+    }
+   ],
+   "options": [
+    {
+     "name": "--hi <HI>",
+     "text": "The car's _hi.yft, which has the most detailed level",
+     "since": "0.10.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The .glb to write",
+     "since": "0.10.0"
+    }
+   ]
+  },
+  "gta5 body": {
+   "since": "0.10.0",
+   "about": "A GTA V car's or motorbike's body on a stock GTA VI one, the donor: its _hi, _mid and far files, for a mod's stream folder. The donor keeps its materials and the collision of its body. A car's wheels go where the car has them, in the car's sizes, and a bike's stay. What is left out and what will look wrong is listed",
+   "usage": "vicerpf gta5 body [OPTIONS] --game <GAME> --out <OUT> <YFT>",
+   "arguments": [
+    {
+     "name": "<YFT>",
+     "text": "The .yft"
+    }
+   ],
+   "options": [
+    {
+     "name": "--hi <HI>",
+     "text": "The car's _hi.yft, which has the most detailed level",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--donor <DONOR>",
+     "text": "banshee, zion2, feroci (for a car with four doors) or boxville (for a van), or double for a motorbike. Without it vicerpf picks the double for a bike, the feroci for a car with rear doors, and the banshee or zion2 for any other car, whichever has the closer wheelbase",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--game <GAME>",
+     "text": "The game folder, where the donor's files are read",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--name <NAME>",
+     "text": "The name of the files, for a car added next to the donor. Without it they replace the donor",
+     "since": "0.10.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The folder to write the three files in",
+     "since": "0.10.0"
+    }
+   ]
+  },
+  "gta5 prop": {
+   "since": "0.10.0",
+   "about": "Puts the shape of a static GTA V model (.ydr) in the place of a stock GTA VI prop, as a mod folder for `mod pack`. The prop keeps its own textures, collision and draw distance",
+   "usage": "vicerpf gta5 prop [OPTIONS] --game <GAME> --into <INTO> --out <OUT> <YDR>",
+   "arguments": [
+    {
+     "name": "<YDR>",
+     "text": "The .ydr"
+    }
+   ],
+   "options": [
+    {
+     "name": "--game <GAME>",
+     "text": "The game folder",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--into <INTO>",
+     "text": "The prop that gets the shape, by its path in the game folder (levels.rpf/.../<prop>.zdr); it has to have one part",
+     "since": "0.10.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The mod folder to write",
+     "since": "0.10.0"
+    }
+   ]
+  },
+  "gta5 ped": {
+   "since": "0.11.0",
+   "about": "A GTA V ped's body in a part of a GTA VI ped, moved onto that ped's bones and weighted to them, so that it walks with the game's animations. All of it goes in one place of the donor's part, and the rest of the part is emptied",
+   "usage": "vicerpf gta5 ped [OPTIONS] --donor <DONOR> --skeleton <SKELETON> --out <OUT> <YDD>",
+   "arguments": [
+    {
+     "name": "<YDD>",
+     "text": "The .ydd"
+    }
+   ],
+   "options": [
+    {
+     "name": "--yft <YFT>",
+     "text": "The ped's .yft, which has the bones. Without it vicerpf takes the .yft of the same name next to the .ydd",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--donor <DONOR>",
+     "text": "The part of the GTA VI ped that is written over, a .zdd from `cat --loose`",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--skeleton <SKELETON>",
+     "text": "The skeleton of the GTA VI ped, a .zft from `cat --loose`",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--empty <EMPTY>",
+     "text": "Another part the GTA VI ped wears, written with nothing in it next to --out under its own name; can be given more than once",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--picture <PICTURE>",
+     "text": "Writes the ped's textures as one PNG of 1024 x 1024 for the donor's colour picture, and puts the body's texture coordinates on it",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--ytd <YTD>",
+     "text": "The ped's textures, for --picture. Without it vicerpf takes the .ytd of the same name next to the .ydd",
+     "since": "0.11.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The .zdd to write",
+     "since": "0.11.0"
+    }
+   ]
+  },
+  "gta5 addon-ped": {
+   "since": "0.11.0",
+   "about": "A GTA V ped as one more ped of GTA VI, under its own name: its body goes on the bones of one of the game's peds, so it walks with the game's animations, and no ped of the game changes",
+   "usage": "vicerpf gta5 addon-ped [OPTIONS] --game <GAME> --out <OUT> <PED>",
+   "arguments": [
+    {
+     "name": "<PED>",
+     "text": "The ped mod as you downloaded it: a .zip, an .oiv, a dlc.rpf, a folder with any of them in it, or the ped's .ydd with its .ytd and .yft beside it"
+    }
+   ],
+   "options": [
+    {
+     "name": "--pick <PICK>",
+     "text": "Which ped of the mod, when it has more than one: the name the error lists",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--all",
+     "text": "Every ped of the mod, each under its own name; the ones that can't be made are listed",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--to <TO>",
+     "text": "The game's ped to build it on: its bones, walk and voice. Any ped with the right build, man or woman (default: a woman of the game when the mod's name for the ped says so, like a_f_y_beach_01, else cs_ricardo_diaz)",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--name <NAME>",
+     "text": "The new ped's name: 1 to 24 of a to z, 0 to 9 and _ (default: its name in the mod)",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--wear <WEAR>",
+     "text": "A part for the ped to wear, like uppr_003_u, for a ped with a choice of them; can be given more than once. Without it the lowest number of each kind is taken that goes with the rest",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--yft <YFT>",
+     "text": "The ped's .yft, which has the bones (default: the one of the same name next to the .ydd)",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--ytd <YTD>",
+     "text": "The ped's textures (default: the .ytd of the same name next to the .ydd)",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--game <GAME>",
+     "text": "The game folder",
+     "since": "0.11.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The folder to write; one with peds this command or `ped copy` wrote gets the ped added to it",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--install",
+     "text": "Also put it in your mods folder, ready to play. Close the game first",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--mods <MODS>",
+     "text": "The mods folder for --install (default: the --layer's, as for `mod install`)",
+     "since": "0.11.0"
+    }
+   ]
+  },
+  "gta5 addon-map": {
+   "since": "0.11.0",
+   "about": "A GTA V map mod as one more place in GTA VI: its models under names of their own, its collision and its maps, in one pack at a spot you choose. No model of the game changes",
+   "usage": "vicerpf gta5 addon-map [OPTIONS] --game <GAME> --name <NAME> --at <AT> --out <OUT> <FOLDER>",
+   "arguments": [
+    {
+     "name": "<FOLDER>",
+     "text": "The folder with the mod's .ymap, .ytyp, .ydr, .ytd and .ybn files, taken out of its .rpf"
+    }
+   ],
+   "options": [
+    {
+     "name": "--game <GAME>",
+     "text": "The game folder",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--gta5 <GTA5>",
+     "text": "A folder with files you exported from your own GTA V (.ydr, .ytyp, .ytd, .ybn and gtxd.meta or gtxd.ymt), for the models, pictures and collision that the mod uses and does not have. Only the ones it needs are taken",
+     "since": "0.12.0"
+    },
+    {
+     "name": "--name <NAME>",
+     "text": "The new map's name, which every new file starts with: 1 to 24 of a to z, 0 to 9 and _",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--at <AT>",
+     "text": "Where it goes: x,y,z",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--from <FROM>",
+     "text": "The point of the GTA V map that lands on --at, x,y,z; without it the middle of the map, at its lowest height",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--turn <TURN>",
+     "text": "Degrees to turn it, anticlockwise seen from above [default: 0]",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--skip <SKIP>",
+     "text": "A folder or file of the mod to leave out, by its name, such as changed copies of GTA V's own maps. Can be given more than once",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--lamp <LAMP>",
+     "text": "Hang one of the game's ceiling lamps here, x,y,z in GTA VI, for a room that is dark. Can be given more than once",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--no-lamps",
+     "text": "Hang no lamps. Without this and --lamp, one hangs at each light of the mod that is right under a ceiling of its own model, and more in rooms that are still dark",
+     "since": "0.12.0"
+    },
+    {
+     "name": "--whole-ground",
+     "text": "Keep all of the mod's ground. Without this only what is within about 1 m of its models goes in, and yards with this ground on most sides",
+     "since": "0.14.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The new folder to write, not in the game folder",
+     "since": "0.11.0"
+    }
+   ]
+  },
+  "gta5 collision": {
+   "since": "0.11.0",
+   "about": "GTA V collision (a .ybn, or what is inside a .ydr) as GTA VI's (.zbn): triangles, boxes, spheres, capsules and cylinders, with their materials",
+   "usage": "vicerpf gta5 collision [OPTIONS] --out <OUT> <FILE>",
+   "arguments": [
+    {
+     "name": "<FILE>",
+     "text": "The .ybn, or a .ydr with collision inside"
+    }
+   ],
+   "options": [
+    {
+     "name": "--into <INTO>",
+     "text": "A GTA VI model (.zdr, from `vicerpf cat --loose` or a sized resource file) to put the collision inside, as a placed prop has it; -o is then the .zdr to write",
+     "since": "0.11.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The .zbn to write",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--from <FROM>",
+     "text": "Moves it: the point of the GTA V map that lands on --at, x,y,z. `gta5 place` prints the one it used. For the collision in a .ydr it's 0,0,0, the model's own zero point",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--at <AT>",
+     "text": "Where that point goes: x,y,z",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--turn <TURN>",
+     "text": "Degrees to turn it about that point, anticlockwise seen from above [default: 0]",
+     "since": "0.11.0"
+    }
+   ]
+  },
+  "gta5 map": {
+   "since": "0.11.0",
+   "about": "What a GTA V map file places (.ymap), or what a .ytyp describes: models and interiors",
+   "usage": "vicerpf gta5 map [OPTIONS] <FILES>...",
+   "arguments": [
+    {
+     "name": "<FILES>...",
+     "text": "The .ymap and .ytyp files"
+    }
+   ],
+   "options": []
+  },
+  "gta5 place": {
+   "since": "0.11.0",
+   "about": "GTA V map files (.ymap and .ytyp) as GTA VI's (.zmap, .ztyp and .zmt), at a new spot: models, and interiors with their rooms and portals. What is left out is listed",
+   "usage": "vicerpf gta5 place [OPTIONS] --game <GAME> --name <NAME> --at <AT> --out <OUT> <FILES>...",
+   "arguments": [
+    {
+     "name": "<FILES>...",
+     "text": "The .ymap and .ytyp files, in the folder with the models: the names come from the files there"
+    }
+   ],
+   "options": [
+    {
+     "name": "--game <GAME>",
+     "text": "The game folder: the new files start from small ones of the game",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--name <NAME>",
+     "text": "The name of the new files: a to z, 0 to 9 and _. Pick one the game doesn't have: that isn't checked",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--at <AT>",
+     "text": "Where it goes: x,y,z",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--from <FROM>",
+     "text": "The point of the GTA V map that lands on --at, x,y,z; without it the middle of the map, at its lowest height",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--turn <TURN>",
+     "text": "Degrees to turn it, anticlockwise seen from above [default: 0]",
+     "since": "0.11.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The folder to write the files to, not in the game folder",
+     "since": "0.11.0"
+    }
+   ]
+  },
+  "gta5 textures": {
+   "since": "0.10.0",
+   "about": "A GTA V texture dictionary (.ytd) as a GTA VI one (.ztd), or with --map its textures for GTA VI's texture stores, where a car's body textures are; textures GTA VI has no match for are listed",
+   "usage": "vicerpf gta5 textures [OPTIONS] --out <OUT> <YTD>",
+   "arguments": [
+    {
+     "name": "<YTD>",
+     "text": "The .ytd, or a .ydr or .yft with textures inside"
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The .ztd to write: at its place in a mod folder, `mod pack` puts it in the archive. With --map: the mod folder",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--map <MAP>",
+     "text": "A text file that says which texture replaces which, one a line: GTA V name, GTA VI name (or its 16 hex digits)",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--game <GAME>",
+     "text": "With --map: the game folder, where the store of each texture is looked up",
+     "since": "0.10.0"
+    }
+   ]
+  },
+  "gta5 addon": {
+   "since": "0.10.0",
+   "about": "Write a mod that adds a GTA V add-on car or motorbike as a new one: its converted body, its own handling and the values of its vehicles.meta, on a copy of one of the game's cars, which lends its seats, wheels, parts and sound. A mod that replaces a car has only the body, so everything else is the game car's",
+   "usage": "vicerpf gta5 addon [OPTIONS] --to <TO> --game <GAME> --out <OUT> <DIR>",
+   "arguments": [
+    {
+     "name": "<DIR>",
+     "text": "The car's folder, with its .yft and .meta files anywhere in it"
+    }
+   ],
+   "options": [
+    {
+     "name": "--to <TO>",
+     "text": "The game's car to build it on, by its model name: one of about the same size and doors, without a folding roof (banshee), and double for a motorbike",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--body <BODY>",
+     "text": "A folder with three models you converted yourself (`mycar.zft`, `mycar_mid.zft`, `mycar_hi.zft`). Without it the car's own .yft files are converted, and --to is banshee, feroci for a car with four doors, boxville for a van, or double for a motorbike",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--car <CAR>",
+     "text": "The car in the folder, by its model name, when it has more than one",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--name <NAME>",
+     "text": "The new car's name: 1 to 15 of a-z, 0-9 and _ (default: its model name)",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--shown <SHOWN>",
+     "text": "The name players see (default: the new car's name)",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--colour <COLOUR>",
+     "text": "The body colour, as RRGGBB (default: the game car's)",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--game <GAME>",
+     "text": "The game folder",
+     "since": "0.10.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The mod folder to write, for `mod install`: a new one, or an empty one",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--mods <MODS>",
+     "text": "The mods folder whose mods may not have the new name (default: the --layer's, as for `mod install`)",
+     "since": "0.10.0"
+    }
+   ]
+  },
+  "texture": {
+   "since": "0.8.0",
+   "about": "A texture by itself, with no game folder: `encode` makes its stored bytes from a PNG"
+  },
+  "texture encode": {
+   "since": "0.8.0",
+   "about": "The stored bytes of an Xbox texture with a PNG at level 0 and every other level made from it (block compression and tiling included), as `replace` writes them into an archive: for a tool that writes a texture into the running game. Its size, format and layout come from the texture object's header as it is in memory",
+   "usage": "vicerpf texture encode [OPTIONS] --out <OUT> <IMAGE>",
+   "arguments": [
+    {
+     "name": "<IMAGE>",
+     "text": "The PNG, at the texture's size"
+    }
+   ],
+   "options": [
+    {
+     "name": "--header <HEADER>",
+     "text": "The texture object's bytes from its start, at least 0x48 (width +0x38, height +0x3A, format code +0x3F, tile mode +0x40, levels +0x42, stored size u32 +0x08 times u16 +0x0C & 0xFFF)",
+     "since": "0.8.0"
+    },
+    {
+     "name": "--store <STORE>",
+     "text": "Instead of --header: a texture store (.ttpf); with --key, -o is a folder that gets each of the texture's chunks inflated, as <file offset>.bin, and chunks.json",
+     "since": "0.8.0"
+    },
+    {
+     "name": "--key <KEY>",
+     "text": "With --store: the texture's key, 16 hex digits or its name, as `convert` names it",
+     "since": "0.8.0"
+    },
+    {
+     "name": "--stored <STORED>",
+     "text": "The texture's current stored bytes: what the image leaves alone keeps them; without it, zeros",
+     "since": "0.8.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "Where the stored bytes go; - writes them to standard output and nothing else",
+     "since": "0.8.0"
+    }
+   ]
+  },
+  "texture chunks": {
+   "since": "0.8.0",
+   "about": "The chunks of a store's texture as the game reads them: each one's file offset, stored size, codec (stored, zlib or bcpack), the size it inflates to and the levels it holds; with --offset, the texture and chunk that hold a file offset",
+   "usage": "vicerpf texture chunks [OPTIONS] <STORE> [KEY]",
+   "arguments": [
+    {
+     "name": "<STORE>",
+     "text": "The texture store (.ttpf)"
+    },
+    {
+     "name": "[KEY]",
+     "text": "The texture's key: 16 hex digits or its name"
+    }
+   ],
+   "options": [
+    {
+     "name": "--offset <OFFSET>",
+     "text": "A file offset (0x hex or decimal), instead of a key",
+     "since": "0.8.0"
+    }
+   ]
+  },
+  "hash": {
+   "since": "0.3.0",
+   "about": "The game's hashes of text: joaat (32-bit: labels, script and model names) and name64 (64-bit: archive entry names, of the lowercase name without its extension). A first word `joaat`, `murmur` or `name64` followed by texts prints only that hash, one bare line per text: `hash joaat <text>...`",
+   "usage": "vicerpf hash [OPTIONS] [TEXTS]...",
+   "arguments": [
+    {
+     "name": "[TEXTS]...",
+     "text": ""
+    }
+   ],
+   "options": []
+  },
+  "whatis": {
+   "since": "0.3.0",
+   "about": "The names whose joaat or name64 is a hash (hex, or decimal: negative for a signed joaat; eight or sixteen digits of 0 to 9 are looked up both ways), from the name list and, with --exe, the executable's strings; a hash no name has is looked up in the full-text indexes (`search build`)",
+   "usage": "vicerpf whatis [OPTIONS] <HASH>",
+   "arguments": [
+    {
+     "name": "<HASH>",
+     "text": ""
+    }
+   ],
+   "options": []
+  },
+  "catalog": {
+   "since": "0.5.0",
+   "about": "Catalogs of the game's things from its metadata: `weapons` (each weapon's display name and base model), `items` (every item the game names, by kind), `peds` (the peds' base fragments by kind), `props` (every prop model by category), `interiors` (every interior, unique or instanced, with its count of models)",
+   "usage": "vicerpf catalog [OPTIONS] <KIND> <DIR> [WHAT]...",
+   "arguments": [
+    {
+     "name": "<KIND>",
+     "text": "What to list: weapons, items, peds, props or interiors; export writes weapons, vehicles, peds, clothing, kits, parts, paints and shop items with stable keys (JSON and CSV) into --out; glb writes one vehicle's, weapon's, ped's or clothing item's model by its key as a .glb to make a thumbnail from (catalog glb <game> vehicle <key> -o car.glb)"
+    },
+    {
+     "name": "<DIR>",
+     "text": "The game folder"
+    },
+    {
+     "name": "[WHAT]...",
+     "text": "With glb: the kind (vehicle, weapon, ped or clothing) and the key, as catalog export gives them"
+    }
+   ],
+   "options": [
+    {
+     "name": "--glb <GLB>",
+     "text": "Also convert each named weapon's model (each ped, each prop, or each interior's models together) into this folder as a .glb, to make its picture from",
+     "since": "0.5.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "With export: the folder for <kind>.json and <kind>.csv; with glb: the .glb file",
+     "since": "0.7.0"
+    }
+   ]
+  },
+  "fit": {
+   "since": "0.6.0",
+   "about": "A new model in a donor prop's place: `convert`'s .glb of the donor with its vertices moved to draw MODEL (a .glb or an .obj), written to --out for `mod pack` to put back. The donor's vertex and triangle counts stay, so the donor needs at least as many triangles that share no corner as the model has triangles; the rest are folded into the model's centre",
+   "usage": "vicerpf fit [OPTIONS] --out <OUT> <DONOR> <MODEL>",
+   "arguments": [
+    {
+     "name": "<DONOR>",
+     "text": "The donor's .glb, as `convert` wrote it"
+    },
+    {
+     "name": "<MODEL>",
+     "text": "The model to draw: a glTF binary or a Wavefront OBJ"
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "Where the fitted .glb goes (name it <entry>.glb in the mod folder)",
+     "since": "0.6.0"
+    },
+    {
+     "name": "--overwrite",
+     "text": "Write over a file that is there already (without it that is an error)",
+     "since": "0.16.0"
+    }
+   ]
+  },
+  "update": {
+   "since": "0.5.0",
+   "about": "Whether a newer vicerpf is out; with your yes (or --yes) its archive for this computer, checked against the release's SHA256SUMS, saved into --out. Nothing is checked unless you run this, and nothing is replaced",
+   "usage": "vicerpf update [OPTIONS]",
+   "arguments": [],
+   "options": [
+    {
+     "name": "--yes",
+     "text": "Download without asking",
+     "since": "0.5.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "Where to save the archive [default: .]",
+     "since": "0.5.0"
+    }
+   ]
+  },
+  "map": {
+   "since": "0.5.0",
+   "about": "The world map: `build` reads every map file of the package once into map.bin in the vicerpf data folder (each entity's position, archetype, map file and layer), which the desktop window's Map draws; `export` writes map.bin's entities as CSV: world x, y, z, model name and hash, layer and map file",
+   "usage": "vicerpf map [OPTIONS] <WHAT> <DIR>",
+   "arguments": [
+    {
+     "name": "<WHAT>",
+     "text": "What to do: build or export"
+    },
+    {
+     "name": "<DIR>",
+     "text": "The game folder"
+    }
+   ],
+   "options": [
+    {
+     "name": "--out <OUT>",
+     "text": "build: write the index here instead of the data folder; export: write the CSV here instead of standard output",
+     "since": "0.5.0"
+    }
+   ]
+  },
+  "gui": {
+   "since": "0.3.0",
+   "about": "A desktop browser for the package: preview (text, hex, tables, PSIN, textures, audio), extract (drag entries out), replace (drop files on entries, textures and sounds) and build a mod",
+   "usage": "vicerpf gui [OPTIONS] <DIR>",
+   "arguments": [
+    {
+     "name": "<DIR>",
+     "text": "The game folder"
+    }
+   ],
+   "options": [
+    {
+     "name": "--work <WORK>",
+     "text": "Where staged changes are kept (default: vicerpf/gui-work in the local data folder)",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--mods <MODS>",
+     "text": "The mods folder mods are installed into (default: the --layer's; without one, the launcher picked in the window, else VIctory's)",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--browser",
+     "text": "Open in the web browser instead of a window",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--serve",
+     "text": "Only serve it (print the address; open it in any browser)",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--stop-on-stdin-close",
+     "text": "With --serve: end when standard input closes, after a change to the mods that is under way is through",
+     "since": "0.10.0"
+    },
+    {
+     "name": "--ask-launcher",
+     "text": "With --serve: the program that starts it asks for the launcher, so nothing goes into a mods folder before one is picked",
+     "since": "next"
+    }
+   ]
+  },
+  "mod": {
+   "since": "0.2.0",
+   "about": "Mods for the mod loader (vicerpf_mods.dll, github.com/0x000NULL/vicerpf-modloader)"
+  },
+  "mod pack": {
+   "since": "0.2.0",
+   "about": "Rebuild the archives that a folder of loose files goes into (laid out like the package: common.rpf/data/version.txt, nested archives included) into the mods folder. Files as `convert` writes them go back into their entries: <entry>.xml (PSIN and RBF0 files, other PSO resources), <entry>.json (text tables, audio settings, .mrf, .zdatb, .zfd, .zft, .znv, .zpt and .zmmd files), <entry>.ztd/<texture>.png or .dds, <store>.ttpf/<texture>.png or .dds (texture stores), <entry>.opus or <entry>/<NNN_hash>.opus, or .wav for a PCM sound (AWC sounds), <entry>.glb (models: the moved vertices, normals and texture coordinates of a .glb that `convert` wrote)",
+   "usage": "vicerpf mod pack [OPTIONS] --out <OUT> <GAME> <SRC>",
+   "arguments": [
+    {
+     "name": "<GAME>",
+     "text": "The game folder"
+    },
+    {
+     "name": "<SRC>",
+     "text": "The loose files"
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "Where the rebuilt archives go: the rpf folder beside the mod loader (with --loose, a folder for the loose files)",
+     "since": "0.2.0"
+    },
+    {
+     "name": "--loose",
+     "text": "Write the files as the mod loader reads them loose, <mount>/<path> (common for common.rpf, platform for data.rpf, audio for audio.rpf) and g/<path> for a whole archive or texture store, nothing rebuilt in place: the data/ of a mod package with loose files (ViceHook's docs/PACKAGE.md)",
+     "since": "0.6.0"
+    }
+   ]
+  },
+  "mod check": {
+   "since": "0.3.0",
+   "about": "Check a mod folder without writing anything: every file names an entry or a converted form of one, converted files go back (image sizes, labels, sound channels), raw files keep their entry's kind and a resource's physical block and read as its format (a file for a nested archive as an archive that passes verify's table checks). Lists every problem; exits non-zero on errors",
+   "usage": "vicerpf mod check [OPTIONS] <GAME> <SRC>",
+   "arguments": [
+    {
+     "name": "<GAME>",
+     "text": "The game folder"
+    },
+    {
+     "name": "<SRC>",
+     "text": "The mod folder"
+    }
+   ],
+   "options": [
+    {
+     "name": "--mods <MODS>",
+     "text": "The mods folder it is for: also say when the mod loader is not there, or too old for a mod with its own pack",
+     "since": "0.3.0"
+    }
+   ]
+  },
+  "mod init": {
+   "since": "0.3.0",
+   "about": "Write a mod's manifest (vicerpf-mod.json), listing every file in the folder (but those at its top, and with --game those in no folder named as one of the game's archives or texture stores). In a manifest that is there it brings the files and the game version up to date and keeps every other field",
+   "usage": "vicerpf mod init [OPTIONS] --name <NAME> <DIR>",
+   "arguments": [
+    {
+     "name": "<DIR>",
+     "text": "The mod folder (files laid out as for `mod pack`)"
+    }
+   ],
+   "options": [
+    {
+     "name": "--name <NAME>",
+     "text": "",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--version <VERSION>",
+     "text": "The mod's version (default: 1.0)",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--author <AUTHOR>",
+     "text": "",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--description <DESCRIPTION>",
+     "text": "",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--build <BUILD>",
+     "text": "The game version it is for (default: the game folder's, from --game)",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--game <GAME>",
+     "text": "The game folder, for the version",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--order <ORDER>",
+     "text": "The place in the load order the mod asks for (1 = first, lowest priority), which `mod install` gives it (`mod order` still moves it); without it, it goes last",
+     "since": "0.3.0"
+    }
+   ]
+  },
+  "mod install": {
+   "since": "0.3.0",
+   "about": "Install a mod (a folder with vicerpf-mod.json, or a zip of one) at the place in the load order its manifest asks for, else at the end, or upgrade it in place, and rebuild for the mod loader the archives it goes into, from every installed mod's files for them; all or nothing: when anything fails the mods folder is as it was",
+   "usage": "vicerpf mod install [OPTIONS] <GAME> <SRC>",
+   "arguments": [
+    {
+     "name": "<GAME>",
+     "text": "The game folder"
+    },
+    {
+     "name": "<SRC>",
+     "text": "The mod folder, or the .zip the mod came in"
+    }
+   ],
+   "options": [
+    {
+     "name": "--mods <MODS>",
+     "text": "The mods folder (default: the --layer's; VIctory's, VICTORY_HOME\\mods or %LOCALAPPDATA%\\victory\\mods, without one)",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--force",
+     "text": "Install a mod made for another game version",
+     "since": "0.3.0"
+    }
+   ]
+  },
+  "mod loader": {
+   "since": "0.3.0",
+   "about": "Put the mod loader (vicerpf_mods.dll) into the mods folder, so the game opens rebuilt archives: the release this vicerpf names, downloaded from github.com/0x000NULL/vicerpf-modloader after asking and checked against its SHA-256, or a file you give with --from",
+   "usage": "vicerpf mod loader [OPTIONS]",
+   "arguments": [],
+   "options": [
+    {
+     "name": "--mods <MODS>",
+     "text": "The mods folder (default: the --layer's; VIctory's, VICTORY_HOME\\mods or %LOCALAPPDATA%\\victory\\mods, without one)",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--from <FROM>",
+     "text": "The loader file to copy, instead of downloading it (a build of your own)",
+     "since": "0.4.0"
+    },
+    {
+     "name": "--yes",
+     "text": "Download without asking",
+     "since": "0.4.0"
+    }
+   ]
+  },
+  "mod uninstall": {
+   "since": "0.3.0",
+   "about": "Remove an installed mod and rebuild (or delete) the archives it went into",
+   "usage": "vicerpf mod uninstall [OPTIONS] <GAME> <NAME>",
+   "arguments": [
+    {
+     "name": "<GAME>",
+     "text": "The game folder"
+    },
+    {
+     "name": "<NAME>",
+     "text": ""
+    }
+   ],
+   "options": [
+    {
+     "name": "--mods <MODS>",
+     "text": "",
+     "since": "0.3.0"
+    }
+   ]
+  },
+  "mod off": {
+   "since": "0.17.1",
+   "about": "Turn an installed mod off: the game starts without it, and vicerpf keeps its files",
+   "usage": "vicerpf mod off [OPTIONS] <GAME> <NAME>",
+   "arguments": [
+    {
+     "name": "<GAME>",
+     "text": "The game folder"
+    },
+    {
+     "name": "<NAME>",
+     "text": ""
+    }
+   ],
+   "options": [
+    {
+     "name": "--mods <MODS>",
+     "text": "",
+     "since": "0.17.1"
+    }
+   ]
+  },
+  "mod on": {
+   "since": "0.17.1",
+   "about": "Turn a mod on again that is off, in the place it had in the load order",
+   "usage": "vicerpf mod on [OPTIONS] <GAME> <NAME>",
+   "arguments": [
+    {
+     "name": "<GAME>",
+     "text": "The game folder"
+    },
+    {
+     "name": "<NAME>",
+     "text": ""
+    }
+   ],
+   "options": [
+    {
+     "name": "--mods <MODS>",
+     "text": "",
+     "since": "0.17.1"
+    }
+   ]
+  },
+  "mod list": {
+   "since": "0.3.0",
+   "about": "The installed mods in load order (later ones win), and the entries more than one changes",
+   "usage": "vicerpf mod list [OPTIONS]",
+   "arguments": [],
+   "options": [
+    {
+     "name": "--mods <MODS>",
+     "text": "",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--game <GAME>",
+     "text": "The game folder: warn when the game has been updated since the mods were built",
+     "since": "0.3.0"
+    }
+   ]
+  },
+  "mod live": {
+   "since": "0.3.0",
+   "about": "Pack a mod folder for the mod loader, then watch it: edits that keep an entry's size are written into the rebuilt archives while the game runs (it sees them when it next reads the entry)",
+   "usage": "vicerpf mod live [OPTIONS] <GAME> <SRC>",
+   "arguments": [
+    {
+     "name": "<GAME>",
+     "text": "The game folder"
+    },
+    {
+     "name": "<SRC>",
+     "text": "The mod folder"
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "Where the rebuilt archives go (default: rpf in the mods folder; there the installed mods are packed with it, and get their own archives back when it stops)",
+     "since": "0.3.0"
+    }
+   ]
+  },
+  "mod reads": {
+   "since": "0.3.0",
+   "about": "Which entries of the rebuilt archives the game read in its last run (from the mod loader's log), and which of those mods changed: whether a mod was used",
+   "usage": "vicerpf mod reads [OPTIONS] <GAME>",
+   "arguments": [
+    {
+     "name": "<GAME>",
+     "text": "The game folder"
+    }
+   ],
+   "options": [
+    {
+     "name": "--mods <MODS>",
+     "text": "",
+     "since": "0.3.0"
+    },
+    {
+     "name": "--dstorage <DSTORAGE>",
+     "text": "VIctory's DirectStorage request log (`VICTORY_DSTORAGE_LOG`) as well: the textures of rebuilt stores the game read, and whether it read the bytes mods changed",
+     "since": "0.5.0"
+    },
+    {
+     "name": "--all",
+     "text": "List every entry of the rebuilt archives the game read, not only the changed ones",
+     "since": "0.5.0"
+    }
+   ]
+  },
+  "mod redeploy": {
+   "since": "0.3.0",
+   "about": "Rebuild the installed mods from the game as it is now (after a game update)",
+   "usage": "vicerpf mod redeploy [OPTIONS] <GAME>",
+   "arguments": [
+    {
+     "name": "<GAME>",
+     "text": "The game folder"
+    }
+   ],
+   "options": [
+    {
+     "name": "--mods <MODS>",
+     "text": "",
+     "since": "0.3.0"
+    }
+   ]
+  },
+  "mod zip": {
+   "since": "0.5.0",
+   "about": "A mod folder as one zip to share: its manifest (checked) at the top and the files it lists, as `mod install` takes it",
+   "usage": "vicerpf mod zip [OPTIONS] <DIR>",
+   "arguments": [
+    {
+     "name": "<DIR>",
+     "text": "The mod folder (with vicerpf-mod.json)"
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The zip to write (default: <name>-<version>.zip beside the folder)",
+     "since": "0.5.0"
+    }
+   ]
+  },
+  "mod order": {
+   "since": "0.3.0",
+   "about": "Move a mod in the load order (1 = first, lowest priority) and rebuild",
+   "usage": "vicerpf mod order [OPTIONS] <GAME> <NAME> <POSITION>",
+   "arguments": [
+    {
+     "name": "<GAME>",
+     "text": "The game folder"
+    },
+    {
+     "name": "<NAME>",
+     "text": ""
+    },
+    {
+     "name": "<POSITION>",
+     "text": ""
+    }
+   ],
+   "options": [
+    {
+     "name": "--mods <MODS>",
+     "text": "",
+     "since": "0.3.0"
+    }
+   ]
+  },
+  "ped": {
+   "since": "0.11.0",
+   "about": "Add peds to the game under names of their own"
+  },
+  "ped install": {
+   "since": "0.11.0",
+   "about": "Put the peds in a folder `ped copy` or `gta5 addon-ped` made in your mods folder. Close the game first",
+   "usage": "vicerpf ped install [OPTIONS] <GAME> <DIR>",
+   "arguments": [
+    {
+     "name": "<GAME>",
+     "text": "The game folder"
+    },
+    {
+     "name": "<DIR>",
+     "text": "The folder with the peds (their -o)"
+    }
+   ],
+   "options": [
+    {
+     "name": "--mods <MODS>",
+     "text": "The mods folder (default: the --layer's, as for `mod install`)",
+     "since": "0.11.0"
+    }
+   ]
+  },
+  "ped copy": {
+   "since": "0.11.0",
+   "about": "Copy a ped of the game under a new name, with a body and picture of your own if you give them",
+   "usage": "vicerpf ped copy [OPTIONS] --out <OUT> <GAME> <DONOR> <NAME>",
+   "arguments": [
+    {
+     "name": "<GAME>",
+     "text": "The game's folder"
+    },
+    {
+     "name": "<DONOR>",
+     "text": "The ped to copy, like cs_ricardo_diaz"
+    },
+    {
+     "name": "<NAME>",
+     "text": "The new ped's name: a to z, 0 to 9 and _"
+    }
+   ],
+   "options": [
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The folder to write; one this command wrote gets the ped added to it",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--body <DIR>",
+     "text": "A folder with the donor's piece at its three levels of detail, with a body of your own in them",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--picture <PNG>",
+     "text": "The new ped's picture: a PNG of 1024x1024, opaque",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--install",
+     "text": "Also put it in your mods folder, ready to play. Close the game first",
+     "since": "0.11.0"
+    },
+    {
+     "name": "--mods <MODS>",
+     "text": "The mods folder for --install (default: the --layer's, as for `mod install`)",
+     "since": "0.11.0"
+    }
+   ]
+  }
+ }
+}

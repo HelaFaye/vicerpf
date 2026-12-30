@@ -1,0 +1,1 @@
+- `vicerpf gta5 handling`: a banshee with one converted file was driven in the game under larp. It stopped later, turned wider and had a higher top speed, the way the file says, and another car drove the same as before. The sizes were not what we had calculated, and nothing was compared with how the car drives in GTA V. The numbers are in the reference.

@@ -198,7 +198,7 @@ fn export_with(names: &Names, data: Option<PathBuf>, out: &Path, missing_from: O
     if let Some(d) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d).with_context(|| format!("creating {}", d.display()))?;
     }
-    std::fs::write(out, bytes).with_context(|| format!("writing {}", out.display()))?;
+    crate::write_whole(out, |f| Ok(std::io::Write::write_all(f, &bytes)?), |_| Ok(()))?;
     println!("{} names written to {}", list.len(), out.display());
     Ok(())
 }

@@ -3,6 +3,16 @@
 //! padding, values not shown) stays as it was, and an unedited file gives the entry's own bytes.
 //!
 //! - `<entry>.json` (text table): texts by label, `texttable::apply`.
+//! - `<entry>.json` (animation network, `.mrf`): the file written again from the JSON, `movenet::from_json`.
+//! - `<entry>.json` (frame filters, `.zfd`): the same, `framefilter::from_json`.
+//! - `<entry>.json` (fragment, `.zft`): the numbers of its pieces, written in place, `fragment::apply`.
+//! - `<entry>.json` (particle effects, `.zpt`): numbers and hashes, written in place, and the curves baked again from
+//!   them, `particles::apply`.
+//! - `<entry>.json` (motion matchers, `.zmmd`): weights and flags, written in place, `matcher::apply`.
+//! - `<entry>.json` (audio settings, `.dat<number>.rel`): values, bytes, names and groups, `audiosettings::apply`.
+//! - `<entry>.json` (data tables, `.zdatb`): texts, places, scripts and bytes, written in place, `tables::datb_apply`.
+//! - `<entry>.json` (navmesh, `.znv`): the kinds and distances of polygons and the heights of links, written in place,
+//!   `navmesh::apply`. The `<entry>.glb` beside it is only to look at.
 //! - `<entry>.xml` (PSIN data, or a PSO resource that is not a text table): values, written in place,
 //!   `pso::apply`.
 //! - `<entry>.xml` (RBF0 data): the file written again from the XML, `rbf::apply`.
@@ -12,7 +22,7 @@
 //!   own format and size, `texture::replace_dds`.
 //! - `<entry>.glb` (model: a drawable, a dictionary of drawables or a fragment): the moved, reshaped or
 //!   re-mapped vertices of the geometries `convert` wrote, `modeledit::apply`. For a clip dictionary
-//!   (`.zcd`): the bone rotations and translations of the glTF animation named after the clip, `clip::replace`.
+//!   (`.zcd`) or animation dictionary (`.zad`): the bone rotations and translations of the glTF animation named after the clip, `clip::replace`.
 //! - `<entry>.opus`, or `<entry>/<index>_<hash>.opus` when it has more than one (AWC audio): a sound's
 //!   Opus packets, `awc::import`; for a music stream, one file per channel replaced. `.wav` the same
 //!   way for a PCM sound's samples.
@@ -25,13 +35,13 @@ use vicerpf_core::plugin::Converter;
 
 /// The extensions of the converted forms that stand for a whole entry (`<entry>.<ext>`). The sound
 /// files (`SOUND_EXTS`) stand for an AWC entry's stream.
-pub const WHOLE: &[&str] = &["json", "opus", "wav", "xml", "ogg", "flac", "mp3", "glb"];
+pub const WHOLE: &[&str] = &["json", "opus", "wav", "xml", "ogg", "flac", "mp3", "xma", "glb", "swf"];
 
 /// The sound files a stream of an AWC takes (sound.rs makes each what the stream holds).
 const SOUND_EXTS: &[&str] = &["opus", "wav", "ogg", "flac", "mp3"];
 
 /// The extensions of converted forms, taken in any letter case (`.PNG` is `.png`).
-const FORMS: &[&str] = &["json", "opus", "wav", "xml", "ogg", "flac", "mp3", "png", "dds", "glb"];
+const FORMS: &[&str] = &["json", "opus", "wav", "xml", "ogg", "flac", "mp3", "xma", "png", "dds", "glb", "swf"];
 
 /// A text file a modder saved, as UTF-8: a leading byte order mark (Notepad and PowerShell write one) is
 /// skipped; UTF-16 and other encodings are refused with what to do.
@@ -48,10 +58,16 @@ pub(crate) fn utf8(b: &[u8], p: &Path) -> Result<String> {
 /// `data` (the entry `name`, `virt` bytes of virtual block) rebuilt from `files`: (the file's path
 /// under the entry's folder, or `.<ext>` for `<entry>.<ext>`, and where it is).
 pub fn entry(plugins: &[Box<dyn Converter>], platform: &'static Platform, data: &[u8], name: &str, virt: u64, files: &[(String, PathBuf)]) -> Result<Vec<u8>> {
+    entry_sized(plugins, platform, data, name, virt, files, false)
+}
+
+/// `entry`, and with `keep` a replaced sound keeps its size where it can (`sound::for_stream`), for a bank the game
+/// loads whole.
+pub fn entry_sized(plugins: &[Box<dyn Converter>], platform: &'static Platform, data: &[u8], name: &str, virt: u64, files: &[(String, PathBuf)], keep: bool) -> Result<Vec<u8>> {
     // patches (`.patch.json`) go last, in load order, on what the other files made of the entry
     let (patches, files): (Vec<_>, Vec<_>) = files.iter().cloned().partition(|f| f.0.eq_ignore_ascii_case(crate::patch::SUFFIX));
     if !patches.is_empty() {
-        let mut bytes = if files.is_empty() { data.to_vec() } else { entry(plugins, platform, data, name, virt, &files)? };
+        let mut bytes = if files.is_empty() { data.to_vec() } else { entry_sized(plugins, platform, data, name, virt, &files, keep)? };
         let mut v = if virt > 0 { (virt + bytes.len() as u64).saturating_sub(data.len() as u64) } else { 0 };
         for (_, p) in &patches {
             (bytes, v) = crate::patch::apply(p, data, bytes, v, name)?;
@@ -74,9 +90,14 @@ pub fn entry(plugins: &[Box<dyn Converter>], platform: &'static Platform, data: 
         _ => m.clone(),
     };
     let files: Vec<(String, PathBuf)> = files.iter().map(|(m, p)| (lower(m), p.clone())).collect();
+    let more = |ext: &str| format!("{name}: more than one {ext} file for this entry ({}); only one can be applied", files.iter().filter(|f| f.0 == ext).map(|f| f.1.display().to_string()).collect::<Vec<_>>().join(", "));
+    let filters = virt > 0 && name.ends_with(&platform.ext("fd"));
     match &files[..] {
         // PSIN values are written in place from one file; two would leave the first one's edits out
-        _ if files.iter().filter(|f| f.0 == ".xml").count() > 1 => bail!("{name}: more than one .xml file for this entry ({}); only one can be applied", files.iter().map(|f| f.1.display().to_string()).collect::<Vec<_>>().join(", ")),
+        _ if files.iter().filter(|f| f.0 == ".xml").count() > 1 => bail!(more(".xml")),
+        // these are written whole from one file
+        _ if files.iter().filter(|f| f.0 == ".json").count() > 1 && (crate::movenet::is_network(data) || filters) => bail!(more(".json")),
+        _ if files.iter().filter(|f| f.0 == ".swf").count() > 1 && crate::menu::is_menu(data) => bail!(more(".swf")),
         // several (one per mod): applied in order, each changing only the texts it differs from the game in
         _ if files.iter().all(|f| f.0 == ".json") && texttable::is_table(data) => {
             let mut edits = Vec::new();
@@ -84,6 +105,20 @@ pub fn entry(plugins: &[Box<dyn Converter>], platform: &'static Platform, data: 
                 edits.extend(texttable::from_json(utf8(&read(p)?, p)?.as_bytes()).with_context(|| format!("reading {}", p.display()))?);
             }
             texttable::apply(data, &edits)
+        }
+        _ if !files.is_empty() && files.iter().all(|f| f.0 == ".json") && crate::audiosettings::is(data) => {
+            let mut edits = Vec::new();
+            for (_, p) in &files {
+                edits.extend(crate::audiosettings::edits(data, &utf8(&read(p)?, p)?).with_context(|| format!("{name}: {}", p.display()))?);
+            }
+            crate::audiosettings::apply(data, &edits).with_context(|| name.to_string())
+        }
+        _ if name.ends_with(&platform.ext("datb")) && !files.is_empty() && files.iter().all(|f| f.0 == ".json") => {
+            let mut edits = Vec::new();
+            for (_, p) in &files {
+                edits.extend(crate::tables::datb_edits(data, &utf8(&read(p)?, p)?).with_context(|| format!("{name}: {}", p.display()))?);
+            }
+            crate::tables::datb_apply(data, &edits).with_context(|| name.to_string())
         }
         [(m, p)] if m == ".xml" && (data.starts_with(b"PSIN") || texttable::is_table(data)) => {
             let xml = utf8(&read(p)?, p)?;
@@ -93,15 +128,69 @@ pub fn entry(plugins: &[Box<dyn Converter>], platform: &'static Platform, data: 
             let xml = utf8(&read(p)?, p)?;
             crate::rbf::apply(&xml).with_context(|| name.to_string())
         }
-        _ if files.iter().filter(|f| f.0 == ".glb").count() > 1 => bail!("{name}: more than one .glb file for this entry ({}); only one can be applied", files.iter().map(|f| f.1.display().to_string()).collect::<Vec<_>>().join(", ")),
-        [(m, p)] if m == ".glb" && ["dr", "dd", "ft"].iter().any(|x| name.ends_with(&platform.ext(x))) && virt > 0 => {
-            crate::modeledit::apply(data, virt as usize, &read(p)?).with_context(|| format!("{name}: {}", p.display()))
+        _ if files.iter().filter(|f| f.0 == ".glb").count() > 1 => bail!(more(".glb")),
+        [(m, p)] if m == ".json" && crate::movenet::is_network(data) => {
+            crate::movenet::from_json(&utf8(&read(p)?, p)?).with_context(|| format!("{name}: {}", p.display()))
         }
-        [(m, p)] if m == ".glb" && name.ends_with(&platform.ext("cd")) && virt > 0 => {
+        [(m, p)] if m == ".json" && filters => {
+            ensure!(data.len() as u64 == virt as u64, "{name}: frame filters with a physical block, which are not known");
+            crate::framefilter::from_json(data, &utf8(&read(p)?, p)?).with_context(|| format!("{name}: {}", p.display()))
+        }
+        // the pieces, each mod's changes in order, and then the model. The JSON changes no size
+        _ if virt > 0 && name.ends_with(&platform.ext("ft")) && files.iter().any(|f| f.0 == ".json") && files.iter().all(|f| [".json", ".glb"].contains(&f.0.as_str())) => {
+            let mut edits = Vec::new();
+            for (_, p) in files.iter().filter(|f| f.0 == ".json") {
+                edits.extend(crate::fragment::edits(data, virt as usize, &utf8(&read(p)?, p)?).with_context(|| format!("{name}: {}", p.display()))?);
+            }
+            let data = crate::fragment::apply(data, virt as usize, &edits).with_context(|| name.to_string())?;
+            match files.iter().find(|f| f.0 == ".glb") {
+                Some((_, p)) => model(name, &data, virt, p),
+                None => Ok(data),
+            }
+        }
+        // the numbers of each mod's file in order
+        _ if virt > 0 && name.ends_with(&platform.ext("pt")) && !files.is_empty() && files.iter().all(|f| f.0 == ".json") => {
+            let mut edits = Vec::new();
+            for (_, p) in &files {
+                edits.extend(crate::particles::edits(data, virt as usize, &utf8(&read(p)?, p)?).with_context(|| format!("{name}: {}", p.display()))?);
+            }
+            crate::particles::apply(data, virt as usize, &edits).with_context(|| name.to_string())
+        }
+        // `convert` writes a model beside it, so both are there when the whole folder is taken
+        _ if virt > 0 && name.ends_with(&platform.ext("nv")) && files.iter().any(|f| f.0 == ".json") && files.iter().all(|f| [".json", ".glb"].contains(&f.0.as_str())) => {
+            for (_, p) in files.iter().filter(|f| f.0 == ".glb") {
+                eprintln!("warning: {name}: {} is only to look at, so nothing is taken from it: the changes come from the .json", p.display());
+            }
+            let mut edits = Vec::new();
+            for (_, p) in files.iter().filter(|f| f.0 == ".json") {
+                edits.extend(crate::navmesh::edits(data, virt as usize, &utf8(&read(p)?, p)?).with_context(|| format!("{name}: {}", p.display()))?);
+            }
+            crate::navmesh::apply(data, virt as usize, &edits).with_context(|| name.to_string())
+        }
+        _ if virt > 0 && name.ends_with(&platform.ext("mmd")) && !files.is_empty() && files.iter().all(|f| f.0 == ".json") => {
+            let (block, rest) = data.split_at_checked(virt as usize).with_context(|| format!("{name}: shorter than its virtual block"))?;
+            let mut edits = Vec::new();
+            for (_, p) in &files {
+                edits.extend(crate::matcher::edits(block, &utf8(&read(p)?, p)?).with_context(|| format!("{name}: {}", p.display()))?);
+            }
+            let mut out = crate::matcher::apply(block, &edits).with_context(|| name.to_string())?;
+            out.extend_from_slice(rest);
+            Ok(out)
+        }
+        [(m, p)] if m == ".swf" && crate::menu::is_menu(data) => {
+            crate::menu::from_swf(data, &read(p)?).with_context(|| format!("{name}: {}", p.display()))
+        }
+        [(m, p)] if m == ".glb" && ["dr", "dd", "ft"].iter().any(|x| name.ends_with(&platform.ext(x))) && virt > 0 => {
+            model(name, data, virt, p)
+        }
+        [(m, p)] if m == ".glb" && ["cd", "ad"].iter().any(|x| name.ends_with(&platform.ext(x))) && virt > 0 => {
             // the glTF animation `convert --clip` named after the clip, edited, back into the clip's values
-            let stem = name.rsplit(['/', '\\']).next().unwrap_or(name).trim_end_matches(&platform.ext("cd"));
+            let stem = name.rsplit(['/', '\\']).next().unwrap_or(name).trim_end_matches(&platform.ext("cd")).trim_end_matches(&platform.ext("ad"));
             let mut anims = crate::clip::animations(&data[..virt as usize]).with_context(|| name.to_string())?;
-            crate::clip::from_glb(&read(p)?, &mut anims, stem).with_context(|| format!("{name}: {}", p.display()))?;
+            let (_, missing) = crate::clip::from_glb(&read(p)?, &mut anims, stem).with_context(|| format!("{name}: {}", p.display()))?;
+            for m in missing {
+                eprintln!("warning: {name}: {} has no animation named {m}, so that part of the clip stays as it was", p.display());
+            }
             crate::clip::replace(data, virt as usize, &anims).with_context(|| name.to_string())
         }
         _ if name.ends_with(&platform.ext("td")) && virt > 0 => {
@@ -135,7 +224,7 @@ pub fn entry(plugins: &[Box<dyn Converter>], platform: &'static Platform, data: 
         _ if data.starts_with(b"ADAT") => {
             // `new_<name>.<ext>`: a sound added to the bank (awc::add), after the other files' streams are replaced
             let (adds, files): (Vec<_>, Vec<_>) = files.iter().cloned().partition(|(m, _)| m.starts_with("new_"));
-            let mut out = if files.is_empty() { data.to_vec() } else { replace_streams(data, name, &files, read)? };
+            let mut out = if files.is_empty() { data.to_vec() } else { replace_streams(data, name, &files, read, keep)? };
             for (m, p) in &adds {
                 let (stem, ext) = m.rsplit_once('.').unwrap_or((m, ""));
                 ensure!(SOUND_EXTS.contains(&ext), "{}: a sound is added from an .opus (Ogg Opus), .wav, .ogg (Ogg Vorbis), .flac or .mp3 file", p.display());
@@ -143,7 +232,7 @@ pub fn entry(plugins: &[Box<dyn Converter>], platform: &'static Platform, data: 
                 // the new stream is a copy of the bank's first sound (Opus if it has one), so it is what that holds
                 let ss = awc::streams(&out)?;
                 let like = [0x0B, 0x00].iter().find_map(|&c| ss.iter().position(|s| s.src.is_some() && s.codec == c)).with_context(|| format!("{}: {name} has no Opus or PCM sound to copy, so a sound cannot be added to it", p.display()))?;
-                let bytes = crate::sound::for_stream(&ss[like], ext, read(p)?).with_context(|| p.display().to_string())?;
+                let bytes = crate::sound::for_stream(&ss[like], ext, read(p)?, false).with_context(|| p.display().to_string())?;
                 let (added, i) = awc::add(&out, like, hash).with_context(|| p.display().to_string())?;
                 out = awc::import(&added, &[(i, bytes)]).with_context(|| p.display().to_string())?;
             }
@@ -154,14 +243,15 @@ pub fn entry(plugins: &[Box<dyn Converter>], platform: &'static Platform, data: 
 }
 
 /// An AWC's streams replaced from `files` (`NNN_hash.<ext>`, or `.<ext>` for the first).
-fn replace_streams(data: &[u8], name: &str, files: &[(String, PathBuf)], read: impl Fn(&PathBuf) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
+fn replace_streams(data: &[u8], name: &str, files: &[(String, PathBuf)], read: impl Fn(&PathBuf) -> Result<Vec<u8>>, keep: bool) -> Result<Vec<u8>> {
     // a file that does not read is refused by awc::import
     let hashes = awc::names(data).unwrap_or_default();
     let idx = files
         .iter()
         .map(|(m, p)| {
             let (stem, ext) = m.rsplit_once('.').unwrap_or((m, ""));
-            ensure!(SOUND_EXTS.contains(&ext), "{}: a sound is replaced by an .opus (Ogg Opus), .wav, .ogg (Ogg Vorbis), .flac or .mp3 file", p.display());
+            // an .xma is a sound's own file, which changes nothing (awc::import)
+            ensure!(SOUND_EXTS.contains(&ext) || ext == "xma", "{}: a sound is replaced by an .opus (Ogg Opus), .wav, .ogg (Ogg Vorbis), .flac or .mp3 file", p.display());
             if stem.is_empty() {
                 return Ok(0);
             }
@@ -186,7 +276,7 @@ fn replace_streams(data: &[u8], name: &str, files: &[(String, PathBuf)], read: i
         .map(|(i, (m, p))| {
             let ext = m.rsplit_once('.').map_or("", |x| x.1);
             let bytes = read(p)?;
-            Ok((i, match streams.get(i) { Some(s) => crate::sound::for_stream(s, ext, bytes).with_context(|| p.display().to_string())?, None => bytes }))
+            Ok((i, match streams.get(i) { Some(s) => crate::sound::for_stream(s, ext, bytes, keep).with_context(|| p.display().to_string())?, None => bytes }))
         })
         .collect::<Result<Vec<_>>>()?;
     // a refusal names the file: the one that is refused alone
@@ -194,6 +284,14 @@ fn replace_streams(data: &[u8], name: &str, files: &[(String, PathBuf)], read: i
         Some((x, (_, p))) => x.context(p.display().to_string()),
         None => err,
     })
+}
+
+/// The edited model at `p` in the entry, with a note for what does not follow the edit.
+fn model(name: &str, data: &[u8], virt: u64, p: &Path) -> Result<Vec<u8>> {
+    let glb = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+    let (out, notes) = crate::modeledit::apply_noted(data, virt as usize, &glb).with_context(|| format!("{name}: {}", p.display()))?;
+    notes.iter().for_each(|n| eprintln!("note: {name}: {n}"));
+    Ok(out)
 }
 
 #[cfg(test)]

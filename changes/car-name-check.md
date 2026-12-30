@@ -1,0 +1,1 @@
+- `car copy` and `gta5 addon` check faster that the new car's name is free.

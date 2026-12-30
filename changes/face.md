@@ -1,0 +1,1 @@
+- `vicerpf convert --face` adds a head's expressions to its glTF as shape keys, so you can open the jaw or raise a brow in Blender. It works for the 201 heads the game has expressions for, in their two most detailed levels, and for a whole ped with `--join`.

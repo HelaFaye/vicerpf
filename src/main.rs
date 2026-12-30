@@ -4,22 +4,48 @@
 //! `levels.rpf/vehicles.rpf/picador.zft`. Archives hold only hashes of names; names come from a local
 //! list built from the user's own copy (`vicerpf names build`), and unnamed entries show as 16 hex digits.
 
+mod addon;
+mod audiosettings;
 mod awc;
 mod bound;
+mod carbody;
+mod carplates;
+mod carwheels;
+mod carwrite;
 mod catalog;
+mod animdict;
 mod clip;
+mod cloth;
+mod motion;
 mod map;
 mod convert;
 mod dav;
 mod decompile;
+mod face;
+mod faceshape;
+mod fitlevels;
 mod foreign;
+mod farthin;
+mod freespace;
 mod fxdb;
+mod gta5;
+mod handling;
+mod gta5files;
+mod gta5mod;
+mod gta5prop;
+mod gta5texts;
+mod groundcut;
 mod gui;
 mod hashtool;
 mod heightmap;
+mod interior;
 mod lang;
+mod levels;
+mod launcher;
 mod lights;
 mod live;
+mod mapmod;
+mod maprows;
 mod mcp;
 
 /// Set while stdout carries a protocol (`vicerpf mcp`): what writes says nothing there.
@@ -28,32 +54,64 @@ static QUIET: AtomicBool = AtomicBool::new(false);
 fn quiet() -> bool {
     QUIET.load(Ordering::Relaxed)
 }
+mod fragment;
+mod framefilter;
+mod graph;
+mod jointlimit;
 mod modpack;
+mod menu;
+mod movenet;
+mod matcher;
 mod model;
 mod modeledit;
 mod mods;
 mod natives;
 mod navmesh;
+mod newcar;
+mod newped;
 mod package;
+mod particles;
 mod patch;
+mod pedfit;
+mod pedhair;
+mod pedmod;
+mod pedpicture;
+mod pedwrite;
+mod place;
+mod plainground;
+mod plugins;
 mod psin;
 mod pso;
+mod raytrace;
 mod rbf;
 mod refs;
+mod rig;
+mod rooms;
 mod script;
 mod search;
 mod sound;
+mod surfacemask;
+mod tables;
 mod texlabels;
 mod texttable;
 mod texture;
+mod thin;
 mod things;
 mod ttpf;
 mod tui;
 mod unconvert;
+mod unpack;
 mod update;
 mod vehicle;
 mod water;
 mod world;
+mod ydd;
+mod ydr;
+mod yft;
+mod ymap;
+mod ytd;
+mod zasd;
+mod zbn;
 
 use vicerpf_core::{exe, hash, names, rpf, verify, write};
 
@@ -85,6 +143,345 @@ struct Cli {
     layer: Option<mods::Layer>,
     #[command(subcommand)]
     cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum CarCmd {
+    /// Write a mod that adds one of the game's cars again under a new name, with its own handling, class and shown
+    /// name and the same models, sound and parts; every car of the game stays as it is
+    Copy {
+        /// The car to copy, by its model name (banshee)
+        car: String,
+        /// The new car's name: 1 to 15 of a-z, 0-9 and _
+        name: String,
+        /// The game folder
+        #[arg(long)]
+        game: PathBuf,
+        /// The mod folder to write, for `mod install`: a new one, or an empty one
+        #[arg(short, long)]
+        out: PathBuf,
+        /// The name players see (default: the new car's name)
+        #[arg(long)]
+        shown: Option<String>,
+        /// The mods folder whose mods may not have the new name (default: the --layer's, as for `mod install`)
+        #[arg(long)]
+        mods: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum Gta5Cmd {
+    /// Every file in a mod, with its kind, size and resource version, and where an .oiv package puts it
+    Ls {
+        /// An .oiv package, an .rpf archive that isn't encrypted, a folder, or a single file
+        path: PathBuf,
+    },
+    /// The cars of a GTA V handling.meta as a mod for the GTA VI cars of the same name, or one car's for the car --to names
+    Handling {
+        /// The handling.meta
+        meta: PathBuf,
+        /// The GTA VI car that gets one car's values, by its handling name (banshee)
+        #[arg(long, conflicts_with = "game")]
+        to: Option<String>,
+        /// With --to: the car in the handling.meta, when it has more than one
+        #[arg(long, requires = "to", conflicts_with = "game")]
+        car: Option<String>,
+        /// The game folder: converts every car that GTA VI has too. It is only read
+        #[arg(long)]
+        game: Option<PathBuf>,
+        /// With --game: only cars with the same name in both games, no guesses from names that are alike
+        #[arg(long, conflicts_with = "to")]
+        exact: bool,
+        /// With --game: this GTA V car goes on this GTA VI car (dominator2=dominator7); give it once for each pair
+        #[arg(long, value_name = "NAME=GTA6NAME", conflicts_with = "to")]
+        pair: Vec<String>,
+        /// The mod folder to write, for `mod init` and `mod pack`
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// A GTA V model (.ydr) as a .glb, with the diffuse textures and normal maps that are inside it. Static models
+    /// only: a prop or a piece of a building, not a ped or a car. What is not converted is listed
+    Model {
+        /// The .ydr
+        ydr: PathBuf,
+        /// The .glb to write
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Also write the collision inside it to this .glb, its triangles only
+        #[arg(long)]
+        collision: Option<PathBuf>,
+    },
+    /// A GTA V car (.yft) as a .glb: its body on its bones, each wheel in its place, every level, and the doors and extras
+    /// by name. Most cars have their textures in a .ytd, and the ones inside the .yft come with it. What is not converted
+    /// is listed
+    Car {
+        /// The .yft
+        yft: PathBuf,
+        /// The car's _hi.yft, which has the most detailed level
+        #[arg(long)]
+        hi: Option<PathBuf>,
+        /// The .glb to write
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// A GTA V car's or motorbike's body on a stock GTA VI one, the donor: its _hi, _mid and far files, for a mod's stream
+    /// folder. The donor keeps its materials and the collision of its body. A car's wheels go where the car has them, in
+    /// the car's sizes, and a bike's stay. What is left out and what will look wrong is listed
+    Body {
+        /// The .yft
+        yft: PathBuf,
+        /// The car's _hi.yft, which has the most detailed level
+        #[arg(long)]
+        hi: Option<PathBuf>,
+        /// banshee, zion2, feroci (for a car with four doors) or boxville (for a van), or double for a motorbike. Without
+        /// it vicerpf picks the double for a bike, the feroci for a car with rear doors, and the banshee or zion2 for any
+        /// other car, whichever has the closer wheelbase
+        #[arg(long)]
+        donor: Option<String>,
+        /// The game folder, where the donor's files are read
+        #[arg(long)]
+        game: PathBuf,
+        /// The name of the files, for a car added next to the donor. Without it they replace the donor
+        #[arg(long)]
+        name: Option<String>,
+        /// The folder to write the three files in
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// Puts the shape of a static GTA V model (.ydr) in the place of a stock GTA VI prop, as a mod folder for `mod pack`.
+    /// The prop keeps its own textures, collision and draw distance
+    Prop {
+        /// The .ydr
+        ydr: PathBuf,
+        /// The game folder
+        #[arg(long)]
+        game: PathBuf,
+        /// The prop that gets the shape, by its path in the game folder (levels.rpf/.../<prop>.zdr); it has to have one part
+        #[arg(long)]
+        into: String,
+        /// The mod folder to write
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// A GTA V ped's body in a part of a GTA VI ped, moved onto that ped's bones and weighted to them, so that it walks
+    /// with the game's animations. All of it goes in one place of the donor's part, and the rest of the part is emptied
+    Ped {
+        /// The .ydd
+        ydd: PathBuf,
+        /// The ped's .yft, which has the bones. Without it vicerpf takes the .yft of the same name next to the .ydd
+        #[arg(long)]
+        yft: Option<PathBuf>,
+        /// The part of the GTA VI ped that is written over, a .zdd from `cat --loose`
+        #[arg(long)]
+        donor: PathBuf,
+        /// The skeleton of the GTA VI ped, a .zft from `cat --loose`
+        #[arg(long)]
+        skeleton: PathBuf,
+        /// Another part the GTA VI ped wears, written with nothing in it next to --out under its own name; can be given
+        /// more than once
+        #[arg(long)]
+        empty: Vec<PathBuf>,
+        /// Writes the ped's textures as one PNG of 1024 x 1024 for the donor's colour picture, and puts the body's texture
+        /// coordinates on it
+        #[arg(long)]
+        picture: Option<PathBuf>,
+        /// The ped's textures, for --picture. Without it vicerpf takes the .ytd of the same name next to the .ydd
+        #[arg(long, requires = "picture")]
+        ytd: Option<PathBuf>,
+        /// The .zdd to write
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// A GTA V ped as one more ped of GTA VI, under its own name: its body goes on the bones of one of the game's peds, so
+    /// it walks with the game's animations, and no ped of the game changes
+    AddonPed {
+        /// The ped mod as you downloaded it: a .zip, an .oiv, a dlc.rpf, a folder with any of them in it, or the ped's .ydd
+        /// with its .ytd and .yft beside it
+        ped: PathBuf,
+        /// Which ped of the mod, when it has more than one: the name the error lists
+        #[arg(long)]
+        pick: Option<String>,
+        /// Every ped of the mod, each under its own name; the ones that can't be made are listed
+        #[arg(long, conflicts_with_all = ["pick", "name", "wear", "yft", "ytd"])]
+        all: bool,
+        /// The game's ped to build it on: its bones, walk and voice. Any ped with the right build, man or woman (default: a
+        /// woman of the game when the mod's name for the ped says so, like a_f_y_beach_01, else cs_ricardo_diaz)
+        #[arg(long)]
+        to: Option<String>,
+        /// The new ped's name: 1 to 24 of a to z, 0 to 9 and _ (default: its name in the mod)
+        #[arg(long)]
+        name: Option<String>,
+        /// A part for the ped to wear, like uppr_003_u, for a ped with a choice of them; can be given more than once.
+        /// Without it the lowest number of each kind is taken that goes with the rest
+        #[arg(long)]
+        wear: Vec<String>,
+        /// The ped's .yft, which has the bones (default: the one of the same name next to the .ydd)
+        #[arg(long)]
+        yft: Option<PathBuf>,
+        /// The ped's textures (default: the .ytd of the same name next to the .ydd)
+        #[arg(long)]
+        ytd: Option<PathBuf>,
+        /// The game folder
+        #[arg(long)]
+        game: PathBuf,
+        /// The folder to write; one with peds this command or `ped copy` wrote gets the ped added to it
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Also put it in your mods folder, ready to play. Close the game first
+        #[arg(long)]
+        install: bool,
+        /// The mods folder for --install (default: the --layer's, as for `mod install`)
+        #[arg(long, requires = "install")]
+        mods: Option<PathBuf>,
+    },
+    /// A GTA V map mod as one more place in GTA VI: its models under names of their own, its collision and its maps, in one
+    /// pack at a spot you choose. No model of the game changes
+    AddonMap {
+        /// The folder with the mod's .ymap, .ytyp, .ydr, .ytd and .ybn files, taken out of its .rpf
+        folder: PathBuf,
+        /// The game folder
+        #[arg(long)]
+        game: PathBuf,
+        /// A folder with files you exported from your own GTA V (.ydr, .ytyp, .ytd, .ybn and gtxd.meta or gtxd.ymt), for the models,
+        /// pictures and collision that the mod uses and does not have. Only the ones it needs are taken
+        #[arg(long)]
+        gta5: Option<PathBuf>,
+        /// The new map's name, which every new file starts with: 1 to 24 of a to z, 0 to 9 and _
+        #[arg(long)]
+        name: String,
+        /// Where it goes: x,y,z
+        #[arg(long, value_parser = place::spot, allow_hyphen_values = true)]
+        at: [f32; 3],
+        /// The point of the GTA V map that lands on --at, x,y,z; without it the middle of the map, at its lowest height
+        #[arg(long, value_parser = place::spot, allow_hyphen_values = true)]
+        from: Option<[f32; 3]>,
+        /// Degrees to turn it, anticlockwise seen from above
+        #[arg(long, default_value_t = 0.0, value_parser = place::degrees, allow_hyphen_values = true)]
+        turn: f32,
+        /// A folder or file of the mod to leave out, by its name, such as changed copies of GTA V's own maps. Can be given
+        /// more than once
+        #[arg(long)]
+        skip: Vec<String>,
+        /// Hang one of the game's ceiling lamps here, x,y,z in GTA VI, for a room that is dark. Can be given more than once
+        #[arg(long, value_parser = place::spot, allow_hyphen_values = true)]
+        lamp: Vec<[f32; 3]>,
+        /// Hang no lamps. Without this and --lamp, one hangs at each light of the mod that is right under a
+        /// ceiling of its own model, and more in rooms that are still dark
+        #[arg(long, conflicts_with = "lamp")]
+        no_lamps: bool,
+        /// Keep all of the mod's ground. Without this only what is within about 1 m of its models goes in, and yards
+        /// with this ground on most sides
+        #[arg(long)]
+        whole_ground: bool,
+        /// The new folder to write, not in the game folder
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// GTA V collision (a .ybn, or what is inside a .ydr) as GTA VI's (.zbn): triangles, boxes, spheres, capsules and
+    /// cylinders, with their materials
+    Collision {
+        /// The .ybn, or a .ydr with collision inside
+        file: PathBuf,
+        /// A GTA VI model (.zdr, from `vicerpf cat --loose` or a sized resource file) to put the collision inside, as a
+        /// placed prop has it; -o is then the .zdr to write
+        #[arg(long)]
+        into: Option<PathBuf>,
+        /// The .zbn to write
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Moves it: the point of the GTA V map that lands on --at, x,y,z. `gta5 place` prints the one it used. For the
+        /// collision in a .ydr it's 0,0,0, the model's own zero point
+        #[arg(long, value_parser = place::spot, allow_hyphen_values = true, requires = "at")]
+        from: Option<[f32; 3]>,
+        /// Where that point goes: x,y,z
+        #[arg(long, value_parser = place::spot, allow_hyphen_values = true, requires = "from")]
+        at: Option<[f32; 3]>,
+        /// Degrees to turn it about that point, anticlockwise seen from above
+        #[arg(long, default_value_t = 0.0, value_parser = place::degrees, allow_hyphen_values = true, requires = "at")]
+        turn: f32,
+    },
+    /// What a GTA V map file places (.ymap), or what a .ytyp describes: models and interiors
+    Map {
+        /// The .ymap and .ytyp files
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
+    /// GTA V map files (.ymap and .ytyp) as GTA VI's (.zmap, .ztyp and .zmt), at a new spot: models, and interiors with
+    /// their rooms and portals. What is left out is listed
+    Place {
+        /// The .ymap and .ytyp files, in the folder with the models: the names come from the files there
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// The game folder: the new files start from small ones of the game
+        #[arg(long)]
+        game: PathBuf,
+        /// The name of the new files: a to z, 0 to 9 and _. Pick one the game doesn't have: that isn't checked
+        #[arg(long)]
+        name: String,
+        /// Where it goes: x,y,z
+        #[arg(long, value_parser = place::spot, allow_hyphen_values = true)]
+        at: [f32; 3],
+        /// The point of the GTA V map that lands on --at, x,y,z; without it the middle of the map, at its lowest height
+        #[arg(long, value_parser = place::spot, allow_hyphen_values = true)]
+        from: Option<[f32; 3]>,
+        /// Degrees to turn it, anticlockwise seen from above
+        #[arg(long, default_value_t = 0.0, value_parser = place::degrees, allow_hyphen_values = true)]
+        turn: f32,
+        /// The folder to write the files to, not in the game folder
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// A GTA V texture dictionary (.ytd) as a GTA VI one (.ztd), or with --map its textures for GTA VI's texture stores,
+    /// where a car's body textures are; textures GTA VI has no match for are listed
+    Textures {
+        /// The .ytd, or a .ydr or .yft with textures inside
+        ytd: PathBuf,
+        /// The .ztd to write: at its place in a mod folder, `mod pack` puts it in the archive. With --map: the mod folder
+        #[arg(short, long)]
+        out: PathBuf,
+        /// A text file that says which texture replaces which, one a line: GTA V name, GTA VI name (or its 16 hex digits)
+        #[arg(long, requires = "game")]
+        map: Option<PathBuf>,
+        /// With --map: the game folder, where the store of each texture is looked up
+        #[arg(long, requires = "map")]
+        game: Option<PathBuf>,
+    },
+    /// Write a mod that adds a GTA V add-on car or motorbike as a new one: its converted body, its own handling and the values of its
+    /// vehicles.meta, on a copy of one of the game's cars, which lends its seats, wheels, parts and sound. A mod that replaces a
+    /// car has only the body, so everything else is the game car's
+    Addon {
+        /// The car's folder, with its .yft and .meta files anywhere in it
+        dir: PathBuf,
+        /// The game's car to build it on, by its model name: one of about the same size and doors, without a folding roof (banshee), and double for a motorbike
+        #[arg(long)]
+        to: String,
+        /// A folder with three models you converted yourself (`mycar.zft`, `mycar_mid.zft`, `mycar_hi.zft`). Without it the
+        /// car's own .yft files are converted, and --to is banshee, feroci for a car with four doors, boxville for a van, or double for
+        /// a motorbike
+        #[arg(long)]
+        body: Option<PathBuf>,
+        /// The car in the folder, by its model name, when it has more than one
+        #[arg(long)]
+        car: Option<String>,
+        /// The new car's name: 1 to 15 of a-z, 0-9 and _ (default: its model name)
+        #[arg(long)]
+        name: Option<String>,
+        /// The name players see (default: the new car's name)
+        #[arg(long)]
+        shown: Option<String>,
+        /// The body colour, as RRGGBB (default: the game car's)
+        #[arg(long, value_parser = addon::colour)]
+        colour: Option<u32>,
+        /// The game folder
+        #[arg(long)]
+        game: PathBuf,
+        /// The mod folder to write, for `mod install`: a new one, or an empty one
+        #[arg(short, long)]
+        out: PathBuf,
+        /// The mods folder whose mods may not have the new name (default: the --layer's, as for `mod install`)
+        #[arg(long)]
+        mods: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -143,6 +540,9 @@ enum LangCmd {
         /// The language whose texts go in msgid, for the translator to read (default: the language itself)
         #[arg(long)]
         source: Option<String>,
+        /// Write over a file that is there (without it, that is an error)
+        #[arg(long)]
+        overwrite: bool,
     },
     /// Make a mod folder of the texts a PO file (from `lang export`) changes: one JSON a table, as
     /// `convert` writes them, for `mod init`, `mod pack` and `mod install`
@@ -154,6 +554,9 @@ enum LangCmd {
         /// The mod folder to write into
         #[arg(short, long)]
         out: PathBuf,
+        /// Write over tables that are there with other contents (without it, that is an error)
+        #[arg(long)]
+        overwrite: bool,
     },
 }
 
@@ -171,7 +574,7 @@ enum Cmd {
         #[arg(short, long)]
         long: bool,
     },
-    /// Convert entries to formats other tools read: PSIN and RBF0 files (menu and HUD layouts) and other PSO resources to XML, text tables to JSON, textures to PNG/DDS (also loose .ttpf stores), AWC audio to Ogg Opus (PCM sounds to WAV), models to glTF
+    /// Convert entries to formats other tools read: PSIN and RBF0 files (menu and HUD layouts) and other PSO resources to XML, text tables to JSON, textures to PNG/DDS (also loose .ttpf stores), AWC audio to Ogg Opus (PCM sounds and impulse responses to WAV, XMA2 sounds to XMA), models to glTF, menus to SWF
     Convert {
         /// An entry, or an archive (all its entries)
         path: String,
@@ -188,6 +591,10 @@ enum Cmd {
         /// anyway). `mod pack` takes a WAV, Ogg Vorbis, FLAC or MP3 back and encodes it as the sound is held
         #[arg(long)]
         wav: bool,
+        /// Write over files that are there with other contents (without it they stay as they are, each
+        /// is named, and the command ends with an error)
+        #[arg(long)]
+        overwrite: bool,
         /// Write the models of the archive whose name matches (* and ?) into one glTF, named after
         /// the pattern, on the bones of --skeleton: a ped's parts ("cs_name_*+hi.zdd") as one model
         /// with one armature. Give it several times to pick the parts (head, shirt, trousers, ...);
@@ -201,10 +608,14 @@ enum Cmd {
         /// (.zft) of metaped_fragments.rpf; a part's bones meet its bones by the hash of their name
         #[arg(long, value_name = "ENTRY", requires = "join")]
         skeleton: Option<String>,
-        /// An animation clip (a .zcd entry, by its full path) to add to each model written, as a glTF animation:
+        /// An animation clip (a .zcd or .zad entry, by its full path) to add to each model written, as a glTF animation:
         /// the bone rotations and translations of the bones the model has (a ped's walk on its skeleton)
         #[arg(long, value_name = "ENTRY")]
         clip: Option<String>,
+        /// Add the expressions of a ped's head to its model as shape keys (glTF morph targets): `expression 0` and on,
+        /// one for each weight the game gives a face. With --join the head of the whole ped gets them
+        #[arg(long)]
+        face: bool,
     },
     /// A script program (a .zscript entry) as C-like text, to standard output: its functions with if/else,
     /// loops and switches, natives by name (VICERPF_NATIVES), calls into other programs by their program's name.
@@ -243,6 +654,10 @@ enum Cmd {
         /// Extract the contents of nested archives instead of the archives themselves
         #[arg(short, long)]
         recursive: bool,
+        /// Write over files that are there with other contents (without it they stay as they are, each
+        /// is named, and the command ends with an error)
+        #[arg(long)]
+        overwrite: bool,
     },
     /// Search every archive under a folder (nested ones included) for entries matching a pattern;
     /// instant once `index` has been run
@@ -255,6 +670,10 @@ enum Cmd {
         /// Where x extracts to
         #[arg(short, long, default_value = "out")]
         out: PathBuf,
+        /// x writes over files that are there with other contents (without it they stay as they are and
+        /// count as failed)
+        #[arg(long)]
+        overwrite: bool,
     },
     /// Serve the package as a read-only WebDAV share: archives are folders, entries files decoded when
     /// read. Map it as a drive (Windows: net use V: http://127.0.0.1:8090/) or open it in a file manager
@@ -294,6 +713,9 @@ enum Cmd {
         /// Also write the changes as a Markdown changelog (per archive and type, then every entry)
         #[arg(long)]
         changelog: Option<PathBuf>,
+        /// Write over a --changelog file that is there already (without it that is an error)
+        #[arg(long)]
+        overwrite: bool,
         /// Also name the installed mods (in this mods folder, or the default one with an empty value)
         /// that change entries the new build changed or removed: they need checking and `mod redeploy`
         #[arg(long, num_args = 0..=1, default_missing_value = "")]
@@ -312,6 +734,9 @@ enum Cmd {
         /// The archive to write (a copy of the outermost archive)
         #[arg(short, long)]
         out: PathBuf,
+        /// Write over an archive that is there already (without it that is an error)
+        #[arg(long)]
+        overwrite: bool,
     },
     /// Write a copy of an archive with an entry taken out (nested archives included)
     Delete {
@@ -320,15 +745,22 @@ enum Cmd {
         /// The archive to write (a copy of the outermost archive)
         #[arg(short, long)]
         out: PathBuf,
+        /// Write over an archive that is there already (without it that is an error)
+        #[arg(long)]
+        overwrite: bool,
     },
-    /// Write a copy of an archive with an entry renamed: it keeps its contents and its place
+    /// Write a copy of an archive with an entry renamed: it keeps its contents
     Rename {
         /// The entry: archive.rpf/inner.rpf/name.ext
         path: String,
-        /// Its new name, with its extension (`setup2.xml`, `foo.zmt`)
+        /// Its new name, with its extension (`setup2.xml`, `foo.zmt`): it stays in its folder. With a folder
+        /// (`data/foo.zmt`) it is the whole path in the archive, and `/foo.zmt` puts it in no folder
         name: String,
         #[arg(short, long)]
         out: PathBuf,
+        /// Write over an archive that is there already (without it that is an error)
+        #[arg(long)]
+        overwrite: bool,
     },
     /// Write a copy of an archive with a file added (or the entry of that name replaced)
     Add {
@@ -339,6 +771,15 @@ enum Cmd {
         file: PathBuf,
         #[arg(short, long)]
         out: PathBuf,
+        /// Write over an archive that is there already (without it that is an error)
+        #[arg(long)]
+        overwrite: bool,
+        /// Take the other columns of this entry of the archive, of the same type (a stock prop's, for a new prop)
+        #[arg(long)]
+        like: Option<String>,
+        /// The model's texture list, by name or 16-digit hash (default: the textures the model names)
+        #[arg(long, value_delimiter = ',')]
+        textures: Vec<String>,
     },
     /// Write a copy of an archive with every file under a folder added or replaced (their paths
     /// relative to the folder are the entry names, as `extract` writes them)
@@ -347,16 +788,22 @@ enum Cmd {
         dir: PathBuf,
         #[arg(short, long)]
         out: PathBuf,
+        /// Write over an archive that is there already (without it that is an error)
+        #[arg(long)]
+        overwrite: bool,
         /// The folder's files are the only entries: a new archive, laid out (columns, encryption) as `archive` is
         #[arg(long)]
         only: bool,
+        /// Added entries take the other columns of this entry of `archive`, of the same type (a stock prop's, for new props)
+        #[arg(long)]
+        like: Option<String>,
     },
     /// Check archives: signatures, entry layout, names against their joaat, with --data that every entry
     /// decodes, with --deep also that it reads as what it is. Exits non-zero when anything fails.
     Verify {
         /// An archive (nested ones included), a folder of them, or a texture store (.ttpf)
         path: String,
-        /// Also decode every entry
+        /// Also decode every entry (every texture of a store)
         #[arg(long)]
         data: bool,
         /// Also decode every entry and read each of a kind vicerpf reads (text tables, PSIN and PSO, RBF0,
@@ -415,6 +862,16 @@ enum Cmd {
         #[command(subcommand)]
         cmd: LangCmd,
     },
+    /// Makes a car mod: `copy` adds one of the game's cars again under a new name
+    Car {
+        #[command(subcommand)]
+        cmd: CarCmd,
+    },
+    /// Turns GTA V mods into GTA VI ones: `ls` lists what is in a mod, `model` and `car` write a .glb, and the others convert it
+    Gta5 {
+        #[command(subcommand)]
+        cmd: Gta5Cmd,
+    },
     /// A texture by itself, with no game folder: `encode` makes its stored bytes from a PNG
     Texture {
         #[command(subcommand)]
@@ -437,7 +894,7 @@ enum Cmd {
     Catalog {
         /// What to list: weapons, items, peds, props or interiors; export writes weapons, vehicles, peds, clothing,
         /// kits, parts, paints and shop items with stable keys (JSON and CSV) into --out; glb writes one vehicle's,
-        /// weapon's or animal's model by its key as a .glb to make a thumbnail from (catalog glb <game> vehicle <key> -o car.glb)
+        /// weapon's, ped's or clothing item's model by its key as a .glb to make a thumbnail from (catalog glb <game> vehicle <key> -o car.glb)
         kind: String,
         /// The game folder
         dir: PathBuf,
@@ -448,7 +905,7 @@ enum Cmd {
         /// With export: the folder for <kind>.json and <kind>.csv; with glb: the .glb file
         #[arg(long, short)]
         out: Option<PathBuf>,
-        /// With glb: the kind (vehicle, weapon or ped) and the key, as catalog export gives them
+        /// With glb: the kind (vehicle, weapon, ped or clothing) and the key, as catalog export gives them
         what: Vec<String>,
     },
     /// A new model in a donor prop's place: `convert`'s .glb of the donor with its vertices moved to draw MODEL (a
@@ -463,6 +920,9 @@ enum Cmd {
         /// Where the fitted .glb goes (name it <entry>.glb in the mod folder)
         #[arg(short, long)]
         out: PathBuf,
+        /// Write over a file that is there already (without it that is an error)
+        #[arg(long)]
+        overwrite: bool,
     },
     /// Whether a newer vicerpf is out; with your yes (or --yes) its archive for this computer, checked against the
     /// release's SHA256SUMS, saved into --out. Nothing is checked unless you run this, and nothing is replaced
@@ -495,7 +955,7 @@ enum Cmd {
         /// Where staged changes are kept (default: vicerpf/gui-work in the local data folder)
         #[arg(long)]
         work: Option<PathBuf>,
-        /// The mods folder mods are installed into (default: the --layer's; VIctory's, VICTORY_HOME\mods or %LOCALAPPDATA%\victory\mods, without one)
+        /// The mods folder mods are installed into (default: the --layer's; without one, the launcher picked in the window, else VIctory's)
         #[arg(long)]
         mods: Option<PathBuf>,
         /// Open in the web browser instead of a window
@@ -504,11 +964,60 @@ enum Cmd {
         /// Only serve it (print the address; open it in any browser)
         #[arg(long)]
         serve: bool,
+        /// With --serve: end when standard input closes, after a change to the mods that is under way is through
+        #[arg(long, requires = "serve")]
+        stop_on_stdin_close: bool,
+        /// With --serve: the program that starts it asks for the launcher, so nothing goes into a mods folder before one is picked
+        #[arg(long, requires = "serve")]
+        ask_launcher: bool,
     },
     /// Mods for the mod loader (vicerpf_mods.dll, github.com/0x000NULL/vicerpf-modloader)
     Mod {
         #[command(subcommand)]
         cmd: ModCmd,
+    },
+    /// Add peds to the game under names of their own
+    Ped {
+        #[command(subcommand)]
+        cmd: PedCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum PedCmd {
+    /// Put the peds in a folder `ped copy` or `gta5 addon-ped` made in your mods folder. Close the game first
+    Install {
+        /// The game folder
+        game: PathBuf,
+        /// The folder with the peds (their -o)
+        dir: PathBuf,
+        /// The mods folder (default: the --layer's, as for `mod install`)
+        #[arg(long)]
+        mods: Option<PathBuf>,
+    },
+    /// Copy a ped of the game under a new name, with a body and picture of your own if you give them
+    Copy {
+        /// The game's folder
+        game: PathBuf,
+        /// The ped to copy, like cs_ricardo_diaz
+        donor: String,
+        /// The new ped's name: a to z, 0 to 9 and _
+        name: String,
+        /// The folder to write; one this command wrote gets the ped added to it
+        #[arg(short, long)]
+        out: PathBuf,
+        /// A folder with the donor's piece at its three levels of detail, with a body of your own in them
+        #[arg(long, value_name = "DIR", requires = "picture")]
+        body: Option<PathBuf>,
+        /// The new ped's picture: a PNG of 1024x1024, opaque
+        #[arg(long, value_name = "PNG")]
+        picture: Option<PathBuf>,
+        /// Also put it in your mods folder, ready to play. Close the game first
+        #[arg(long)]
+        install: bool,
+        /// The mods folder for --install (default: the --layer's, as for `mod install`)
+        #[arg(long, requires = "install")]
+        mods: Option<PathBuf>,
     },
 }
 
@@ -516,8 +1025,8 @@ enum Cmd {
 enum ModCmd {
     /// Rebuild the archives that a folder of loose files goes into (laid out like the package:
     /// common.rpf/data/version.txt, nested archives included) into the mods folder. Files as `convert`
-    /// writes them go back into their entries: <entry>.xml (PSIN and RBF0 files, other PSO resources), <entry>.json (text tables),
-    /// <entry>.ztd/<texture>.png or .dds, <store>.ttpf/<texture>.png or .dds (texture stores),
+    /// writes them go back into their entries: <entry>.xml (PSIN and RBF0 files, other PSO resources), <entry>.json (text tables,
+    /// audio settings, .mrf, .zdatb, .zfd, .zft, .znv, .zpt and .zmmd files), <entry>.ztd/<texture>.png or .dds, <store>.ttpf/<texture>.png or .dds (texture stores),
     /// <entry>.opus or <entry>/<NNN_hash>.opus, or .wav for a PCM sound (AWC sounds), <entry>.glb (models: the moved vertices, normals and texture coordinates of a .glb that `convert` wrote)
     Pack {
         /// The game folder
@@ -542,23 +1051,25 @@ enum ModCmd {
         game: PathBuf,
         /// The mod folder
         src: PathBuf,
-        /// The mods folder it is for: also say when the mod loader is not there
+        /// The mods folder it is for: also say when the mod loader is not there, or too old for a mod with its own pack
         #[arg(long)]
         mods: Option<PathBuf>,
     },
     /// Write a mod's manifest (vicerpf-mod.json), listing every file in the folder (but those at its top,
-    /// and with --game those in no folder named as one of the game's archives or texture stores)
+    /// and with --game those in no folder named as one of the game's archives or texture stores). In a manifest
+    /// that is there it brings the files and the game version up to date and keeps every other field
     Init {
         /// The mod folder (files laid out as for `mod pack`)
         dir: PathBuf,
         #[arg(long)]
         name: String,
-        #[arg(long, default_value = "1.0")]
-        version: String,
-        #[arg(long, default_value = "")]
-        author: String,
-        #[arg(long, default_value = "")]
-        description: String,
+        /// The mod's version (default: 1.0)
+        #[arg(long)]
+        version: Option<String>,
+        #[arg(long)]
+        author: Option<String>,
+        #[arg(long)]
+        description: Option<String>,
         /// The game version it is for (default: the game folder's, from --game)
         #[arg(long)]
         build: Option<String>,
@@ -576,7 +1087,7 @@ enum ModCmd {
     Install {
         /// The game folder
         game: PathBuf,
-        /// The mod folder, or a .zip with vicerpf-mod.json at its top, in data\ or in its one top folder
+        /// The mod folder, or the .zip the mod came in
         src: PathBuf,
         /// The mods folder (default: the --layer's; VIctory's, VICTORY_HOME\mods or %LOCALAPPDATA%\victory\mods, without one)
         #[arg(long)]
@@ -601,6 +1112,22 @@ enum ModCmd {
     },
     /// Remove an installed mod and rebuild (or delete) the archives it went into
     Uninstall {
+        /// The game folder
+        game: PathBuf,
+        name: String,
+        #[arg(long)]
+        mods: Option<PathBuf>,
+    },
+    /// Turn an installed mod off: the game starts without it, and vicerpf keeps its files
+    Off {
+        /// The game folder
+        game: PathBuf,
+        name: String,
+        #[arg(long)]
+        mods: Option<PathBuf>,
+    },
+    /// Turn a mod on again that is off, in the place it had in the load order
+    On {
         /// The game folder
         game: PathBuf,
         name: String,
@@ -693,6 +1220,10 @@ enum NamesCmd {
         /// is otherwise added as with --add
         #[arg(long)]
         offline: bool,
+        /// Save the quick part of the list first (the list in vicerpf, the public list, the loose files and the
+        /// quick rules), then go on with the rest. The window makes its list this way
+        #[arg(long, conflicts_with_all = ["with_source", "offline", "no_scan", "add"])]
+        quick_first: bool,
         /// Also write each name the build found with how it found it, `name<TAB>how` (a game file, or a rule
         /// of the names build: format, number, letter, ...; gzip when FILE ends in .gz);
         /// names/vicerpf-names.tsv.gz is this file for the package alone (--offline, from an empty list)
@@ -737,6 +1268,8 @@ struct Ctx {
     /// the converters added without changing vicerpf (vicerpf_core::plugin): the command plugins of
     /// VICERPF_PLUGINS, else of plugins/ in the data folder
     plugins: Vec<Box<dyn vicerpf_core::plugin::Converter>>,
+    /// `--overwrite`: what `extract` and `convert` write goes over files that are there with other contents (`put_new`)
+    overwrite: AtomicBool,
 }
 
 /// The plugins: they are programs, so they come only from `VICERPF_PLUGINS` or the data folder, never from
@@ -883,28 +1416,73 @@ fn desktop_folder() -> Option<PathBuf> {
     None
 }
 
+/// `text` with no path into the temporary folders a mod goes through (`vicerpf_core::temp::folder`: a zip sent to the window, a zip
+/// unpacked, another tool's package), which are gone when a person reads it: a file in one is named as it is in the mod.
+pub(crate) fn no_temp(text: String) -> String {
+    let start = std::env::temp_dir().join("vicerpf-").display().to_string();
+    let mut parts = text.split(start.as_str());
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        // the rest of the folder's name (zip-1234-0123456789abcdef), then the path inside it
+        let in_name = |c: char| c.is_ascii_alphanumeric() || c == '-';
+        let (name, inside) = p.split_at(p.find(|c| !in_name(c)).unwrap_or(p.len()));
+        let numbers = |rest: &str| {
+            let (pid, random) = rest.split_once('-').unwrap_or((rest, "0"));
+            !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) && random.bytes().all(|b| b.is_ascii_hexdigit())
+        };
+        let of_a_mod = |k: &&str| name.strip_prefix(*k).and_then(|r| r.strip_prefix('-')).is_some_and(numbers);
+        let Some(kind) = ["install", "check", "zip", "check-zip", "foreign", "foreign-check", "window"].into_iter().find(of_a_mod) else {
+            out.push_str(&start);
+            out.push_str(p);
+            continue;
+        };
+        // a package of another tool is made into a mod folder one level down, `mod`
+        let inside = match inside.strip_prefix(['/', '\\']).and_then(|p| p.strip_prefix("mod")) {
+            Some(rest) if kind.starts_with("foreign") && !rest.starts_with(|c| in_name(c) || c == '.' || c == '_') => rest,
+            _ => inside,
+        };
+        match inside.strip_prefix(['/', '\\']) {
+            Some(file) => out.push_str(file),
+            None => {
+                out.push_str("the mod");
+                out.push_str(inside);
+            }
+        }
+    }
+    out
+}
+
 /// An error as shown to a person: its chain, and what to do when the cause is one a person can fix.
 pub(crate) fn explain(e: &anyhow::Error) -> String {
     let io = e.chain().find_map(|c| c.downcast_ref::<std::io::Error>());
     let hint = match io.map(|io| (io.kind(), io.raw_os_error())) {
+        // (said already)
+        _ if e.is::<mods::InUse>() => "",
         // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
         Some((_, Some(32 | 33))) if cfg!(windows) => " (a program has the file open: close the game, or the program showing the file, and try again)",
         Some((std::io::ErrorKind::PermissionDenied, _)) => " (access refused: the file may be open in the game or another program, or read-only)",
         Some((std::io::ErrorKind::StorageFull, _)) => " (the disk is full: a rebuilt archive needs as much free space as the original, 28.5 GB for audio.rpf)",
         _ => "",
     };
-    format!("{e:#}{hint}")
+    no_temp(format!("{e:#}{hint}"))
+}
+
+/// Whether the cause is a file another program holds open (ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION).
+pub(crate) fn held(e: &anyhow::Error) -> bool {
+    cfg!(windows) && e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>()).any(|io| matches!(io.raw_os_error(), Some(32 | 33)))
 }
 
 /// The exit code and the one line `main` prints for an error (docs/TOOLS.md): 3 when a file is held open by another
 /// program (the running game holds packs.rpf), else 1. The line is the whole error: its causes, then what to do,
 /// joined, so a program that calls vicerpf can show stderr's last line as it is.
 pub(crate) fn failure(e: &anyhow::Error) -> (i32, String) {
-    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
-    let held = cfg!(windows) && e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>()).any(|io| matches!(io.raw_os_error(), Some(32 | 33)));
     let one = |t: String| t.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("; ");
-    if held {
-        (3, format!("a game file is open in another program, most likely the running game: close the game and run this again ({})", one(format!("{e:#}"))))
+    if let (true, Some(zip)) = (held(e), e.downcast_ref::<mods::HeldZip>()) {
+        (3, format!("{} is open in another program: close whatever has it open and run this again ({})", zip.0.display(), one(no_temp(format!("{e:#}")))))
+    } else if e.is::<mods::InUse>() {
+        (3, one(no_temp(format!("{e:#}"))))
+    } else if held(e) {
+        (3, format!("a game file is open in another program, most likely the running game: close the game and try again ({})", one(no_temp(format!("{e:#}")))))
     } else {
         (1, one(explain(e)))
     }
@@ -912,13 +1490,6 @@ pub(crate) fn failure(e: &anyhow::Error) -> (i32, String) {
 
 fn main() {
     let desktop = desktop_folder();
-    // a first start from the desktop: without a name list every entry shows as a hash, so it is built first, once
-    if let Some(d) = desktop.as_ref().filter(|_| Names::default_path().is_some_and(|p| !p.exists())) {
-        println!("First start: building the name list, once. It takes several minutes and downloads ViceViewerVI's public name list; without it entries show as hashes.");
-        if let Err(e) = run(Cli::parse_from([std::ffi::OsString::from("vicerpf"), "names".into(), "build".into(), d.clone().into_os_string()])) {
-            eprintln!("warning: the name list was not built ({}); entries show as hashes. `vicerpf names build <game folder>` makes it later.", explain(&e));
-        }
-    }
     let cli = match &desktop {
         Some(d) => Cli::parse_from([std::ffi::OsString::from("vicerpf"), "gui".into(), d.clone().into_os_string()]),
         None => Cli::parse(),
@@ -955,6 +1526,8 @@ fn run(cli: Cli) -> Result<()> {
     }
     // mod commands that need no game executable
     let mods_root = |m: &Option<PathBuf>| m.clone().map_or_else(mods::default_root, Ok);
+    // a default mods folder that can't be told or isn't there has no names to keep clear of
+    let installed = |m: &Option<PathBuf>| -> Result<Option<PathBuf>> { Ok(if m.is_some() { Some(mods_root(m)?) } else { mods_root(m).ok().filter(|r| r.is_dir()) }) };
     match &cli.cmd {
         Cmd::Mod { cmd: ModCmd::Init { dir, name, version, author, description, build, game, order } } => {
             let build = match (build, game) {
@@ -962,7 +1535,12 @@ fn run(cli: Cli) -> Result<()> {
                 (None, Some(g)) => mods::game_build(g)?,
                 (None, None) => bail!("give --build or --game"),
             };
-            let mut m = serde_json::json!({ "name": name, "version": version, "author": author, "description": description, "build": build });
+            let mut m = serde_json::json!({ "name": name, "build": build });
+            for (k, v) in [("version", version), ("author", author), ("description", description)] {
+                if let Some(v) = v {
+                    m[k] = v.as_str().into();
+                }
+            }
             if let Some(o) = order {
                 m["order"] = (*o).into();
             }
@@ -994,8 +1572,8 @@ fn run(cli: Cli) -> Result<()> {
             return Ok(());
         }
         // a texture store needs no executable: its tables as the game reads them
-        Cmd::Verify { path, .. } if path.to_ascii_lowercase().ends_with(".ttpf") && Path::new(path).is_file() => {
-            let problems = ttpf::verify(Path::new(path))?;
+        Cmd::Verify { path, data, deep } if path.to_ascii_lowercase().ends_with(".ttpf") && Path::new(path).is_file() => {
+            let problems = ttpf::verify(Path::new(path), *data || *deep)?;
             for p in &problems {
                 if cli.json { println!("{}", serde_json::json!({ "store": path, "problem": p })) } else { println!("{path}: {p}") }
             }
@@ -1039,10 +1617,10 @@ fn run(cli: Cli) -> Result<()> {
         let parts = st.encode_chunks(t, &img)?;
         std::fs::create_dir_all(out).with_context(|| out.display().to_string())?;
         for (c, b) in &parts {
-            std::fs::write(out.join(format!("{}.bin", c.offset)), b)?;
+            put_new(&out.join(format!("{}.bin", c.offset)), b, true)?;
         }
         let j = serde_json::json!({ "key": format!("{:016x}", t.hash), "store": store, "chunks": parts.iter().map(|(c, _)| { let mut v = c.json(); v["file"] = format!("{}.bin", c.offset).into(); v }).collect::<Vec<_>>() });
-        std::fs::write(out.join("chunks.json"), serde_json::to_string_pretty(&j)? + "\n")?;
+        put_new(&out.join("chunks.json"), (serde_json::to_string_pretty(&j)? + "\n").as_bytes(), true)?;
         eprintln!("{}: {} chunks", out.display(), parts.len());
         return Ok(());
     }
@@ -1057,15 +1635,46 @@ fn run(cli: Cli) -> Result<()> {
             o.write_all(&bytes)?;
             o.flush()?;
         } else {
-            std::fs::write(out, &bytes).with_context(|| out.display().to_string())?;
+            write_whole(out, |f| Ok(f.write_all(&bytes)?), |_| Ok(()))?;
             eprintln!("{}: {} bytes", out.display(), bytes.len());
         }
         return Ok(());
     }
-    if let Cmd::Fit { donor, model, out } = &cli.cmd {
+    match &cli.cmd {
+        Cmd::Gta5 { cmd: Gta5Cmd::Ls { path } } => return gta5::print_ls(path, cli.json),
+        Cmd::Gta5 { cmd: Gta5Cmd::Handling { meta, to: Some(to), car, out, .. } } => return gta5::print_handling(meta, car.as_deref(), to, out, cli.json),
+        Cmd::Gta5 { cmd: Gta5Cmd::Handling { game: None, .. } } => bail!("give --game <game folder> to convert every car, or --to <GTA VI car> for one"),
+        Cmd::Gta5 { cmd: Gta5Cmd::Textures { ytd, out, map: Some(map), game: Some(game) } } => {
+            let exe = Exe::load(&match &cli.exe { Some(p) => p.clone(), None => Exe::find(game)? })?;
+            return ytd::print_stores(ytd, map, game, &convert::open_stores(&exe, game), out, cli.json);
+        }
+        Cmd::Gta5 { cmd: Gta5Cmd::Textures { ytd, out, .. } } => return ytd::print(ytd, out, cli.json),
+        Cmd::Gta5 { cmd: Gta5Cmd::Model { ydr, out, collision } } => return ydr::print(ydr, out, collision.as_deref(), cli.json),
+        Cmd::Gta5 { cmd: Gta5Cmd::Map { files } } => return ymap::print(files, cli.json),
+        Cmd::Gta5 { cmd: Gta5Cmd::Collision { file, into, out, from, at, turn } } => {
+            return zbn::print(file, into.as_deref(), out, from.zip(*at).map(|(from, at)| place::Spot { from, at, turn: *turn }), cli.json);
+        }
+        Cmd::Gta5 { cmd: Gta5Cmd::Place { files, game, name, at, from, turn, out } } => {
+            let exe = Exe::load(&match &cli.exe { Some(p) => p.clone(), None => Exe::find(game)? })?;
+            let names = Names::load(cli.names.clone().or_else(Names::default_path))?;
+            let ctx = Ctx { exe, names, failed: AtomicUsize::new(0), json: cli.json, plugins: Vec::new(), overwrite: Default::default() };
+            return place::print(&ctx, &place::Ask { files, game, name, from: *from, at: *at, turn: *turn, out });
+        }
+        Cmd::Gta5 { cmd: Gta5Cmd::Car { yft, hi, out } } => return yft::print(yft, hi.as_deref(), out, cli.json),
+        Cmd::Gta5 { cmd: Gta5Cmd::Body { yft, hi, donor, game, name, out } } => {
+            let exe = Exe::load(&match &cli.exe { Some(p) => p.clone(), None => Exe::find(game)? })?;
+            return carbody::print(&exe, yft, hi.as_deref(), donor.as_deref(), game, name.as_deref(), out, cli.json);
+        }
+        Cmd::Gta5 { cmd: Gta5Cmd::Ped { ydd, yft, donor, skeleton, empty, picture, ytd, out } } => return ydd::print(ydd, yft.as_deref(), donor, skeleton, empty, picture.as_deref().map(|p| (p, ytd.as_deref())), out, cli.json),
+        _ => {}
+    }
+    if let Cmd::Fit { donor, model, out, overwrite } = &cli.cmd {
+        not_an_input(out, &[donor, model])?;
+        free_name(out, *overwrite)?;
         let tris = modeledit::model_triangles(&std::fs::read(model).with_context(|| model.display().to_string())?)?;
         let (glb, used, could) = modeledit::fit(&std::fs::read(donor).with_context(|| donor.display().to_string())?, &tris)?;
-        std::fs::write(out, glb).with_context(|| out.display().to_string())?;
+        make_folder_of(out)?;
+        write_whole(out, |f| Ok(f.write_all(&glb)?), |_| free_name(out, *overwrite))?;
         if cli.json {
             println!("{}", serde_json::json!({ "out": out, "triangles": used, "donor_free": could }));
         } else {
@@ -1076,9 +1685,14 @@ fn run(cli: Cli) -> Result<()> {
     let start = match &cli.cmd {
         Cmd::Info { path } | Cmd::Toc { path } | Cmd::Script { path, .. } | Cmd::Convert { path, .. } | Cmd::Ls { path, .. } | Cmd::Cat { path, .. } | Cmd::Extract { path, .. } => split(path)?.0,
         Cmd::Catalog { dir, .. } | Cmd::Map { dir, .. } | Cmd::Find { dir, .. } | Cmd::Index { dir } | Cmd::Refs { dir, .. } | Cmd::RefsNative { dir, .. } | Cmd::Search { dir, .. } | Cmd::Gui { dir, .. } | Cmd::Mount { dir, .. } | Cmd::Mcp { dir, .. } | Cmd::Names { cmd: NamesCmd::Build { dir, .. } | NamesCmd::Textures { dir } | NamesCmd::Stats { dir, .. } } => dir.clone(),
-        Cmd::Mod { cmd: ModCmd::Pack { game, .. } | ModCmd::Install { game, .. } | ModCmd::Uninstall { game, .. } | ModCmd::Order { game, .. } | ModCmd::Redeploy { game, .. } | ModCmd::Check { game, .. } | ModCmd::Reads { game, .. } | ModCmd::Live { game, .. } } => game.clone(),
+        Cmd::Mod { cmd: ModCmd::Pack { game, .. } | ModCmd::Install { game, .. } | ModCmd::Uninstall { game, .. } | ModCmd::Off { game, .. } | ModCmd::On { game, .. } | ModCmd::Order { game, .. } | ModCmd::Redeploy { game, .. } | ModCmd::Check { game, .. } | ModCmd::Reads { game, .. } | ModCmd::Live { game, .. } } => game.clone(),
+        Cmd::Gta5 { cmd: Gta5Cmd::Prop { game, .. } } => game.clone(),
         Cmd::Lang { cmd: LangCmd::Export { game, .. } | LangCmd::Import { game, .. } } => game.clone(),
+        Cmd::Car { cmd: CarCmd::Copy { game, .. } } | Cmd::Gta5 { cmd: Gta5Cmd::Addon { game, .. } | Gta5Cmd::AddonPed { game, .. } | Gta5Cmd::AddonMap { game, .. } } => game.clone(),
+        Cmd::Ped { cmd: PedCmd::Copy { game, .. } | PedCmd::Install { game, .. } } => game.clone(),
         Cmd::Mod { cmd: ModCmd::Init { .. } | ModCmd::List { .. } | ModCmd::Loader { .. } | ModCmd::Zip { .. } } | Cmd::Hash { .. } | Cmd::Whatis { .. } | Cmd::Names { cmd: NamesCmd::Export { .. } } => unreachable!(),
+        Cmd::Gta5 { cmd: Gta5Cmd::Handling { game: Some(game), .. } } => game.clone(),
+        Cmd::Gta5 { cmd: Gta5Cmd::Ls { .. } | Gta5Cmd::Handling { .. } | Gta5Cmd::Textures { .. } | Gta5Cmd::Model { .. } | Gta5Cmd::Map { .. } | Gta5Cmd::Place { .. } | Gta5Cmd::Collision { .. } | Gta5Cmd::Car { .. } | Gta5Cmd::Body { .. } | Gta5Cmd::Ped { .. } } => unreachable!("handled before the game is looked for"),
         Cmd::Update { .. } | Cmd::Fit { .. } | Cmd::Texture { .. } => unreachable!("handled before the game is looked for"),
         Cmd::Grep { path, .. } | Cmd::Diff { old: path, .. } | Cmd::Tui { path, .. } => path.clone(),
         Cmd::Verify { path, .. } => if Path::new(path).is_dir() { PathBuf::from(path) } else { split(path)?.0 },
@@ -1089,11 +1703,27 @@ fn run(cli: Cli) -> Result<()> {
     let exe_path = match &cli.exe { Some(p) => p.clone(), None => Exe::find(&start).or_else(|err| if store { Ok(PathBuf::new()) } else { Err(err) })? };
     let names_path = cli.names.clone().or_else(Names::default_path);
     let names = Names::load(names_path.clone())?;
-    let mut ctx = Ctx { exe: if exe_path.as_os_str().is_empty() { Exe::empty() } else { Exe::load(&exe_path)? }, plugins: plugins()?, names, failed: AtomicUsize::new(0), json: cli.json };
+    let overwrite = match &cli.cmd {
+        Cmd::Convert { overwrite, .. } | Cmd::Extract { overwrite, .. } | Cmd::Tui { overwrite, .. } => *overwrite,
+        // it makes its own pictures and models again
+        Cmd::Catalog { .. } => true,
+        _ => false,
+    };
+    let mut ctx = Ctx { exe: if exe_path.as_os_str().is_empty() { Exe::empty() } else { Exe::load(&exe_path)? }, plugins: plugins()?, names, failed: AtomicUsize::new(0), json: cli.json, overwrite: AtomicBool::new(overwrite) };
     match cli.cmd {
+        Cmd::Gta5 { cmd: Gta5Cmd::Prop { ydr, game, into, out } } => gta5prop::print(&ctx, &ydr, &game, &into, &out),
         Cmd::Info { path } => info(&ctx, &ctx.open(&path)?.0),
-        Cmd::Lang { cmd: LangCmd::Export { game, language, out, source } } => lang::export(&ctx, &game, &language, source.as_deref(), &out),
-        Cmd::Lang { cmd: LangCmd::Import { game, po, out } } => lang::import(&ctx, &game, &po, &out),
+        Cmd::Lang { cmd: LangCmd::Export { game, language, out, source, overwrite } } => lang::export(&ctx, &game, &language, source.as_deref(), &out, overwrite),
+        Cmd::Lang { cmd: LangCmd::Import { game, po, out, overwrite } } => lang::import(&ctx, &game, &po, &out, overwrite),
+        Cmd::Car { cmd: CarCmd::Copy { car, name, game, out, shown, mods } } => {
+            let root = installed(&mods)?;
+            newcar::copy(&ctx, &game, &car, &name, shown.as_deref(), root.as_deref(), &out)
+        }
+        Cmd::Gta5 { cmd: Gta5Cmd::Addon { dir, to, body, car, name, shown, colour, game, out, mods } } => {
+            let root = installed(&mods)?;
+            let ask = addon::Ask { dir: &dir, to: &to, body: body.as_deref(), car: car.as_deref(), name: name.as_deref(), shown: shown.as_deref(), colour, installed: root.as_deref(), out: &out };
+            addon::run(&ctx, &game, &ask).map(drop)
+        }
         Cmd::Ls { path, recursive, long } => {
             let (a, _) = ctx.open(&path)?;
             ctx.ls(&a, recursive, long, &mut std::io::stdout().lock())
@@ -1111,13 +1741,18 @@ fn run(cli: Cli) -> Result<()> {
             print!("{}", pk.program(&ctx.name(&e), only)?);
             Ok(())
         }
-        Cmd::Convert { path, out, recursive, dds, wav, join, skeleton, clip } => {
+        Cmd::Convert { path, out, recursive, dds, wav, join, skeleton, clip, face, overwrite: _ } => {
+            if face {
+                let _ = face::ON.set(());
+            }
             let started = std::time::SystemTime::now();
-            convert::run(&ctx, &exe_path, &path, &out, recursive, dds, wav, skeleton.as_deref().map(|s| (&join[..], s)))?;
-            match clip {
+            let done = convert::run(&ctx, &exe_path, &path, &out, recursive, dds, wav, skeleton.as_deref().map(|s| (&join[..], s)));
+            // the models that were written get the clip, also when another entry failed
+            let added = match clip {
                 Some(c) => clip::add_to_written(&ctx, &c, &out, started),
                 None => Ok(()),
-            }
+            };
+            done.and(added)
         }
         Cmd::Toc { path } => {
             let (a, e) = ctx.open(&path)?;
@@ -1139,12 +1774,12 @@ fn run(cli: Cli) -> Result<()> {
             std::io::stdout().lock().write_all(&bytes)?;
             Ok(())
         }
-        Cmd::Extract { path, out, pattern, recursive } => {
+        Cmd::Extract { path, out, pattern, recursive, overwrite: _ } => {
             let (a, e) = ctx.open(&path)?;
             let n = Stats::default();
             match e {
                 Some(e) => ctx.extract_one(&a, &e, &out, &n),
-                None => ctx.extract(&a, &out, &pattern, recursive, &n),
+                None => ctx.extract_all(&exe_path, &a, &out, &pattern, recursive, &n),
             }
             let (ok, failed) = (n.ok.into_inner(), n.failed.into_inner());
             if ctx.json {
@@ -1174,10 +1809,21 @@ fn run(cli: Cli) -> Result<()> {
                 Ok(())
             })
         }
-        Cmd::Names { cmd: NamesCmd::Build { dir, max_mb, add, no_scan, offline, with_source } } => names_build(ctx, &dir, max_mb, &add, !no_scan, !offline, with_source.as_deref()),
+        Cmd::Names { cmd: NamesCmd::Build { dir, max_mb, quick_first: true, .. } } => names_quick_first(ctx, &dir, max_mb),
+        Cmd::Names { cmd: NamesCmd::Build { dir, max_mb, add, no_scan, offline, with_source, .. } } => names_build(ctx, &dir, max_mb, &add, !no_scan, !offline, Pass::Whole, with_source.as_deref()),
         Cmd::Names { cmd: NamesCmd::Stats { dir, unnamed } } => names_stats(&ctx, &dir, unnamed),
         Cmd::Names { cmd: NamesCmd::Textures { dir } } => {
             // real names first: the ones the game builds from two words of other names go into the name list
+            let _lock = match ctx.names.path.clone() {
+                Some(p) => {
+                    let (lock, waited) = Names::lock(&p, || eprintln!("another vicerpf is making the name list: waiting for it"));
+                    if waited {
+                        ctx.names = Names::load(Some(p))?;
+                    }
+                    lock
+                }
+                None => None,
+            };
             let textures: HashSet<u64> = model::Stores::open(&dir).hashes().collect();
             let pairs = texlabels::word_pairs(ctx.names.all(), &textures);
             let added = pairs.iter().filter(|n| ctx.names.add_how(n, "texture: two words of known names")).count();
@@ -1198,7 +1844,7 @@ fn run(cli: Cli) -> Result<()> {
             "export" => catalog::export(&ctx, &exe_path, &dir, &out.context("catalog export needs --out <folder>")?),
             "glb" => match &what[..] {
                 [k, key] => catalog::glb_one(&mut ctx, &exe_path, &dir, k, &key.to_ascii_lowercase(), &out.context("catalog glb needs -o <file.glb>")?),
-                _ => bail!("catalog glb <game> <kind> <key> -o <file.glb>: kind vehicle, weapon or ped, key as catalog export gives it"),
+                _ => bail!("catalog glb <game> <kind> <key> -o <file.glb>: kind vehicle, weapon, ped or clothing, key as catalog export gives it"),
             },
             "weapons" => catalog::run(&ctx, &exe_path, &dir, glb.as_deref()),
             "items" => catalog::items(&ctx, &dir),
@@ -1207,6 +1853,10 @@ fn run(cli: Cli) -> Result<()> {
             "interiors" => catalog::interiors(&ctx, &exe_path, &dir, glb.as_deref()),
             k => bail!("no catalog of {k}: vicerpf lists weapons, items, peds, props and interiors, exports them with export, and writes one's model with glb"),
         },
+        Cmd::Gta5 { cmd: Gta5Cmd::Handling { meta, game: Some(game), exact, pair, out, .. } } => handling::print(&ctx, &game, &meta, &out, exact, &pair),
+        Cmd::Gta5 { cmd: Gta5Cmd::AddonPed { ped, pick, all, to, name, wear, yft, ytd, game, out, install, mods } } => ydd::addon(&ctx, &ydd::Addon { install: install.then(|| mods_root(&mods)).transpose()?.as_deref(), ped: &ped, pick: pick.as_deref(), all, to: to.as_deref(), name: name.as_deref(), wear: &wear, yft: yft.as_deref(), ytd: ytd.as_deref(), game: &game, out: &out }),
+        Cmd::Gta5 { cmd: Gta5Cmd::AddonMap { folder, game, gta5, name, at, from, turn, skip, lamp, no_lamps, whole_ground, out } } => mapmod::addon(&ctx, &mapmod::Ask { folder: &folder, game: &game, gta5: gta5.as_deref(), name: &name, at, from, turn, skip: &skip, lamps: &lamp, no_lamps, whole_ground, out: &out }).map(drop),
+        Cmd::Gta5 { cmd: Gta5Cmd::Ls { .. } | Gta5Cmd::Handling { .. } | Gta5Cmd::Textures { .. } | Gta5Cmd::Model { .. } | Gta5Cmd::Map { .. } | Gta5Cmd::Place { .. } | Gta5Cmd::Collision { .. } | Gta5Cmd::Car { .. } | Gta5Cmd::Body { .. } | Gta5Cmd::Ped { .. } } => unreachable!("handled before the game is looked for"),
         Cmd::Update { .. } | Cmd::Fit { .. } | Cmd::Texture { .. } => unreachable!("handled before the game is looked for"),
         Cmd::Map { what, dir, out } => match what.as_str() {
             "build" => map::build(&ctx, &exe_path, &dir, out.as_deref()),
@@ -1216,7 +1866,11 @@ fn run(cli: Cli) -> Result<()> {
                 let names: HashMap<u32, &str> = ctx.names.all().map(|n| (vicerpf_core::hash::joaat(n), n)).collect();
                 let name = |h: u32| names.get(&h).map(|n| n.to_string());
                 let n = match &out {
-                    Some(o) => map::export(&index, name, &mut std::io::BufWriter::new(std::fs::File::create(o).with_context(|| format!("creating {}", o.display()))?))?,
+                    Some(o) => {
+                        let mut n = 0;
+                        write_whole(o, |f| { n = map::export(&index, name, f)?; Ok(()) }, |_| Ok(()))?;
+                        n
+                    }
                     None => map::export(&index, name, &mut std::io::stdout().lock())?,
                 };
                 eprintln!("{n} entities");
@@ -1229,6 +1883,13 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Search { dir, max_mb, resources, .. } => search::build(&ctx, &exe_path, &dir, max_mb, resources),
         Cmd::Mount { dir, port } => dav::serve(&ctx, &dir, port),
         Cmd::Mcp { dir, out } => mcp::serve(&ctx, &dir, out.as_deref()),
+        Cmd::Ped { cmd: PedCmd::Install { game, dir, mods } } => newped::put_in(&ctx, &game, &dir, &mods_root(&mods)?),
+        Cmd::Ped { cmd: PedCmd::Copy { game, donor, name, out, body, picture, install, mods } } => {
+            let root = install.then(|| mods_root(&mods)).transpose()?;
+            let picture = picture.map(|p| std::fs::read(&p).with_context(|| format!("reading {}", p.display()))).transpose()?;
+            newped::copy(&ctx, &newped::Copy { game: &game, donor: &donor, name: &name, out: &out, body: body.as_deref().map(newped::Body::Folder), picture, bumps: None, shine: None, notes: &Default::default() })?;
+            newped::finish(&ctx, &game, &out, root.as_deref())
+        }
         Cmd::Mod { cmd: ModCmd::Pack { game, src, out, loose: false } } => modpack::pack(&ctx, &game, &src, &out),
         Cmd::Mod { cmd: ModCmd::Pack { game, src, out, loose: true } } => {
             for w in modpack::pack_loose(&ctx, &game, &src, &out)? {
@@ -1236,27 +1897,34 @@ fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Mod { cmd: ModCmd::Install { game, src, mods, force } } if src.is_file() && src.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) => mods::install_zip(&ctx, &game, &mods_root(&mods)?, &src, force),
-        Cmd::Mod { cmd: ModCmd::Install { game, src, mods, force } } => mods::install(&ctx, &game, &mods_root(&mods)?, &src, force),
-        Cmd::Mod { cmd: ModCmd::Uninstall { game, name, mods } } => mods::uninstall(&ctx, &game, &mods_root(&mods)?, &name),
-        Cmd::Mod { cmd: ModCmd::Order { game, name, position, mods } } => mods::order(&ctx, &game, &mods_root(&mods)?, &name, position),
+        Cmd::Mod { cmd: ModCmd::Install { game, src, mods, force } } => mods::install_from(&ctx, &game, &mods_root(&mods)?, &src, force).map(drop),
+        Cmd::Mod { cmd: ModCmd::Off { game, name, mods } } => newped::turn_off(&ctx, &game, &mods_root(&mods)?, &name).map(drop),
+        Cmd::Mod { cmd: ModCmd::On { game, name, mods } } => newped::turn_on(&ctx, &game, &mods_root(&mods)?, &name).map(drop),
+        Cmd::Mod { cmd: ModCmd::Uninstall { game, name, mods } } => mods::uninstall(&ctx, &game, &mods_root(&mods)?, &name).map(drop),
+        Cmd::Mod { cmd: ModCmd::Order { game, name, position, mods } } => mods::order(&ctx, &game, &mods_root(&mods)?, &name, position).map(drop),
         Cmd::Mod { cmd: ModCmd::Redeploy { game, mods } } => mods::redeploy(&ctx, &game, &mods_root(&mods)?),
         Cmd::Mod { cmd: ModCmd::Check { game, src, mods } } => modpack::check(&ctx, &game, &src, mods.as_deref()),
         Cmd::Mod { cmd: ModCmd::Reads { game, mods, dstorage, all } } => mods::reads(&ctx, &game, &mods_root(&mods)?, dstorage.as_deref(), all),
-        Cmd::Mod { cmd: ModCmd::Live { game, src, out, stop_on_stdin_close } } => live::live(&ctx, &game, &src, out.as_deref(), stop_on_stdin_close),
-        Cmd::Gui { dir, work, mods, browser, serve } => gui::run(&ctx, &dir, &exe_path, names_path, work, mods_root(&mods)?, if serve { gui::Open::No } else if browser { gui::Open::Browser } else { gui::Open::Window }),
+        Cmd::Mod { cmd: ModCmd::Live { game, src, out, stop_on_stdin_close } } => {
+            live::live(&ctx, &game, &src, out.as_deref(), cli.exe.as_deref(), stop_on_stdin_close)
+        }
+        Cmd::Gui { dir, work, mods, browser, serve, stop_on_stdin_close, ask_launcher } => gui::run(&ctx, &dir, &exe_path, names_path, std::env::args_os().len() == 1, work, mods, if serve { gui::Open::No { until_stdin_closes: stop_on_stdin_close, asks: ask_launcher } } else if browser { gui::Open::Browser } else { gui::Open::Window }),
         Cmd::Mod { cmd: ModCmd::Init { .. } | ModCmd::List { .. } | ModCmd::Loader { .. } | ModCmd::Zip { .. } } | Cmd::Hash { .. } | Cmd::Whatis { .. } | Cmd::Names { cmd: NamesCmd::Export { .. } } => unreachable!(),
-        Cmd::Tui { path, out } => tui::run(&ctx, &path, out),
+        Cmd::Tui { path, out, overwrite: _ } => tui::run(&ctx, &exe_path, &path, &out),
         Cmd::Grep { path, pattern, ignore_case, max_mb } => {
             let n = package::grep(&ctx, &path, &pattern, ignore_case, max_mb)?;
             if !ctx.json { eprintln!("{n} entries") }
             Ok(())
         }
-        Cmd::Diff { old, new, changelog, mods, things } => {
+        Cmd::Diff { old, new, changelog, overwrite, mods, things } => {
+            if let Some(p) = &changelog {
+                not_an_input(p, &[&old, &new])?;
+                free_name(p, overwrite)?;
+            }
             let json = ctx.json;
             // each side's keys come from its own executable
             let new_exe = Exe::find(&new).unwrap_or(exe_path.clone());
-            let other = Ctx { exe: Exe::load(&new_exe)?, names: Names::load(cli.names.clone().or_else(Names::default_path))?, failed: AtomicUsize::new(0), json, plugins: Vec::new() };
+            let other = Ctx { exe: Exe::load(&new_exe)?, names: Names::load(cli.names.clone().or_else(Names::default_path))?, failed: AtomicUsize::new(0), json, plugins: Vec::new(), overwrite: Default::default() };
             if things {
                 return things::run(&ctx, &exe_path, &old, &other, &new_exe, &new);
             }
@@ -1269,7 +1937,6 @@ fn run(cli: Cli) -> Result<()> {
                 None => Vec::new(),
             };
             if let Some(p) = changelog {
-                let mut f = std::io::BufWriter::new(std::fs::File::create(&p).with_context(|| format!("creating {}", p.display()))?);
                 let name = |p: &Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
                 let (mut o, mut n) = (name(&old), name(&new));
                 if o == n {
@@ -1277,68 +1944,83 @@ fn run(cli: Cli) -> Result<()> {
                     let up = |p: &Path, s: &str| p.parent().and_then(|d| d.file_name()).map_or_else(|| s.to_string(), |d| format!("{}/{s}", d.to_string_lossy()));
                     (o, n) = (up(&old, &o), up(&new, &n));
                 }
-                package::changelog(&d, &o, &n, &mut f)?;
-                if !hit.is_empty() {
-                    writeln!(f, "\n## Installed mods the update touches\n")?;
-                    for l in &hit {
-                        writeln!(f, "- {l}")?;
+                write_whole(&p, |f| {
+                    package::changelog(&d, &o, &n, f)?;
+                    if !hit.is_empty() {
+                        writeln!(f, "\n## Installed mods the update touches\n")?;
+                        for l in &hit {
+                            writeln!(f, "- {l}")?;
+                        }
                     }
-                }
-                f.flush()?;
+                    Ok(())
+                }, |_| free_name(&p, overwrite))?;
             }
             package::print_diff(&d, json)
         }
-        Cmd::Replace { path, file, out } => {
+        Cmd::Replace { path, file, out, overwrite } => {
+            not_an_input(&out, &[&file])?;
             let (chain, a, e) = ctx.chain(&path)?;
+            new_archive(&chain, &a, &out, overwrite)?;
             let e = e.context("name an entry, not an archive")?;
-            let bytes = std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
-            let c = write::Change { virt: None, name: e.name, hash32: e.hash32, ty: e.ty, bytes, raw: e.ty == Some(0) };
-            ctx.write(chain, a, vec![c], &out)
+            let (virt, bytes) = modpack::resource_file(std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?);
+            let c = write::Change { virt, name: e.name, hash32: e.hash32, ty: e.ty, bytes, raw: e.ty == Some(0) };
+            ctx.write(chain, a, vec![c], &out, overwrite)
         }
-        Cmd::Delete { path, out } => {
+        Cmd::Delete { path, out, overwrite } => {
             let (chain, a, e) = ctx.chain(&path)?;
+            new_archive(&chain, &a, &out, overwrite)?;
             let e = e.context("name an entry, not an archive")?;
-            ctx.write_edits(chain, a, Vec::new(), &write::Edits { delete: vec![(e.name, e.ty)], ..Default::default() }, &out)
+            ctx.write_edits(chain, a, Vec::new(), &write::Edits { delete: vec![(e.name, e.ty)], ..Default::default() }, &out, overwrite)
         }
-        Cmd::Rename { path, name, out } => {
+        Cmd::Rename { path, name, out, overwrite } => {
             let (chain, a, e) = ctx.chain(&path)?;
+            new_archive(&chain, &a, &out, overwrite)?;
             let e = e.context("name an entry, not an archive")?;
+            let name = ctx.new_name(&e, &path, &name)?.context("give the entry's new name")?;
             let (new, _, hash32) = write::naming(&ctx.exe, &name);
-            let hash32 = hash32.or(Some(vicerpf_core::hash::joaat(name.rsplit_once('.').map_or(name.as_str(), |x| x.0))));
-            ctx.write_edits(chain, a, Vec::new(), &write::Edits { rename: vec![((e.name, e.ty), new, hash32)], ..Default::default() }, &out)
+            ctx.write_edits(chain, a, Vec::new(), &write::Edits { rename: vec![((e.name, e.ty), new, hash32)], ..Default::default() }, &out, overwrite)
         }
-        Cmd::Add { archive, name, file, out } => {
+        Cmd::Add { archive, name, file, out, overwrite, like, textures } => {
             let (chain, a, e) = ctx.chain(&archive)?;
             if e.is_some() { bail!("{archive} is an entry, not an archive") }
-            let bytes = std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
+            not_an_input(&out, &[&file])?;
+            new_archive(&chain, &a, &out, overwrite)?;
+            let (virt, bytes) = modpack::resource_file(std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?);
             let (name, ty, hash32) = write::naming(&ctx.exe, &name);
-            ctx.write(chain, a, vec![write::Change { virt: None, name, hash32, ty, bytes, raw: ty == Some(0) }], &out)
+            let mut edits = write::Edits::default();
+            if let Some(l) = like {
+                let e = a.entries.iter().find(|e| ctx.names_entry(&l, e)).with_context(|| format!("{l} is not in {archive}"))?;
+                edits.like.push(((name, ty), (e.name, e.ty)));
+            }
+            if !textures.is_empty() {
+                let hash = |t: &String| u64::from_str_radix(t, 16).ok().filter(|_| t.len() == 16).unwrap_or_else(|| vicerpf_core::hash::name64(&t.to_ascii_lowercase()));
+                edits.textures.push(((name, ty), textures.iter().map(hash).collect()));
+            }
+            ctx.write_edits(chain, a, vec![write::Change { virt, name, hash32, ty, bytes, raw: ty == Some(0) }], &edits, &out, overwrite)
         }
-        Cmd::Repack { archive, dir, out, only } => {
+        Cmd::Repack { archive, dir, out, overwrite, only, like } => {
             let (chain, a, e) = ctx.chain(&archive)?;
             if e.is_some() { bail!("{archive} is an entry, not an archive") }
-            let mut changes = Vec::new();
-            let mut stack = vec![dir.clone()];
-            while let Some(d) = stack.pop() {
-                for f in std::fs::read_dir(&d).with_context(|| format!("reading {}", d.display()))? {
-                    let p = f?.path();
-                    if p.is_dir() { stack.push(p); continue }
-                    let rel = p.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/");
-                    let (name, ty, hash32) = write::naming(&ctx.exe, &rel);
-                    // an unnamed entry extracted as <hash>.<guessed extension>: back to its hash
-                    let hex = rel.split('.').next().filter(|s| s.len() == 16).and_then(|s| u64::from_str_radix(s, 16).ok());
-                    let (name, ty, hash32) = match hex.and_then(|h| a.entries.iter().find(|e| e.name == h)) {
-                        Some(e) => (e.name, e.ty, e.hash32),
-                        None => (name, ty, hash32),
-                    };
-                    changes.push(write::Change { virt: None, name, hash32, ty, bytes: std::fs::read(&p)?, raw: ty == Some(0) });
-                }
+            new_archive(&chain, &a, &out, overwrite)?;
+            ensure!(!out.is_file() || !mods::under(&out, &dir)?, "{} is in the folder being read: write to another file", out.display());
+            let (changes, delete) = ctx.repack_changes(&a, &dir, only)?;
+            let mut edits = write::Edits { delete, ..Default::default() };
+            if let Some(l) = like {
+                let e = a.entries.iter().find(|e| ctx.names_entry(&l, e)).with_context(|| format!("{l} is not in {archive}"))?;
+                edits.like = changes.iter().filter(|c| c.ty == e.ty && !a.entries.iter().any(|x| x.name == c.name && x.ty == c.ty)).map(|c| ((c.name, c.ty), (e.name, e.ty))).collect();
+                ensure!(!edits.like.is_empty(), "--like {l}: no added file is of its type, so there is nothing for it to do");
             }
-            if !only {
-                return ctx.write(chain, a, changes, &out);
+            let alone = chain.is_empty();
+            ctx.write_edits(chain, a, changes, &edits, &out, overwrite)?;
+            if only && alone {
+                // an id of its own (header +0x10), from its file name: two mounted archives with one id may clash
+                use std::io::{Seek, SeekFrom};
+                let id = vicerpf_core::hash::name64(&out.file_stem().unwrap_or_default().to_string_lossy().to_lowercase());
+                let mut f = std::fs::OpenOptions::new().write(true).open(&out)?;
+                f.seek(SeekFrom::Start(0x10))?;
+                f.write_all(&id.to_le_bytes())?;
             }
-            let delete = a.entries.iter().filter(|e| !changes.iter().any(|c| c.name == e.name)).map(|e| (e.name, e.ty)).collect();
-            ctx.write_edits(chain, a, changes, &write::Edits { delete, ..Default::default() }, &out)
+            Ok(())
         }
         Cmd::Verify { path, data, deep } => {
             let archives = if Path::new(&path).is_dir() {
@@ -1417,12 +2099,61 @@ fn safe(name: &str) -> String {
             let mut s: String = p.chars().map(|c| if "<>:\"|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
             let kept = s.trim_end_matches(['.', ' ']).len();
             s.replace_range(kept.., &"_".repeat(s.len() - kept));
-            let stem = s.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
-            let device = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str()) || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
-            if device { format!("_{s}") } else { s }
+            if device(&s) { format!("_{s}") } else { s }
         })
         .collect();
     if parts.is_empty() { "_".into() } else { parts.join("/") }
+}
+
+/// The joaat of the name `name` is the hash of, from any entry of `a` with that hash that has one: some types have none
+/// (a drawable). It cannot be made from the hash.
+fn joaat_of(a: &Archive, name: u64) -> Option<u32> {
+    a.entries.iter().filter(|e| e.name == name).find_map(|e| e.hash32.filter(|&j| j != 0))
+}
+
+/// `out`, with the folder `file` (an archive or a texture store) has in the game folder after it: what
+/// `convert` and `extract` write below it is then laid out as the package is, so `mod check` and `mod pack`
+/// take it. The game folder is the one of the executable `exe`. `out` as it is for a file at its top, for one
+/// outside it, and when `out` ends with that folder already (`-o dub/pack/story000`).
+fn placed(exe: &Path, file: &Path, out: &Path) -> PathBuf {
+    if exe.as_os_str().is_empty() {
+        return out.to_path_buf();
+    }
+    // the folder of a bare file name is empty: it is the current one
+    let dir = |p: &Path| p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();
+    let (game, dir) = (dir(exe), dir(file));
+    // as the disk names them, else as they are written: a link in the game folder can lead out of it
+    let on_disk = || below(&game.canonicalize().ok()?, &dir.canonicalize().ok()?);
+    let written = || below(&plain(&game)?, &plain(&dir)?);
+    let Some(folder) = on_disk().or_else(written).filter(|f| !f.as_os_str().is_empty()) else { return out.to_path_buf() };
+    let lower = |p: &Path| p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>();
+    if plain(out).is_some_and(|o| lower(&o).ends_with(&lower(&folder))) {
+        return out.to_path_buf();
+    }
+    out.join(folder)
+}
+
+/// `p` from the root, with no `.` or `..` in it.
+fn plain(p: &Path) -> Option<PathBuf> {
+    let mut full = PathBuf::new();
+    for c in std::path::absolute(p).ok()?.components() {
+        if c == std::path::Component::ParentDir { full.pop(); } else { full.push(c) }
+    }
+    Some(full)
+}
+
+/// The path of `dir` under `game`, in any letter case where the system does not tell them apart.
+fn below(game: &Path, dir: &Path) -> Option<PathBuf> {
+    let same = |a: &std::ffi::OsStr, b: &std::ffi::OsStr| a == b || cfg!(windows) && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase();
+    let mut rest = dir.components();
+    game.components().all(|g| rest.next().is_some_and(|d| same(g.as_os_str(), d.as_os_str()))).then(|| rest.as_path().to_path_buf())
+}
+
+/// Whether Windows keeps a file name for a device: `CON`, `nul.txt`, `COM1`, and `COM` or `LPT` with a superscript digit too.
+pub(crate) fn device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str())
+        || stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT")).is_some_and(|n| n.len() == n.chars().next().map_or(0, char::len_utf8) && n.starts_with(|c: char| c.is_ascii_digit() || "\u{b9}\u{b2}\u{b3}".contains(c)))
 }
 
 /// The file `p` taken for `name` in this run, or an error when another name already took it: `safe` makes
@@ -1467,14 +2198,33 @@ impl Ctx {
         hex || hash::name64(stem) == e.name
     }
 
+    /// The whole name `e`, which `path` ends with, takes when it is renamed to `new`: a name's hash is of the
+    /// entry's path in its archive, so a name without a folder keeps `e`'s own. None when `new` has no name.
+    fn new_name(&self, e: &Entry, path: &str, new: &str) -> Result<Option<String>> {
+        let new = new.trim().replace('\\', "/");
+        if new.is_empty() || new.ends_with('/') {
+            return Ok(None);
+        }
+        if let Some((folder, _)) = new.rsplit_once('/') {
+            if folder.to_ascii_lowercase().split('/').any(|p| p.ends_with(".rpf")) {
+                bail!("{new}: the new name is the entry's path inside its archive, so leave the archive out");
+            }
+            return Ok(Some(new.trim_start_matches('/').to_string()));
+        }
+        let path = path.replace('\\', "/");
+        let own = std::iter::successors(Some(path.as_str()), |p| p.split_once('/').map(|x| x.1)).find(|p| p.contains('/') && self.names_entry(p, e));
+        let folder = own.or_else(|| self.names.get(e.name)).and_then(|p| p.rsplit_once('/'));
+        Ok(Some(folder.map_or(new.clone(), |(f, _)| format!("{f}/{new}"))))
+    }
+
     /// The archive a path names, and the entry when it names one. Names may hold '/', so each step takes
     /// the longest run of path parts that names an entry.
     fn open(&self, path: &str) -> Result<(Archive, Option<Entry>)> {
         self.open_from(path, false)
     }
 
-    /// `open`, the archive file read as it is on disk now rather than through the memory map kept of it
-    /// (`modpack::Unmapped`): for a file this process may have seen before it was written again.
+    /// `open`, without keeping the archive file open (`modpack::Unmapped`): for a file that is written over or renamed
+    /// while the archive is in use.
     fn open_unmapped(&self, path: &str) -> Result<(Archive, Option<Entry>)> {
         self.open_from(path, true)
     }
@@ -1525,21 +2275,125 @@ impl Ctx {
         Ok((chain, a, None))
     }
 
+    /// What `repack` does to `a`: the files below `dir` as changes, and with `only` the entries no file is for,
+    /// to be taken out.
+    fn repack_changes(&self, a: &Archive, dir: &Path, only: bool) -> Result<(Vec<write::Change>, Vec<(u64, Option<u8>)>)> {
+        let mut changes: Vec<write::Change> = Vec::new();
+        let mut from: HashMap<(u64, Option<u8>), String> = HashMap::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for f in std::fs::read_dir(&d).with_context(|| format!("reading {}", d.display()))? {
+                let p = f?.path();
+                if p.is_dir() { stack.push(p); continue }
+                let rel = p.strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/");
+                let (name, ty, hash32) = self.repack_target(a, &rel)?;
+                if let Some(other) = from.insert((name, ty), rel.clone()) {
+                    bail!("two files, {other} and {rel}, are for one entry of {}: leave one out", a.label);
+                }
+                let (virt, bytes) = modpack::resource_file(std::fs::read(&p)?);
+                changes.push(write::Change { virt, name, hash32, ty, bytes, raw: ty == Some(0) });
+            }
+        }
+        if !only {
+            return Ok((changes, Vec::new()));
+        }
+        ensure!(!changes.is_empty(), "{} holds no files, and --only keeps only what the folder has a file for: nothing of {} would be left. Give the folder with the files to keep", dir.display(), a.label);
+        // a change without a type is for the entry of its name that has none, or else for the one whose type has no
+        // extension (write::plan_edits)
+        let extless = |e: &Entry| e.ty.is_some_and(|t| self.exe.ext(t).is_none()) && !a.entries.iter().any(|o| o.name == e.name && o.ty.is_none());
+        let kept = |e: &Entry| from.contains_key(&(e.name, e.ty)) || (from.contains_key(&(e.name, None)) && extless(e));
+        let delete = a.entries.iter().filter(|e| !kept(e)).map(|e| (e.name, e.ty)).collect();
+        Ok((changes, delete))
+    }
+
+    /// The entry of `a` a file `rel` of the folder given to `repack` is for: its name hash, type and joaat. A file
+    /// named by 16 hex digits is for the entry of that hash its extension names (several entries may share a hash,
+    /// each with a type of its own), or for a new one.
+    fn repack_target(&self, a: &Archive, rel: &str) -> Result<(u64, Option<u8>, Option<u32>)> {
+        let types = |fit: &[&Entry]| fit.iter().map(|e| e.ty.map_or("none".into(), |t| t.to_string())).collect::<Vec<_>>().join(", ");
+        let named = write::naming(&self.exe, rel);
+        let ext = rel.rsplit_once('.').map(|x| x.1.to_ascii_lowercase());
+        // by the extension, not the type `naming` gives for it: two types may share one (106 and 112 are both .znmd)
+        let fits = |e: &&Entry| ext.is_some() && e.ty.and_then(|t| self.exe.ext(t)) == ext.as_deref();
+        let Some(h) = rel.split('.').next().filter(|s| s.len() == 16).and_then(|s| u64::from_str_radix(s, 16).ok()) else {
+            let fit: Vec<&Entry> = a.entries.iter().filter(|e| e.name == named.0).filter(fits).collect();
+            return match fit[..] {
+                [] => Ok(named),
+                [e] => Ok((named.0, e.ty, named.2)),
+                _ => bail!("{rel} fits {} entries of {} (types {}): which one it is for is not known", fit.len(), a.label, types(&fit)),
+            };
+        };
+        let all: Vec<&Entry> = a.entries.iter().filter(|e| e.name == h).collect();
+        let typed = named.1.is_some();
+        let mut fit: Vec<&Entry> = match &ext {
+            // the name `extract` gives the entry whose type has no extension, if one has
+            None => match all.iter().copied().filter(|e| e.ty.is_some_and(|t| self.exe.ext(t).is_none())).collect::<Vec<_>>() {
+                one if one.len() == 1 => one,
+                _ => all.clone(),
+            },
+            Some(_) => all.iter().copied().filter(fits).collect(),
+        };
+        if let Some(x) = &ext {
+            // an entry without a type is extracted under an extension its contents suggest (`sniff`)
+            let guess = ["rpf", "pso", "sgd", "rbf", "xml", "bin"].contains(&x.as_str());
+            let untyped = all.iter().copied().filter(|e| e.ty.is_none());
+            if all.len() == 1 && guess {
+                fit.extend(untyped);
+            } else if guess {
+                for e in untyped {
+                    if a.is_archive(e) && x == "rpf" || a.read(&self.exe, e).is_ok_and(|b| sniff(&b) == x) {
+                        fit.push(e);
+                    }
+                }
+            }
+            if fit.is_empty() && !typed {
+                fit = all.iter().copied().filter(|e| e.ty.is_none_or(|t| self.exe.ext(t).is_none())).collect();
+            }
+        }
+        let shown = || all.iter().map(|e| self.name(e)).collect::<Vec<_>>().join(", ");
+        match fit[..] {
+            [e] => Ok((e.name, e.ty, e.hash32)),
+            [] if all.is_empty() || typed => {
+                let hash32 = joaat_of(a, h);
+                if hash32.is_none() && !write::no_joaat(&self.exe, named.1) && a.entries.iter().any(|e| e.hash32.is_some()) {
+                    eprintln!("warning: {rel} is new in {} and its joaat is not known, so the game may not find it. Name the file by its full name instead of its hash", a.label);
+                }
+                Ok((h, named.1, hash32))
+            }
+            [] => bail!("{rel} names no entry of {}: that hash is {} there. Give the file that extension", a.label, shown()),
+            // the extension tells nothing more
+            _ if fit.iter().all(|e| self.name(e) == self.name(fit[0])) => bail!("{rel} fits {} entries of {} (types {}): which one it is for is not known", fit.len(), a.label, types(&fit)),
+            _ => bail!("{rel} fits {} entries of {} ({}): give the file the extension of the one it is for", fit.len(), a.label, shown()),
+        }
+    }
+
     /// Rebuilds `a` with `changes`, then each enclosing archive with the one inside replaced, and writes
-    /// the outermost to `out`; reads it back to check the changed entries.
-    fn write(&self, chain: Vec<(Archive, Entry)>, a: Archive, changes: Vec<write::Change>, out: &Path) -> Result<()> {
-        self.write_edits(chain, a, changes, &write::Edits::default(), out)
+    /// the outermost to `out`; reads it back to check the changed entries. A file that came up at `out` meanwhile stays,
+    /// unless `overwrite`.
+    fn write(&self, chain: Vec<(Archive, Entry)>, a: Archive, changes: Vec<write::Change>, out: &Path, overwrite: bool) -> Result<()> {
+        self.write_edits(chain, a, changes, &write::Edits::default(), out, overwrite)
     }
 
     /// `write` with entries of the innermost archive taken out or renamed (`edits`).
-    fn write_edits(&self, mut chain: Vec<(Archive, Entry)>, a: Archive, changes: Vec<write::Change>, edits: &write::Edits, out: &Path) -> Result<()> {
+    fn write_edits(&self, mut chain: Vec<(Archive, Entry)>, a: Archive, changes: Vec<write::Change>, edits: &write::Edits, out: &Path, overwrite: bool) -> Result<()> {
+        not_the_source(&chain, &a, out)?;
+        modpack::cut_changes(self, &a, &changes)?;
+        let mut edits = edits.clone();
+        let label = |i: usize| format!("{}: entry {:016x}", a.label, changes[i].name);
+        for i in modpack::texture_lists(self, &a, changes.iter(), &mut edits, &label)? {
+            eprintln!("warning: {}: entry {:016x}: {}", a.label, changes[i].name, modpack::UNLISTED);
+        }
+        for w in maprows::map_rows(self, &a, &changes, &mut edits, &label)? {
+            eprintln!("warning: {w}");
+        }
+        for i in write::without_joaat(&self.exe, &a, &changes) {
+            eprintln!("warning: {}: {}", label(i), modpack::NO_JOAAT);
+        }
+        let edits = &edits;
         let none = write::Edits::default();
         let edits_n = (edits.delete.len(), edits.rename.len());
         let mut edits = Some(edits);
-        let top = chain.first().map_or(&a.path, |c| &c.0.path).clone();
-        if out.exists() && std::fs::canonicalize(out)? == std::fs::canonicalize(&top)? {
-            bail!("{} is the archive being read: write to another file", out.display());
-        }
+
         let expect: Vec<(u64, Vec<u8>)> = changes.iter().map(|c| (c.name, c.bytes.clone())).collect();
         let path: Vec<u64> = chain.iter().map(|(_, e)| e.name).collect();
         let (n, label) = (changes.len(), a.label.clone());
@@ -1551,28 +2405,12 @@ impl Ctx {
             changes = vec![write::Change { virt: None, name: e.name, hash32: e.hash32, ty: e.ty, bytes: inner, raw: true }];
             current = parent;
         }
-        if let Some(d) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(d).with_context(|| format!("creating {}", d.display()))?;
-        }
-        let mut f = std::io::BufWriter::new(std::fs::File::create(out).with_context(|| format!("creating {}", out.display()))?);
-        write::rebuild_edits(&self.exe, &current, changes, edits.take().unwrap_or(&none), &mut f)?;
-        f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-        // read back: the innermost archive's changed entries decode to what was given
-        let mut back = write::read_back(&self.exe, out)?;
-        for h in path {
-            let e = back.entries.iter().find(|e| e.name == h && back.is_archive(e)).cloned().with_context(|| format!("{h:016x} missing from what was written"))?;
-            back = back.nested(&self.exe, &e, &self.name(&e))?;
-        }
-        // two entries may share a name: one of them holds the new contents
-        for (name, bytes) in &expect {
-            let mut found = back.entries.iter().filter(|e| e.name == *name).peekable();
-            ensure!(found.peek().is_some(), "{name:016x} missing from what was written");
-            let mut same = false;
-            for e in found {
-                same = same || back.is_archive(e) || back.read(&self.exe, e)? == *bytes;
-            }
-            ensure!(same, "{name:016x} reads back differently");
-        }
+        make_folder_of(out)?;
+        let edits = edits.take().unwrap_or(&none);
+        write_whole(out, |f| write::rebuild_edits(&self.exe, &current, changes, edits, f).map(|_| ()), |tmp| {
+            self.reads_back(tmp, &path, &expect)?;
+            free_name(out, overwrite)
+        })?;
         if quiet() {
         } else if self.json {
             emit(&mut std::io::stdout(), serde_json::json!({ "written": out, "changed": n, "archive": label }))?;
@@ -1582,6 +2420,28 @@ impl Ctx {
                 (0, (d, r)) => format!("{d} taken out and {r} renamed in "),
                 (n, (d, r)) => format!("{n} entries changed, {d} taken out and {r} renamed in "),
             });
+        }
+        Ok(())
+    }
+
+    /// Whether the archive file `written` holds `expect` (name hash, contents) in the archive the name hashes `path`
+    /// lead to.
+    fn reads_back(&self, written: &Path, path: &[u64], expect: &[(u64, Vec<u8>)]) -> Result<()> {
+        // no handle is kept open: the file is renamed next
+        let mut back = modpack::open_unmapped(self, written).context("reading back the archive written")?;
+        for &h in path {
+            let e = back.entries.iter().find(|e| e.name == h && back.is_archive(e)).cloned().with_context(|| format!("{h:016x} missing from what was written"))?;
+            back = back.nested(&self.exe, &e, &self.name(&e))?;
+        }
+        // two entries may share a name: one of them holds the new contents
+        for (name, bytes) in expect {
+            let mut found = back.entries.iter().filter(|e| e.name == *name).peekable();
+            ensure!(found.peek().is_some(), "{name:016x} missing from what was written");
+            let mut same = false;
+            for e in found {
+                same = same || back.is_archive(e) || back.read(&self.exe, e)? == *bytes;
+            }
+            ensure!(same, "{name:016x} reads back differently");
         }
         Ok(())
     }
@@ -1636,14 +2496,17 @@ impl Ctx {
             }
             let p = dir.join(safe(&name));
             claim(&p, &format!("{}/{name}", a.label))?;
-            std::fs::create_dir_all(p.parent().unwrap())?;
-            std::fs::write(&p, &data)?;
-            Ok(())
+            put_new(&p, &data, self.overwrite.load(Ordering::Relaxed))
         })();
         match r {
             Ok(()) => { n.ok.fetch_add(1, Ordering::Relaxed); }
             Err(err) => { n.failed.fetch_add(1, Ordering::Relaxed); eprintln!("{}/{}: {err:#}", a.label, self.name(e)) }
         }
+    }
+
+    /// `extract` of a whole archive, laid out as the package is (`placed`).
+    fn extract_all(&self, exe: &Path, a: &Archive, out: &Path, pattern: &str, recursive: bool, n: &Stats) {
+        self.extract(a, &placed(exe, &a.path, out), pattern, recursive, n)
     }
 
     fn extract(&self, a: &Archive, out: &Path, pattern: &str, recursive: bool, n: &Stats) {
@@ -1679,14 +2542,20 @@ impl Ctx {
                 }
             })
             .collect();
-        let mut all = Vec::new();
-        for a in tops {
-            self.nested_all(a, &mut all);
-        }
-        Ok(all)
+        Ok(self.with_nested(tops))
     }
 
     fn nested_all(&self, a: Archive, all: &mut Vec<Archive>) {
+        all.extend(self.with_nested(vec![a]));
+    }
+
+    /// Each of `archives` followed by the archives in it, at any depth, in their order.
+    fn with_nested(&self, archives: Vec<Archive>) -> Vec<Archive> {
+        let each: Vec<Vec<Archive>> = archives.into_par_iter().map(|a| self.and_nested(a)).collect();
+        each.into_iter().flatten().collect()
+    }
+
+    fn and_nested(&self, a: Archive) -> Vec<Archive> {
         let inner: Vec<Archive> = a
             .entries
             .par_iter()
@@ -1697,10 +2566,9 @@ impl Ctx {
                     .ok()
             })
             .collect();
-        all.push(a);
-        for i in inner {
-            self.nested_all(i, all);
-        }
+        let mut all = vec![a];
+        all.extend(self.with_nested(inner));
+        all
     }
 
     /// Calls `f` with every entry under `dir` and its shown name.
@@ -1714,8 +2582,130 @@ impl Ctx {
     }
 }
 
+/// An error when `out` is the archive file that is read: the one `chain` starts with, or `a` when it is in no other. The
+/// files are compared, not their paths: a hard link and a path through a share name the same one.
+fn not_the_source(chain: &[(Archive, Entry)], a: &Archive, out: &Path) -> Result<()> {
+    let top = chain.first().map_or(&a.path, |c| &c.0.path);
+    ensure!(!mods::one_file(out, top)?, "{} is the archive being read: write to another file", out.display());
+    Ok(())
+}
+
+/// An error when `out` is one of `files`, which the command reads (`mods::one_file`).
+pub(crate) fn not_an_input(out: &Path, files: &[&Path]) -> Result<()> {
+    for f in files {
+        ensure!(!mods::one_file(out, f)?, "{} is a file being read: write to another file", out.display());
+    }
+    Ok(())
+}
+
+/// An error when `out`, the archive a command is to write, is the one it reads (`not_the_source`), or is a file that is
+/// there and `overwrite` isn't given. A device or a pipe is no such file.
+pub(crate) fn new_archive(chain: &[(Archive, Entry)], a: &Archive, out: &Path, overwrite: bool) -> Result<()> {
+    not_the_source(chain, a, out)?;
+    free_name(out, overwrite)
+}
+
+/// An error when a file is at `out` and `overwrite` isn't given. Asked before the work, and again just before the new
+/// file takes the name.
+fn free_name(out: &Path, overwrite: bool) -> Result<()> {
+    ensure!(overwrite || !out.is_file(), "{} is there and stays as it is: --overwrite writes over it", out.display());
+    Ok(())
+}
+
+/// Makes the folder that the file `out` goes into.
+fn make_folder_of(out: &Path) -> Result<()> {
+    if let Some(d) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(d).with_context(|| format!("creating {}", d.display()))?;
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct Stats { ok: AtomicUsize, failed: AtomicUsize }
+
+/// Writes `bytes` as the file `p`, its folders made. A file that is there with the same contents is left alone; one with
+/// other contents stays as it is and is an error, unless `overwrite`: then the new one is written beside it and takes its
+/// name, so the old one is there until the new one is whole, and what is in it stays under any other name it has.
+pub(crate) fn put_new(p: &Path, bytes: &[u8], overwrite: bool) -> Result<()> {
+    let writing = || format!("writing {}", p.display());
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir).with_context(writing)?;
+    }
+    if overwrite {
+        match std::fs::metadata(p) {
+            // (written again only when it changes: `write_whole` waits for the disk)
+            Ok(m) if m.is_file() && m.len() == bytes.len() as u64 && std::fs::read(p).is_ok_and(|b| b == bytes) => return Ok(()),
+            Err(_) if !device_path(p) => {}
+            _ => return write_whole(p, |f| Ok(f.write_all(bytes)?), |_| Ok(())),
+        }
+        let tmp = mods::partial(p);
+        let done = mods::new_file(&tmp).and_then(|mut f| f.write_all(bytes)).and_then(|()| mods::patiently(|| std::fs::rename(&tmp, p)));
+        if done.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        return done.with_context(writing);
+    }
+    // the file is made only if there is none, so one that comes up meanwhile stays too
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(p) {
+        Ok(mut f) => {
+            let done = f.write_all(bytes);
+            drop(f);
+            if done.is_err() {
+                let _ = std::fs::remove_file(p);
+            }
+            done.with_context(writing)
+        }
+        Err(err) => match std::fs::metadata(p) {
+            Ok(m) if m.is_file() => {
+                // the size first: a file is read only when it can be the same
+                let same = m.len() == bytes.len() as u64 && std::fs::read(p).with_context(|| format!("reading {}", p.display()))? == bytes;
+                ensure!(same, "{} is there with other contents and stays as it is: --overwrite writes over it", p.display());
+                Ok(())
+            }
+            _ => Err(err).with_context(writing),
+        },
+    }
+}
+
+/// Whether `p` is a device such as NUL: Windows gives no metadata for it, but its full path is \\.\NUL.
+fn device_path(p: &Path) -> bool {
+    cfg!(windows) && std::path::absolute(p).is_ok_and(|p| p.as_os_str().to_string_lossy().starts_with(r"\\.\"))
+}
+
+/// Writes `out` whole or not at all: `fill` writes a new file beside it, which takes its name once `check` passed.
+/// When either fails, the new file goes and what `out` was stays. An `out` that is read-only is an error on every system.
+pub(crate) fn write_whole(out: &Path, fill: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> Result<()>, check: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    let creating = || format!("creating {}", out.display());
+    let there = std::fs::metadata(out).ok();
+    if there.is_none() && device_path(out) || there.as_ref().is_some_and(|m| !m.is_file()) {
+        // a device or a pipe is written to, never replaced (a folder is an error here)
+        let mut f = std::io::BufWriter::new(std::fs::File::create(out).with_context(creating)?);
+        fill(&mut f)?;
+        return Ok(f.flush()?);
+    }
+    if let Some(m) = &there {
+        ensure!(!m.permissions().readonly(), "{} is read-only: it stays as it is", out.display());
+        // elsewhere than on Windows a rename goes over a file that can't be written, so ask the file itself
+        if cfg!(unix) {
+            std::fs::OpenOptions::new().write(true).open(out).with_context(|| format!("writing {}", out.display()))?;
+        }
+    }
+    // a link stays one: the file it names is replaced
+    let out = if there.is_some() { std::fs::canonicalize(out).with_context(creating)? } else { out.to_path_buf() };
+    out.file_name().with_context(creating)?;
+    let tmp = mods::partial(&out);
+    let done = (|| {
+        let mut f = std::io::BufWriter::new(mods::new_file(&tmp).with_context(creating)?);
+        fill(&mut f)?;
+        f.into_inner().map_err(|e| e.into_error()).with_context(|| format!("writing {}", out.display()))?.sync_all()?;
+        check(&tmp)?;
+        mods::patiently(|| std::fs::rename(&tmp, &out)).with_context(|| format!("replacing {}", out.display()))
+    })();
+    if done.is_err() {
+        let _ = mods::patiently(|| std::fs::remove_file(&tmp));
+    }
+    done
+}
 
 fn sniff(data: &[u8]) -> &'static str {
     let d = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
@@ -1777,13 +2767,135 @@ fn info(ctx: &Ctx, a: &Archive) -> Result<()> {
     Ok(())
 }
 
-fn names_build(ctx: Ctx, dir: &Path, max_mb: u64, add: &[PathBuf], scan: bool, fetch: bool, sources: Option<&Path>) -> Result<()> {
+/// The hashes that still want a name, with a bit for each in front: the rules try billions of names and nearly all
+/// of them are no entry's, which the bit alone says.
+struct Need {
+    set: HashSet<u64>,
+    bits: Vec<u64>,
+}
+
+impl Need {
+    const BITS: u64 = 1 << 25;
+
+    fn new(set: HashSet<u64>) -> Need {
+        let mut bits = vec![0; (Need::BITS / 64) as usize];
+        for h in &set {
+            let b = h % Need::BITS;
+            bits[(b / 64) as usize] |= 1 << (b % 64);
+        }
+        Need { set, bits }
+    }
+
+    fn contains(&self, h: &u64) -> bool {
+        let b = h % Need::BITS;
+        self.bits[(b / 64) as usize] >> (b % 64) & 1 == 1 && self.set.contains(h)
+    }
+
+    fn len(&self) -> usize {
+        self.set.len()
+    }
+}
+
+/// The names of vicerpf's own list, `name<TAB>how`: what `names build --offline --with-source` made of Xbox 1.0.2.1.
+fn own_names() -> Result<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(&include_bytes!("../names/vicerpf-names.tsv.gz")[..]).read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// What one `names_build` makes: the whole list, or for the window its quick part and then the rest.
+#[derive(Clone, Copy, PartialEq)]
+enum Pass {
+    Whole,
+    /// the archives' contents are not read
+    Quick,
+    Rest,
+}
+
+/// The threads for the part of the list that is made while the person goes on, maybe into the game: at most half of the cores, and
+/// processor, disk and memory go to every other program first.
+fn behind() -> Result<rayon::ThreadPool> {
+    let half = std::thread::available_parallelism().map_or(1, |n| n.get() / 2);
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(half.clamp(1, rayon::current_num_threads()));
+    #[cfg(windows)]
+    let pool = {
+        extern "system" {
+            fn GetCurrentProcess() -> isize;
+            fn GetCurrentThread() -> isize;
+            fn SetPriorityClass(process: isize, class: u32) -> i32;
+            fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+        }
+        // IDLE_PRIORITY_CLASS
+        unsafe { SetPriorityClass(GetCurrentProcess(), 0x40) };
+        // THREAD_MODE_BACKGROUND_BEGIN, on each thread: PROCESS_MODE_BACKGROUND_BEGIN keeps the program's memory so small that the
+        // list wasn't done after 20 minutes
+        pool.start_handler(|_| {
+            unsafe { SetThreadPriority(GetCurrentThread(), 0x0001_0000) };
+        })
+    };
+    Ok(pool.build()?)
+}
+
+/// Puts this thread behind every normal one, so a game that runs beside a long job gets the processor first.
+fn below_normal() {
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn GetCurrentThread() -> isize;
+            fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+        }
+        // THREAD_PRIORITY_BELOW_NORMAL
+        unsafe { SetThreadPriority(GetCurrentThread(), -1) };
+    }
+}
+
+/// `names build --quick-first`: the list can be used after the quick part, and gets the rest behind it. A list that has its quick
+/// part goes on from there.
+fn names_quick_first(ctx: Ctx, dir: &Path, max_mb: u64) -> Result<()> {
     let path = ctx.names.path.clone().context("no place for the name list: pass --names")?;
+    let whole = |ctx: Ctx, fetch| -> Result<()> { behind()?.install(|| names_build(ctx, dir, max_mb, &[], true, fetch, Pass::Rest, None)) };
+    if ctx.names.len() > 0 && Names::part(&path).as_deref() == Some(names::PART_QUICK) {
+        return whole(ctx, false);
+    }
+    let mut names = Names::default();
+    names.path = Some(path.clone());
+    let next = Ctx { exe: ctx.exe.clone(), names, failed: Default::default(), json: ctx.json, plugins: Vec::new(), overwrite: Default::default() };
+    names_build(ctx, dir, max_mb, &[], false, true, Pass::Quick, None)?;
+    let Some(part) = Names::part(&path) else { return Ok(()) };
+    eprintln!("the list can be used. Going on with the names that are written in the archives");
+    whole(next, part == names::PART_DOWNLOAD)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn names_build(mut ctx: Ctx, dir: &Path, max_mb: u64, add: &[PathBuf], scan: bool, fetch: bool, pass: Pass, sources: Option<&Path>) -> Result<()> {
+    let path = ctx.names.path.clone().context("no place for the name list: pass --names")?;
+    let (_lock, waited) = Names::lock(&path, || eprintln!("another vicerpf is making the name list: waiting for it"));
+    if waited || pass == Pass::Rest || (ctx.names.len() == 0 && path.exists()) {
+        ctx.names = Names::load(Some(path.clone()))?;
+        // another window's build made it
+        let there = match (pass, Names::part(&path).as_deref()) {
+            (Pass::Whole, _) => false,
+            (_, None) => true,
+            (pass, Some(part)) => pass == Pass::Quick && part == names::PART_QUICK,
+        };
+        if there && ctx.names.len() > 0 {
+            eprintln!("the other vicerpf made it: {} names in {}", ctx.names.len(), path.display());
+            return Ok(());
+        }
+    }
+    let before = ctx.names.len();
+    let part = Names::part(&path);
+    // downloaded while the archives are read
+    let public = fetch.then(|| std::thread::spawn(|| public_names(&[2, 5, 15])));
+    let step = |n: u32, what: &str| eprintln!("step {n} of 5: {what}");
+    step(1, "reading the archives' tables");
     let archives = ctx.archives(dir)?;
     let mut need: HashSet<u64> = archives.iter().flat_map(|a| a.entries.iter().map(|e| e.name)).collect();
     // the texture stores key textures by the same hash of their names: those are names to find too
     let stores = model::Stores::open(dir);
     let textures = stores.hashes().filter(|h| need.insert(*h)).count();
+    let need = Need::new(need);
     eprintln!("{} archives, {} distinct names to find ({textures} of them textures of the stores), {} known", archives.len(), need.len(), ctx.names.len());
     // each name with the file it was found in; an entry as \x01<archive index>\x01<hash>, its path written at the end
     let found = std::sync::Mutex::new(HashMap::<String, String>::new());
@@ -1803,14 +2915,27 @@ fn names_build(ctx: Ctx, dir: &Path, max_mb: u64, add: &[PathBuf], scan: bool, f
         })
     };
     // name lists, then the loose files of the package (the executable among them), then every entry's contents
+    step(2, "the name lists");
     let mut local = HashMap::new();
-    if fetch {
-        match public_names() {
+    // the list written with --with-source says where this build found each name, so it starts from nothing
+    if sources.is_none() {
+        let own = own_names()?;
+        local.extend(own.lines().filter_map(|l| l.split_once('\t')).filter(|(n, _)| need.contains(&hash::name64(n))).map(|(n, w)| (n.to_string(), w.to_string())));
+        eprintln!("vicerpf's own list: {} names", local.len());
+    }
+    let mut missing = false;
+    if let Some(t) = public {
+        match t.join().unwrap_or_else(|_| Err(anyhow::anyhow!("the download stopped"))) {
             Ok(text) => {
                 check(&text, PUBLIC_NAMES, &mut local);
                 eprintln!("{PUBLIC_NAMES}: {} names", local.len());
             }
-            Err(err) => eprintln!("warning: {PUBLIC_NAMES} not read ({err:#}); going on without it"),
+            // the list there is holds all that is left to find quickly
+            Err(err) if pass == Pass::Quick && before > 0 && part.as_deref() != Some(names::PART_STOPPED) => bail!("{PUBLIC_NAMES} not read ({err:#}); the name list stays as it was"),
+            Err(err) => {
+                missing = true;
+                eprintln!("warning: {PUBLIC_NAMES} not read ({err:#}); going on without it");
+            }
         }
     }
     for f in add {
@@ -1818,6 +2943,16 @@ fn names_build(ctx: Ctx, dir: &Path, max_mb: u64, add: &[PathBuf], scan: bool, f
         check(&text, &f.display().to_string(), &mut local);
         eprintln!("{}: {} names", f.display(), local.len());
     }
+    // most names are known now: the window can show them while the rest is found
+    if before == 0 && sources.is_none() {
+        for (n, w) in &local {
+            ctx.names.add_how(n, w);
+        }
+        Names::set_part(&path, Some(names::PART_STOPPED))?;
+        ctx.names.save(&path)?;
+        eprintln!("the first {} names are in {}", ctx.names.len(), path.display());
+    }
+    step(3, if scan { "names in the game's files" } else { "names in the game's loose files" });
     let mut loose = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -1827,13 +2962,22 @@ fn names_build(ctx: Ctx, dir: &Path, max_mb: u64, add: &[PathBuf], scan: bool, f
         }
     }
     loose.sort();
-    for p in loose {
+    let read = |p: &PathBuf| -> Result<HashMap<String, String>> {
         use std::io::Read;
         // large loose files are texture databases: only their first 64 MB (where their index is) is read
-        let size = std::fs::metadata(&p)?.len();
-        let mut data = Vec::new();
-        std::fs::File::open(&p)?.take(if size <= 256 << 20 { size } else { 64 << 20 }).read_to_end(&mut data)?;
-        check(&data, &p.strip_prefix(dir).unwrap_or(&p).to_string_lossy().replace('\\', "/"), &mut local);
+        let size = std::fs::metadata(p)?.len();
+        let (mut data, mut names) = (Vec::new(), HashMap::new());
+        std::fs::File::open(p)?.take(if size <= 256 << 20 { size } else { 64 << 20 }).read_to_end(&mut data)?;
+        check(&data, &p.strip_prefix(dir).unwrap_or(p).to_string_lossy().replace('\\', "/"), &mut names);
+        Ok(names)
+    };
+    // a few at a time: some are large. In their order, so that a name is said to be from the first file with it
+    for some in loose.chunks(16) {
+        for names in some.par_iter().map(read).collect::<Result<Vec<_>>>()? {
+            for (n, s) in names {
+                local.entry(n).or_insert(s);
+            }
+        }
     }
     eprintln!("lists and loose files: {} names, {} format strings", local.len(), formats.lock().unwrap().len());
     found.lock().unwrap().extend(local);
@@ -1866,16 +3010,63 @@ fn names_build(ctx: Ctx, dir: &Path, max_mb: u64, add: &[PathBuf], scan: bool, f
             }
         });
     }
+    if missing && scan {
+        // the scan took minutes: GitHub may answer now
+        if let Ok(text) = public_names(&[]) {
+            missing = false;
+            let mut local = HashMap::new();
+            check(&text, PUBLIC_NAMES, &mut local);
+            eprintln!("{PUBLIC_NAMES}, tried again: {} names", local.len());
+            let mut f = found.lock().unwrap();
+            for (n, s) in local {
+                f.insert(n, s);
+            }
+        }
+    }
     let (found, formats) = (found.into_inner().unwrap(), formats.into_inner().unwrap());
-    finish_build(ctx, found, formats, &need, &path, dir, archives, sources)
+    step(4, "names made from the known ones");
+    finish_build(ctx, before, found, formats, &need, &path, dir, archives, sources)?;
+    // beside the list, for the window's next start; a build asked to leave the download out says nothing of it
+    if missing {
+        Names::set_part(&path, Some(names::PART_DOWNLOAD))?;
+        eprintln!("the public name list is missing in it: `vicerpf names build` tries again");
+    } else if pass == Pass::Quick {
+        // a list that was whole before stays one
+        if before == 0 || part.is_some() {
+            Names::set_part(&path, Some(names::PART_QUICK))?;
+        }
+    } else if fetch || part.as_deref() != Some(names::PART_DOWNLOAD) {
+        Names::set_part(&path, None)?;
+    }
+    Ok(())
 }
 
 /// ViceViewerVI's name list (MIT): read at run time and kept only in the user's own list, never shipped.
 const PUBLIC_NAMES: &str = "https://raw.githubusercontent.com/rpfexplorer/ViceViewerVI/main/src/names.txt.gz";
 
-fn public_names() -> Result<Vec<u8>> {
+/// The public list, asked for again after each of `waits` (seconds) while it does not come: GitHub answers 503 at times.
+fn public_names(waits: &[u64]) -> Result<Vec<u8>> {
+    let mut waits = waits.iter();
+    loop {
+        match public_names_once() {
+            Err(e) => match waits.next() {
+                Some(s) => {
+                    eprintln!("{PUBLIC_NAMES}: {e:#}; trying again in {s} seconds");
+                    std::thread::sleep(std::time::Duration::from_secs(*s));
+                }
+                None => return Err(e),
+            },
+            ok => return ok,
+        }
+    }
+}
+
+fn public_names_once() -> Result<Vec<u8>> {
     use std::io::Read;
-    let gz = ureq::get(PUBLIC_NAMES).call()?.body_mut().with_config().limit(256 << 20).read_to_vec()?;
+    let secs = |s| Some(std::time::Duration::from_secs(s));
+    // a server that says nothing must not hold the build up for good
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_connect(secs(15)).timeout_recv_response(secs(30)).timeout_recv_body(secs(300)).build().into();
+    let gz = agent.get(PUBLIC_NAMES).call()?.body_mut().with_config().limit(256 << 20).read_to_vec()?;
     let mut text = Vec::new();
     flate2::read::GzDecoder::new(&gz[..]).read_to_end(&mut text)?;
     Ok(text)
@@ -1927,7 +3118,7 @@ fn map_facts(ctx: &Ctx, archives: &[Archive]) -> Vec<(usize, u64, u32, u32, Vec<
 
 /// The candidates `f` makes for each of `jobs` that name an entry. Candidates must be lowercase (their
 /// hash is taken as they are).
-fn hits<T: Sync>(jobs: &[T], need: &HashSet<u64>, f: impl Fn(&T, &mut dyn FnMut(&str)) + Sync) -> HashSet<String> {
+fn hits<T: Sync>(jobs: &[T], need: &Need, f: impl Fn(&T, &mut dyn FnMut(&str)) + Sync) -> HashSet<String> {
     jobs.par_iter()
         .fold(HashSet::new, |mut acc, j| {
             f(j, &mut |c: &str| {
@@ -1940,6 +3131,24 @@ fn hits<T: Sync>(jobs: &[T], need: &HashSet<u64>, f: impl Fn(&T, &mut dyn FnMut(
         .reduce(HashSet::new, |mut a, b| { a.extend(b); a })
 }
 
+/// Texts in the order they were first seen. The rules below only ever learn more names, so what a rule has tried
+/// of a list is a count, and the next round or pass tries what came after it.
+#[derive(Default)]
+struct Seen {
+    list: Vec<String>,
+    set: HashSet<u64>,
+}
+
+impl Seen {
+    fn more<S: AsRef<str>>(&mut self, texts: impl IntoIterator<Item = S>) {
+        for t in texts {
+            if self.set.insert(hash::murmur3_lo(t.as_ref().as_bytes())) {
+                self.list.push(t.as_ref().to_string());
+            }
+        }
+    }
+}
+
 /// Adds `got` to the list as made by `rule`; how many were new.
 fn keep(names: &mut Names, got: impl IntoIterator<Item = String>, rule: &str) -> usize {
     got.into_iter().filter(|n| names.add_how(n, rule)).count()
@@ -1949,8 +3158,7 @@ fn keep(names: &mut Names, got: impl IntoIterator<Item = String>, rule: &str) ->
 /// from the known ones, every rule in turn until a pass adds under 100. With `sources`, writes there each
 /// name with how it was found.
 #[allow(clippy::too_many_arguments)]
-fn finish_build(mut ctx: Ctx, found: HashMap<String, String>, formats: HashSet<String>, need: &HashSet<u64>, path: &Path, dir: &Path, archives: Vec<Archive>, sources: Option<&Path>) -> Result<()> {
-    let before = ctx.names.len();
+fn finish_build(mut ctx: Ctx, before: usize, found: HashMap<String, String>, formats: HashSet<String>, need: &Need, path: &Path, dir: &Path, archives: Vec<Archive>, sources: Option<&Path>) -> Result<()> {
     for (n, w) in &found {
         ctx.names.add_how(n, w);
     }
@@ -1992,6 +3200,14 @@ fn finish_build(mut ctx: Ctx, found: HashMap<String, String>, formats: HashSet<S
     let mut series = HashMap::<String, usize>::new();
     let mut based = HashSet::<String>::new();
     let mut facts: Option<Vec<(usize, u64, u32, u32, Vec<u32>, u32, u32)>> = None;
+    // what the rules that go around all names have tried: each start the first ends, each wrapping the first names
+    let (mut all, mut starts, mut ends) = (Seen::default(), Seen::default(), Seen::default());
+    let mut joined = Vec::<usize>::new();
+    let mut wrapped = HashMap::<(String, String), usize>::new();
+    let mut filled = 0;
+    let (mut by_shape, mut shaped) = (HashMap::<String, Vec<String>>::new(), 0);
+    let mut affixed = HashMap::<names::Affix, usize>::new();
+    let mut siblings = vec![0; archives.len()];
     let sformats: Vec<(String, String, Vec<u64>)> = {
         let mut set = HashSet::new();
         if let Some(d) = Exe::find(dir).ok().and_then(|p| std::fs::read(p).ok()) {
@@ -2007,8 +3223,8 @@ fn finish_build(mut ctx: Ctx, found: HashMap<String, String>, formats: HashSet<S
         let at = ctx.names.len();
         // the start of a known name on its own (`csc_mlm_dlvr3` from `csc_mlm_dlvr3_po_rmndr`: text tables
         // are named after the conversations their lines belong to)
-        let (starts, _) = names::parts(ctx.names.all(), 1);
-        let new = keep(&mut ctx.names, starts.into_iter().filter(|s| need.contains(&hash::name64(s))).collect::<Vec<_>>(), "start");
+        let (alone, _) = names::parts(ctx.names.all(), 1);
+        let new = keep(&mut ctx.names, alone.into_iter().filter(|s| need.contains(&hash::name64(s))).collect::<Vec<_>>(), "start");
         eprintln!("pass {pass}: starts of names, {new} new");
         if pass == 1 {
             // map swaps: `<swap>_navmesh[x][y]` and `<swap>_coverregion[x][y]`, the swap names being the strings
@@ -2050,28 +3266,39 @@ fn finish_build(mut ctx: Ctx, found: HashMap<String, String>, formats: HashSet<S
         }
         // a known name's start joined to another's end (parts seen five times or more: ~1.6e9 tries a round)
         for round in 1..=4 {
-            let (starts, ends) = names::parts(ctx.names.all(), 5);
-            let got = hits(&starts, need, |s, out| {
+            let (s, e) = names::parts(ctx.names.all(), 5);
+            starts.more(s);
+            ends.more(e);
+            joined.resize(starts.list.len(), 0);
+            let jobs: Vec<(&str, &[String])> = starts.list.iter().zip(&joined).map(|(s, &n)| (s.as_str(), &ends.list[n..])).collect();
+            let tries: usize = jobs.iter().map(|j| j.1.len()).sum();
+            let got = hits(&jobs, need, |(s, ends), out| {
                 let mut buf = String::new();
-                for e in &ends {
+                for e in *ends {
                     buf.clear();
                     buf.push_str(s);
                     buf.push_str(e);
                     out(&buf);
                 }
             });
+            joined.fill(ends.list.len());
             let new = keep(&mut ctx.names, got, "join");
-            eprintln!("joined names, round {round}: {} starts x {} ends, {new} new", starts.len(), ends.len());
+            eprintln!("joined names, round {round}: {} starts x {} ends, {tries} not tried yet, {new} new", starts.list.len(), ends.list.len());
             if new < 1000 { break }
         }
         // a wrapping seen around known names, around every name (`clothsim_<model>_cloth001`: up to
         // 4,000 wrappings x 1.2e6 names a round)
         for round in 1..=3 {
-            let all: Vec<String> = ctx.names.all().map(str::to_string).collect();
-            let wraps = names::wraps(all.iter().map(String::as_str), 2, 4000);
-            let got = hits(&all, need, |b, out| {
+            all.more(ctx.names.all());
+            let wraps = names::wraps(all.list.iter().map(String::as_str), 2, 4000);
+            // in pieces of names, so that a few new wrappings around all names still keep every thread busy
+            let jobs: Vec<(&(String, String), &[String])> = wraps
+                .iter()
+                .flat_map(|w| all.list[wrapped.get(w).copied().unwrap_or(0)..].chunks(20_000).map(move |c| (w, c)))
+                .collect();
+            let got = hits(&jobs, need, |((p, s), names), out| {
                 let mut buf = String::new();
-                for (p, s) in &wraps {
+                for b in *names {
                     buf.clear();
                     buf.push_str(p);
                     buf.push_str(b);
@@ -2079,8 +3306,10 @@ fn finish_build(mut ctx: Ctx, found: HashMap<String, String>, formats: HashSet<S
                     out(&buf);
                 }
             });
+            let count = wraps.len();
+            wrapped.extend(wraps.into_iter().map(|w| (w, all.list.len())));
             let new = keep(&mut ctx.names, got, "wrap");
-            eprintln!("wrapped names, round {round}: {} wrappings, {new} new", wraps.len());
+            eprintln!("wrapped names, round {round}: {count} wrappings, {new} new");
             if new < 200 { break }
         }
         for round in 1..=4 {
@@ -2300,41 +3529,56 @@ fn finish_build(mut ctx: Ctx, found: HashMap<String, String>, formats: HashSet<S
         eprintln!("children of LOD levels: {new} new");
         // the executable's own format strings with a %s, around every known name
         let got = {
-            let all: Vec<String> = ctx.names.all().map(str::to_string).collect();
-            hits(&all, need, |n, out| {
+            all.more(ctx.names.all());
+            hits(&all.list[filled..], need, |n, out| {
                 for (p, s, b) in &sformats {
                     names::affix(p, n, s, b, &mut *out);
                 }
             })
         };
+        filled = all.list.len();
         let new = keep(&mut ctx.names, got, "sformat");
         eprintln!("the executable's %s formats: {} formats, {new} new", sformats.len());
         // the wrappings of names::AFFIXES around the known names of their shape (or every known name)
         let got = {
-            let mut by_shape = HashMap::<String, Vec<String>>::new();
-            for n in ctx.names.all() {
-                by_shape.entry(names::shape(n)).or_default().push(n.to_string());
+            all.more(ctx.names.all());
+            for n in &all.list[shaped..] {
+                let shape = names::shape(n);
                 // a terrain tile also written without its `_` (`minimap_n09w07_3d01_water_std0`)
-                if names::shape(n) == "n#_w#" || names::shape(n) == "n#_e#" || names::shape(n) == "s#_w#" || names::shape(n) == "s#_e#" {
+                if ["n#_w#", "n#_e#", "s#_w#", "s#_e#"].contains(&shape.as_str()) {
                     let c = n.replace('_', "");
                     by_shape.entry(names::shape(&c)).or_default().push(c);
                 }
+                by_shape.entry(shape).or_default().push(n.clone());
             }
-            let all: Vec<String> = ctx.names.all().map(str::to_string).collect();
-            let affixes = names::learn_affixes(all.iter().map(String::as_str));
+            shaped = all.list.len();
+            let affixes = names::learn_affixes(all.list.iter().map(String::as_str));
             eprintln!("wrappings learned from the known names: {}", affixes.len());
-            hits(&affixes, need, |(p, inner, s, b), out| {
-                let inners = if inner == "*" { &all } else { match by_shape.get(inner) { Some(v) => v, None => return } };
-                for n in inners {
+            let inners = |a: &names::Affix| -> &[String] { if a.1 == "*" { &all.list } else { by_shape.get(&a.1).map_or(&[], Vec::as_slice) } };
+            let jobs: Vec<(&names::Affix, &[String])> = affixes
+                .iter()
+                .flat_map(|a| inners(a)[affixed.get(a).copied().unwrap_or(0)..].chunks(20_000).map(move |c| (a, c)))
+                .collect();
+            let got = hits(&jobs, need, |((p, _, s, b), names), out| {
+                for n in *names {
                     names::affix(p, n, s, b, &mut *out);
                 }
-            })
+            });
+            let tried: Vec<usize> = affixes.iter().map(|a| inners(a).len()).collect();
+            affixed.extend(affixes.into_iter().zip(tried));
+            got
         };
         let new = keep(&mut ctx.names, got, "affix");
         eprintln!("affixed names: {new} new");
         // the starts and ends of the names of one archive joined: siblings share parts seen nowhere else
         let got = {
-            let groups: Vec<Vec<&str>> = archives.iter().map(|a| a.entries.iter().filter_map(|e| ctx.names.get(e.name)).collect()).collect();
+            let mut groups: Vec<Vec<&str>> = archives.iter().map(|a| a.entries.iter().filter_map(|e| ctx.names.get(e.name)).collect()).collect();
+            // an archive with no new name since the last pass makes nothing new
+            for (g, known) in groups.iter_mut().zip(&mut siblings) {
+                if g.len() == std::mem::replace(known, g.len()) {
+                    g.clear();
+                }
+            }
             hits(&groups, need, |g, out| {
                 let (starts, ends) = names::parts(g.iter().copied(), 1);
                 // shortcut: an archive whose parts make over 4e8 pairs is skipped (none on 1.0.2.1 named so far)
@@ -2356,6 +3600,7 @@ fn finish_build(mut ctx: Ctx, found: HashMap<String, String>, formats: HashSet<S
         eprintln!("pass {pass}: {added} new names");
         if added < 100 { break }
     }
+    eprintln!("step 5 of 5: writing the list");
     ctx.names.save(path)?;
     eprintln!("{} new names, {} in {}", ctx.names.len() - before, ctx.names.len(), path.display());
     // names by how they were found: a rule, or a file
@@ -2474,6 +3719,550 @@ mod tests {
         assert!(matches!(cli.cmd, Cmd::Whatis { hash } if hash == "-131971534"));
     }
 
+    /// The bit in front of the hashes that want a name only says no when the set says no.
+    #[test]
+    fn the_hashes_that_want_a_name_are_found_behind_their_bits() {
+        let need = Need::new([5, 5 + 2 * Need::BITS, 64, u64::MAX].into_iter().collect());
+        assert_eq!(need.len(), 4);
+        for h in [5, 5 + 2 * Need::BITS, 64, u64::MAX] {
+            assert!(need.contains(&h), "{h}");
+        }
+        // the same bit as 5, another bit, and nothing
+        for h in [5 + Need::BITS, 6, 0] {
+            assert!(!need.contains(&h), "{h}");
+        }
+    }
+
+    /// What a rule has tried of a list is a count, so a text never moves and never comes twice.
+    #[test]
+    fn a_text_seen_keeps_its_place() {
+        let mut seen = Seen::default();
+        seen.more(["b", "a", "b"]);
+        seen.more(["a", "c", "b"]);
+        assert_eq!(seen.list, ["b", "a", "c"]);
+    }
+
+    /// vicerpf's own list is in the program: a line that says what it is, then a name and how it was found in each.
+    #[test]
+    fn the_own_name_list_is_in_the_program() {
+        let own = own_names().unwrap();
+        assert!(own.starts_with("# ") && own.lines().count() > 700_000);
+        assert!(own.lines().skip(1).all(|l| l.split_once('\t').is_some_and(|(n, how)| !n.is_empty() && !how.is_empty())));
+    }
+
+    /// `repack` in a folder of its own: an archive of (name hash, type, contents) entries beside a folder of files,
+    /// with the types 0 to 3 named .rpf, .ztyp, .zmap and .xml, 4 with no extension, 5 named .zmap like 2.
+    struct Repack { dir: PathBuf, ctx: Ctx }
+
+    impl Repack {
+        fn new(tag: &str, entries: &[(u64, Option<u8>, &[u8])], files: &[(&str, &[u8])]) -> Repack {
+            use vicerpf_core::rpf::{COL_LOC, COL_NAME};
+            // one folder for each: two of a tag never share it
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!("vicerpf-repack-{tag}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("in")).unwrap();
+            let ctx = Ctx { exe: Exe::with_exts(&["rpf", "ztyp", "zmap", "xml", "", "zmap"]), ..modpack::tests::ctx() };
+            write::empty_archive(&dir.join("start"), &[(COL_LOC, 24), (COL_NAME, 8)]);
+            let changes = entries.iter().map(|&(name, ty, b)| write::Change { virt: None, name, hash32: None, ty, bytes: b.to_vec(), raw: ty == Some(0) }).collect();
+            write::rebuild(&ctx.exe, &Archive::open(&ctx.exe, &dir.join("start")).unwrap(), changes, &mut std::fs::File::create(dir.join("a.rpf")).unwrap()).unwrap();
+            for (n, b) in files {
+                let f = dir.join("in").join(n);
+                std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+                std::fs::write(f, b).unwrap();
+            }
+            Repack { dir, ctx }
+        }
+
+        /// The archive `repack` writes: its entries and their contents, sorted.
+        fn run(&self, only: bool) -> Result<Vec<(u64, Option<u8>, String)>> {
+            let a = Archive::open(&self.ctx.exe, &self.dir.join("a.rpf"))?;
+            let (changes, delete) = self.ctx.repack_changes(&a, &self.dir.join("in"), only)?;
+            let out = self.dir.join("out.rpf");
+            self.ctx.write_edits(Vec::new(), a, changes, &write::Edits { delete, ..Default::default() }, &out, true)?;
+            let b = modpack::open_unmapped(&self.ctx, &out)?;
+            let mut all: Vec<_> = b.entries.iter().map(|e| (e.name, e.ty, String::from_utf8(b.read(&self.ctx.exe, e).unwrap()).unwrap())).collect();
+            all.sort();
+            Ok(all)
+        }
+    }
+
+    impl Drop for Repack {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); }
+    }
+
+    const H: u64 = 0x0123_4567_89ab_cdef;
+
+    fn want(all: &[(u64, Option<u8>, &str)]) -> Vec<(u64, Option<u8>, String)> {
+        all.iter().map(|&(h, t, s)| (h, t, s.to_string())).collect()
+    }
+
+    /// A file named by its hash replaces the entry of its extension, not the first one of that hash.
+    #[test]
+    fn repack_matches_the_extension_of_a_hash_named_file() {
+        let two: [(u64, Option<u8>, &[u8]); 2] = [(H, Some(1), b"types"), (H, Some(2), b"map")];
+        for order in [[0, 1], [1, 0]] {
+            let r = Repack::new("ext", &order.map(|i| two[i]), &[("0123456789abcdef.zmap", b"MAP"), ("0123456789abcdef.ztyp", b"TYPES")]);
+            assert_eq!(r.run(false).unwrap(), want(&[(H, Some(1), "TYPES"), (H, Some(2), "MAP")]));
+            let r = Repack::new("ext1", &order.map(|i| two[i]), &[("0123456789ABCDEF.zmap", b"MAP")]);
+            assert_eq!(r.run(false).unwrap(), want(&[(H, Some(1), "types"), (H, Some(2), "MAP")]));
+            // with --only the other entry of the hash has no file, so it goes
+            assert_eq!(r.run(true).unwrap(), want(&[(H, Some(2), "MAP")]));
+        }
+    }
+
+    /// `--only` with a folder that holds no files is refused by the folder's name, and what is at the output stays.
+    #[test]
+    fn repack_only_needs_a_file() {
+        let r = Repack::new("only-none", &[(H, Some(2), b"map")], &[]);
+        std::fs::create_dir_all(r.dir.join("in").join("data")).unwrap();
+        let e = format!("{:#}", r.run(true).unwrap_err());
+        assert!(e.contains(&r.dir.join("in").display().to_string()), "{e}");
+        assert!(!r.dir.join("out.rpf").exists());
+        // without it the archive is written as it was
+        assert_eq!(r.run(false).unwrap(), want(&[(H, Some(2), "map")]));
+    }
+
+    /// Two types may share an extension (106 and 112 are both .znmd): the file is for the entry that is there,
+    /// whether it is named by its hash or by its name.
+    #[test]
+    fn repack_replaces_an_entry_whose_extension_two_types_have() {
+        let named = vicerpf_core::hash::name64("data/hi");
+        let entries: [(u64, Option<u8>, &[u8]); 2] = [(H, Some(5), b"map"), (named, Some(5), b"hi")];
+        let r = Repack::new("twotypes", &entries, &[("0123456789abcdef.zmap", b"MAP"), ("data/hi.zmap", b"HI")]);
+        let mut all = want(&[(H, Some(5), "MAP"), (named, Some(5), "HI")]);
+        all.sort();
+        assert_eq!(r.run(false).unwrap(), all);
+        assert_eq!(r.run(true).unwrap(), all);
+        // both types under one hash: nothing in the file's name tells them apart
+        let r = Repack::new("bothtypes", &[(H, Some(2), b"a"), (H, Some(5), b"b")], &[("0123456789abcdef.zmap", b"MAP")]);
+        let e = format!("{:#}", r.run(false).unwrap_err());
+        assert!(e.contains("fits 2 entries") && e.contains("types 2, 5"), "{e}");
+    }
+
+    /// `extract` gives an entry whose type has no extension a bare hash as its name, so that is what one means where
+    /// another entry has the hash too.
+    #[test]
+    fn repack_takes_a_bare_hash_for_the_type_without_an_extension() {
+        let r = Repack::new("noext", &[(H, Some(2), b"map"), (H, Some(4), b"four")], &[("0123456789abcdef", b"FOUR"), ("0123456789abcdef.zmap", b"MAP")]);
+        assert_eq!(r.run(false).unwrap(), want(&[(H, Some(2), "MAP"), (H, Some(4), "FOUR")]));
+    }
+
+    /// What `extract` named by the contents goes back to the entry without an extension; a hash with a type the
+    /// archive has no entry of is a new entry, and neither replaces another type's.
+    #[test]
+    fn repack_takes_back_what_extract_named() {
+        let r = Repack::new("sniff", &[(H, None, b"\x01"), (H, Some(2), b"map"), (H + 1, None, b"<a/>"), (H + 2, Some(4), b"four")],
+            &[("0123456789abcdef.bin", b"BIN"), ("0123456789abcdf0.xml", b"<b/>"), ("0123456789abcdf1", b"FOUR"), ("0123456789abcdf2.ztyp", b"new")]);
+        assert_eq!(r.run(false).unwrap(), want(&[(H, None, "BIN"), (H, Some(2), "map"), (H + 1, None, "<b/>"), (H + 2, Some(4), "FOUR"), (H + 3, Some(1), "new")]));
+        // with --only the entry whose type has no extension goes: the file is for the one without a type
+        let r = Repack::new("untyped", &[(H, None, b"\x01"), (H, Some(4), b"four")], &[("0123456789abcdef.bin", b"BIN")]);
+        assert_eq!(r.run(true).unwrap(), want(&[(H, None, "BIN")]));
+        let r = Repack::new("other", &[(H, Some(2), b"map")], &[("0123456789abcdef.ztyp", b"TYPES")]);
+        assert_eq!(r.run(false).unwrap(), want(&[(H, Some(1), "TYPES"), (H, Some(2), "map")]));
+        // no extension: the only entry of the hash
+        let r = Repack::new("bare", &[(H, Some(2), b"map")], &[("0123456789abcdef", b"MAP")]);
+        assert_eq!(r.run(false).unwrap(), want(&[(H, Some(2), "MAP")]));
+    }
+
+    /// A new file named by its hash takes the joaat of an entry of that hash, also where the first of them is of a type
+    /// that has none (.zmap).
+    #[test]
+    fn repack_gives_a_new_file_the_joaat_another_entry_of_its_hash_has() {
+        let r = Repack::new("joaat", &[(H, Some(2), b"map"), (H, Some(1), b"types"), (H + 1, Some(2), b"map")], &[]);
+        let mut a = Archive::open(&r.ctx.exe, &r.dir.join("a.rpf")).unwrap();
+        for e in a.entries.iter_mut().filter(|e| e.ty == Some(1)) {
+            e.hash32 = Some(77);
+        }
+        a.entries.sort_by_key(|e| e.hash32);
+        assert_eq!((a.entries[0].name, a.entries[0].hash32), (H, None));
+        assert_eq!(r.ctx.repack_target(&a, "0123456789abcdef.xml").unwrap(), (H, Some(3), Some(77)));
+        assert_eq!(r.ctx.repack_target(&a, "0123456789abcdf0.xml").unwrap(), (H + 1, Some(3), None));
+    }
+
+    /// Where the entry meant is not known, or two files are for one entry, `repack` stops and names them.
+    #[test]
+    fn repack_stops_where_two_entries_fit() {
+        let two: [(u64, Option<u8>, &[u8]); 2] = [(H, Some(1), b"types"), (H, Some(2), b"map")];
+        for (file, says) in [("0123456789abcdef", "0123456789abcdef.ztyp, 0123456789abcdef.zmap"), ("0123456789abcdef.txt", "0123456789abcdef.ztyp, 0123456789abcdef.zmap")] {
+            let r = Repack::new("fit", &two, &[(file, b"new")]);
+            std::fs::write(r.dir.join("out.rpf"), b"good").unwrap();
+            let e = format!("{:#}", r.run(false).unwrap_err());
+            assert!(e.contains(file) && e.contains(says), "{e}");
+            assert_eq!(std::fs::read(r.dir.join("out.rpf")).unwrap(), b"good");
+        }
+        let r = Repack::new("twice", &two, &[("0123456789abcdef.zmap", b"1"), ("0123456789ABCDEF.x.zmap", b"2")]);
+        let e = format!("{:#}", r.run(false).unwrap_err());
+        assert!(e.contains("two files"), "{e}");
+    }
+
+    /// A file written whole: a fault while it is written or read back leaves the old one, and nothing beside it.
+    #[test]
+    fn a_file_is_replaced_only_once_the_new_one_is_checked() {
+        let d = std::env::temp_dir().join(format!("vicerpf-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let out = d.join("out.rpf");
+        let put = |b: &'static [u8]| move |f: &mut std::io::BufWriter<std::fs::File>| Ok(f.write_all(b)?);
+        let files = || std::fs::read_dir(&d).unwrap().count();
+        assert!(write_whole(&out, put(b"new"), |_| bail!("reads back differently")).is_err());
+        assert_eq!(files(), 0);
+        std::fs::write(&out, b"good").unwrap();
+        assert!(write_whole(&out, put(b"new"), |_| bail!("reads back differently")).is_err());
+        assert!(write_whole(&out, |f| { f.write_all(b"half")?; bail!("refused") }, |_| Ok(())).is_err());
+        assert_eq!((std::fs::read(&out).unwrap(), files()), (b"good".to_vec(), 1));
+        write_whole(&out, put(b"new"), |t| { assert_eq!(std::fs::read(t)?, b"new"); Ok(()) }).unwrap();
+        assert_eq!((std::fs::read(&out).unwrap(), files()), (b"new".to_vec(), 1));
+        assert!(write_whole(&d, put(b"new"), |_| Ok(())).is_err());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A file a command reads is no output for it, under another name too.
+    #[test]
+    fn a_file_that_is_read_is_not_written() {
+        let d = std::env::temp_dir().join(format!("vicerpf-input-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        let (a, b, other) = (d.join("a.bin"), d.join("b.bin"), d.join("other.bin"));
+        std::fs::write(&a, b"a").unwrap();
+        std::fs::write(&b, b"a").unwrap();
+        std::fs::hard_link(&b, &other).unwrap();
+        for out in [&a, &b, &d.join("sub/../a.bin"), &other] {
+            let e = not_an_input(out, &[&a, &b]).unwrap_err().to_string();
+            assert!(e.contains("is a file being read"), "{e}");
+        }
+        // the same contents are not the same file, and a new file is none of them
+        not_an_input(&a, &[&b]).unwrap();
+        not_an_input(&d.join("new.bin"), &[&a, &b, &d]).unwrap();
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A file that is read-only is not replaced, on any system, and nothing is written beside it.
+    #[test]
+    fn a_read_only_file_is_not_replaced() {
+        let d = std::env::temp_dir().join(format!("vicerpf-read-only-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let out = d.join("out.rpf");
+        std::fs::write(&out, b"good").unwrap();
+        let was = std::fs::metadata(&out).unwrap().permissions();
+        let mut p = was.clone();
+        p.set_readonly(true);
+        std::fs::set_permissions(&out, p).unwrap();
+        let e = write_whole(&out, |_| bail!("filled"), |_| Ok(())).unwrap_err().to_string();
+        assert!(e.contains("out.rpf is read-only"), "{e}");
+        assert_eq!((std::fs::read(&out).unwrap(), std::fs::read_dir(&d).unwrap().count()), (b"good".to_vec(), 1));
+        std::fs::set_permissions(&out, was).unwrap();
+        write_whole(&out, |f| Ok(f.write_all(b"new")?), |_| Ok(())).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"new");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// The null device takes what is written and stays what it is: no file is renamed over it, or left beside it.
+    #[test]
+    fn the_null_device_is_written_to_and_not_replaced() {
+        let null: &[&str] = if cfg!(windows) { &["NUL", "nul", r"\\.\NUL"] } else { &["/dev/null"] };
+        for n in null {
+            write_whole(Path::new(n), |f| Ok(f.write_all(b"new")?), |_| bail!("nothing to read back")).unwrap();
+            assert!(!std::fs::metadata(n).is_ok_and(|m| m.is_file()), "{n}");
+        }
+        let (dir, start) = if cfg!(windows) { (".", "nul.") } else { ("/dev", "null.") };
+        let left = std::fs::read_dir(dir).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().to_lowercase().starts_with(start)).count();
+        assert_eq!(left, 0);
+    }
+
+    /// The archive a command writes is a new file, or the null device: one that is there needs `--overwrite`, and the
+    /// archive being read is refused with it too.
+    #[test]
+    fn an_archive_that_is_there_needs_overwrite() {
+        let r = Repack::new("there", &[(H, Some(1), b"types")], &[]);
+        let a = Archive::open(&r.ctx.exe, &r.dir.join("a.rpf")).unwrap();
+        let out = r.dir.join("out.rpf");
+        new_archive(&[], &a, &out, false).unwrap();
+        new_archive(&[], &a, Path::new(if cfg!(windows) { "NUL" } else { "/dev/null" }), false).unwrap();
+        std::fs::write(&out, b"another archive").unwrap();
+        let e = new_archive(&[], &a, &out, false).unwrap_err().to_string();
+        assert!(e.contains("out.rpf is there") && e.contains("--overwrite"), "{e}");
+        new_archive(&[], &a, &out, true).unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), b"another archive");
+        for over in [false, true] {
+            let e = new_archive(&[], &a, &r.dir.join("a.rpf"), over).unwrap_err().to_string();
+            assert!(e.contains("is the archive being read"), "{e}");
+        }
+    }
+
+    /// An edit that is refused leaves the file it would have written over as it was, and no other file.
+    #[test]
+    fn a_refused_edit_leaves_the_file_it_would_write_over() {
+        let r = Repack::new("refused", &[(H, Some(1), b"types")], &[]);
+        let out = r.dir.join("out.rpf");
+        std::fs::write(&out, b"a good archive").unwrap();
+        let files = || { let mut v: Vec<_> = std::fs::read_dir(&r.dir).unwrap().map(|f| f.unwrap().file_name()).collect(); v.sort(); v };
+        let before = files();
+        let a = Archive::open(&r.ctx.exe, &r.dir.join("a.rpf")).unwrap();
+        let gone = write::Edits { delete: vec![(5, None)], ..Default::default() };
+        assert!(r.ctx.write_edits(Vec::new(), a, Vec::new(), &gone, &out, true).is_err());
+        assert_eq!(std::fs::read(&out).unwrap(), b"a good archive");
+        assert_eq!(files(), before);
+    }
+
+    /// An edit is not written over the archive it reads, whatever name or path that is given by.
+    #[test]
+    fn an_edit_is_not_written_over_its_source() {
+        let r = Repack::new("source", &[(H, Some(1), b"types")], &[("0123456789abcdef.ztyp", b"TYPES")]);
+        let source = r.dir.join("a.rpf");
+        std::fs::hard_link(&source, r.dir.join("same.rpf")).unwrap();
+        let mut ways = vec![source.clone(), r.dir.join("in/../a.rpf"), r.dir.join("same.rpf"), source.canonicalize().unwrap()];
+        #[cfg(windows)]
+        ways.extend(mods::tests::by_share(&r.dir).iter().map(|d| d.join("a.rpf")));
+        ways.push(r.dir.join("in/none/../../a.rpf"));
+        let had = std::fs::read(&source).unwrap();
+        for out in ways {
+            // (a folder that is not there leads to no file on Linux and Mac)
+            if !out.exists() {
+                continue;
+            }
+            let a = Archive::open(&r.ctx.exe, &source).unwrap();
+            let (changes, _) = r.ctx.repack_changes(&a, &r.dir.join("in"), false).unwrap();
+            let e = r.ctx.write(Vec::new(), a, changes, &out, true).expect_err(&out.display().to_string());
+            assert!(e.to_string().contains("is the archive being read"), "{e:#}");
+            assert_eq!(std::fs::read(&source).unwrap(), had, "{}", out.display());
+        }
+        assert_eq!(r.run(false).unwrap(), want(&[(H, Some(1), "TYPES")]));
+    }
+
+    /// The files under `dir`, by their paths in it.
+    fn written(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = modpack::files(dir).unwrap().into_iter().map(|f| f.0).collect();
+        v.sort();
+        v
+    }
+
+    /// A game folder with common.rpf at its top, pack/x/x.rpf (an archive in it too) and data/ttdb/ui/s.ttpf, and
+    /// other/x.rpf outside it: what `convert` and `extract` write of each is where the package has it, so `mod
+    /// check` takes it. An output folder that ends with the archive's folder does not get it twice.
+    #[test]
+    fn convert_and_extract_write_what_mod_check_takes() {
+        let mut ctx = modpack::tests::ctx();
+        for n in ["lang", "inner.rpf"] {
+            ctx.names.add(n);
+        }
+        let dir = std::env::temp_dir().join(format!("vicerpf-placed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        for d in ["game/pack/x", "game/data/ttdb/ui", "other"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let cols = [(rpf::COL_LOC, 24), (rpf::COL_NAME, 8)];
+        let table = || ("lang", None, texttable::tests::table());
+        let inner = dir.join("inner.rpf");
+        modpack::tests::archive(&ctx, &inner, &cols, vec![table()]);
+        let inner = std::fs::read(&inner).unwrap();
+        for p in ["game/common.rpf", "game/pack/x/x.rpf", "other/x.rpf"] {
+            modpack::tests::archive(&ctx, &dir.join(p), &cols, vec![table(), ("inner.rpf", Some(0), inner.clone())]);
+        }
+        ttpf::tests::store(&game.join("data/ttdb/ui/s.ttpf"));
+        let exe = game.join("game_scarlett_master.exe");
+        let convert = |from: &str, out: &str| {
+            convert::run(&ctx, &exe, &dir.join(from).to_string_lossy(), &dir.join(out), true, false, false, None).unwrap();
+        };
+        let extract = |from: &str, out: &str| {
+            let n = Stats::default();
+            ctx.extract_all(&exe, &Archive::open(&ctx.exe, &dir.join(from)).unwrap(), &dir.join(out), "*", true, &n);
+            assert_eq!((n.ok.into_inner(), n.failed.into_inner()), (2, 0));
+        };
+        let checked = |out: &str, files: usize| {
+            let (n, r) = modpack::check_report(&ctx, &game, &dir.join(out), None).unwrap();
+            assert!(n == files && r.errors.is_empty(), "{out}: {n} files, {:?}", r.errors);
+        };
+
+        convert("game/pack/x/x.rpf", "c");
+        assert_eq!(written(&dir.join("c")), ["pack/x/x.rpf/inner.rpf/lang.json", "pack/x/x.rpf/lang.json"]);
+        checked("c", 2);
+        extract("game/pack/x/x.rpf", "e");
+        assert_eq!(written(&dir.join("e")), ["pack/x/x.rpf/inner.rpf/lang", "pack/x/x.rpf/lang"]);
+        checked("e", 2);
+        // one texture of a store, and all of them
+        convert("game/data/ttdb/ui/s.ttpf/0000000000000001", "t");
+        assert_eq!(written(&dir.join("t")), ["data/ttdb/ui/s.ttpf/0000000000000001.png"]);
+        checked("t", 1);
+        convert("game/data/ttdb/ui/s.ttpf", "s");
+        checked("s", 2);
+
+        // the output folder ends with the archive's own: nothing is doubled
+        convert("game/pack/x/x.rpf", "dub/Pack/X");
+        extract("game/pack/x/x.rpf", "dubbed/pack/x");
+        assert_eq!(written(&dir.join("dub/Pack/X")), ["x.rpf/inner.rpf/lang.json", "x.rpf/lang.json"]);
+        assert_eq!(written(&dir.join("dubbed/pack/x")), ["x.rpf/inner.rpf/lang", "x.rpf/lang"]);
+        checked("dubbed", 2);
+
+        // at the top of the game folder, and outside it: no folder in front
+        convert("game/common.rpf", "top");
+        extract("game/common.rpf", "etop");
+        assert_eq!(written(&dir.join("top")), ["common.rpf/inner.rpf/lang.json", "common.rpf/lang.json"]);
+        assert_eq!(written(&dir.join("etop")), ["common.rpf/inner.rpf/lang", "common.rpf/lang"]);
+        checked("top", 2);
+        // again, over the same files
+        convert("game/common.rpf", "top");
+        extract("game/common.rpf", "etop");
+        convert("other/x.rpf", "far");
+        extract("other/x.rpf", "efar");
+        assert_eq!(written(&dir.join("far")), ["x.rpf/inner.rpf/lang.json", "x.rpf/lang.json"]);
+        assert_eq!(written(&dir.join("efar")), ["x.rpf/inner.rpf/lang", "x.rpf/lang"]);
+
+        // the same archive, however its path is written
+        let (x, out, want) = (game.join("pack/x/x.rpf"), dir.join("o"), dir.join("o/pack/x"));
+        assert_eq!(placed(&exe, &x.canonicalize().unwrap(), &out), want);
+        assert_eq!(placed(&exe, &game.join("data/../pack/x/../x/x.rpf"), &out), want);
+        assert_eq!(placed(&dir.join("game/pack/../g.exe"), &x, &out), want);
+        if cfg!(windows) {
+            assert_eq!(placed(&exe, &dir.join("GAME/PACK/X/X.RPF"), &out), want);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `--overwrite` puts a new file in the old one's place. It does not write into the old one, which can have another name
+    /// too; one that is read-only stays, and a device is written to.
+    #[test]
+    fn a_file_written_over_is_replaced() {
+        let dir = std::env::temp_dir().join(format!("vicerpf-put-over-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (p, other) = (dir.join("a.txt"), dir.join("other.txt"));
+        std::fs::write(&p, b"mine").unwrap();
+        std::fs::hard_link(&p, &other).unwrap();
+        assert!(put_new(&p, b"new", false).is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), b"mine");
+        put_new(&p, b"new", true).unwrap();
+        assert_eq!((std::fs::read(&p).unwrap(), std::fs::read(&other).unwrap()), (b"new".to_vec(), b"mine".to_vec()));
+        // a link stays one: the file it names is replaced
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.txt");
+            std::os::unix::fs::symlink(&other, &link).unwrap();
+            put_new(&link, b"through", true).unwrap();
+            assert!(link.is_symlink() && std::fs::read(&other).unwrap() == b"through");
+            std::fs::remove_file(&link).unwrap();
+        }
+        let was = std::fs::metadata(&p).unwrap().permissions();
+        let mut locked = was.clone();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&p, locked).unwrap();
+        let e = put_new(&p, b"newer", true).unwrap_err().to_string();
+        std::fs::set_permissions(&p, was).unwrap();
+        assert!(e.contains("is read-only"), "{e}");
+        assert_eq!(std::fs::read(&p).unwrap(), b"new");
+        put_new(Path::new(if cfg!(windows) { "NUL" } else { "/dev/null" }), b"x", true).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `convert` and `extract` leave a file that is there with other contents as it is, write the others and end with an
+    /// error; `--overwrite` writes over it.
+    #[test]
+    fn convert_and_extract_leave_other_files() {
+        let mut ctx = modpack::tests::ctx();
+        for n in ["a", "b"] {
+            ctx.names.add(n);
+        }
+        let dir = std::env::temp_dir().join(format!("vicerpf-put-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("game")).unwrap();
+        let (x, s, exe) = (dir.join("game/x.rpf"), dir.join("game/s.ttpf"), dir.join("game/g.exe"));
+        let table = texttable::tests::table();
+        modpack::tests::archive(&ctx, &x, &[(rpf::COL_LOC, 24), (rpf::COL_NAME, 8)], vec![("a", None, table.clone()), ("b", None, table)]);
+        ttpf::tests::store(&s);
+        let extract = |ctx: &Ctx| {
+            let n = Stats::default();
+            ctx.extract_all(&exe, &Archive::open(&ctx.exe, &x).unwrap(), &dir.join("e"), "*", false, &n);
+            (n.ok.into_inner(), n.failed.into_inner())
+        };
+        let convert = |ctx: &Ctx, from: &Path, out: &str| convert::run(ctx, &exe, &from.to_string_lossy(), &dir.join(out), false, false, false, None).map_err(|e| e.to_string());
+        let failed = || Err("1 entries failed".to_string());
+
+        assert_eq!(extract(&ctx), (2, 0));
+        convert(&ctx, &x, "c").unwrap();
+        convert(&ctx, &s, "s").unwrap();
+        let textures = written(&dir.join("s"));
+        assert_eq!(textures.len(), 2, "{textures:?}");
+        // the first file of each is someone's work, the second is gone
+        let mine = [dir.join("e/x.rpf/a"), dir.join("c/x.rpf/a.json"), dir.join("s").join(&textures[0])];
+        let gone = [dir.join("e/x.rpf/b"), dir.join("c/x.rpf/b.json"), dir.join("s").join(&textures[1])];
+        let was: Vec<Vec<u8>> = mine.iter().map(|p| std::fs::read(p).unwrap()).collect();
+        for p in &mine {
+            std::fs::write(p, "my work").unwrap();
+        }
+        for p in &gone {
+            std::fs::remove_file(p).unwrap();
+        }
+        assert_eq!(extract(&ctx), (1, 1));
+        assert_eq!(convert(&ctx, &x, "c"), failed());
+        assert_eq!(convert(&ctx, &s, "s"), failed());
+        for (m, g) in mine.iter().zip(&gone) {
+            assert_eq!(std::fs::read(m).unwrap(), b"my work", "{}", m.display());
+            assert!(g.is_file(), "{}", g.display());
+        }
+        // as long as the entry, but another file
+        let long = vec![b'x'; was[0].len()];
+        std::fs::write(&mine[0], &long).unwrap();
+        let e = put_new(&mine[0], &was[0], false).unwrap_err().to_string();
+        assert!(e.contains("other contents") && e.contains("--overwrite"), "{e}");
+        assert_eq!(std::fs::read(&mine[0]).unwrap(), long);
+        // a folder is no file to compare with
+        assert!(put_new(&dir.join("e"), b"x", false).is_err());
+
+        let ctx = Ctx { overwrite: AtomicBool::new(true), ..ctx };
+        assert_eq!(extract(&ctx), (2, 0));
+        convert(&ctx, &x, "c").unwrap();
+        convert(&ctx, &s, "s").unwrap();
+        for (p, was) in mine.iter().zip(&was) {
+            assert!(std::fs::read(p).unwrap() == *was, "{}", p.display());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Paths relative to the current folder, and those of folders that are not there.
+    #[test]
+    fn an_archive_is_placed_by_a_relative_path_too() {
+        let here = std::env::current_dir().unwrap();
+        let at = |exe: &Path, file: &str, out: &str| placed(exe, Path::new(file), Path::new(out));
+        assert_eq!(at(Path::new("g.exe"), "pack/x/x.rpf", "out"), Path::new("out/pack/x"));
+        assert_eq!(at(&here.join("g.exe"), "./no/../pack/x/x.rpf", "out"), Path::new("out/pack/x"));
+        assert_eq!(at(Path::new("g/g.exe"), "g/pack/x/x.rpf", "a/pack/no/../x/"), Path::new("a/pack/no/../x/"));
+        assert_eq!(at(Path::new("g.exe"), "x.rpf", "out"), Path::new("out"));
+        assert_eq!(at(Path::new("g/g.exe"), "pack/x/x.rpf", "out"), Path::new("out"));
+        // half of the folder's name is not the folder
+        assert_eq!(at(Path::new("g.exe"), "pack/x/x.rpf", "a/mypack/x"), Path::new("a/mypack/x/pack/x"));
+        // a texture store needs no executable
+        assert_eq!(at(Path::new(""), "data/ttdb/ui/s.ttpf", "out"), Path::new("out"));
+    }
+
+    /// The window has no input to watch and asks for the launcher itself, so both flags need `--serve`.
+    #[test]
+    fn only_a_server_stops_when_its_input_closes() {
+        for flag in ["--stop-on-stdin-close", "--ask-launcher"] {
+            assert!(Cli::try_parse_from(["vicerpf", "gui", "G", "--serve", flag]).is_ok(), "{flag}");
+            assert!(Cli::try_parse_from(["vicerpf", "gui", "G", flag]).is_err(), "{flag}");
+        }
+    }
+
+    /// Both commands that make a ped can put it in the mods folder too, and `--mods` says which one, so it needs `--install`.
+    #[test]
+    fn a_new_ped_can_be_installed_at_once() {
+        let addon = ["vicerpf", "gta5", "addon-ped", "a.zip", "--game", "G", "-o", "peds"];
+        let copy = ["vicerpf", "ped", "copy", "G", "cs_ricardo_diaz", "mine", "-o", "peds"];
+        for args in [addon, copy] {
+            let with = |more: &[&'static str]| Cli::try_parse_from(args.iter().chain(more)).map(|c| match c.cmd {
+                Cmd::Gta5 { cmd: Gta5Cmd::AddonPed { install, mods, .. } } | Cmd::Ped { cmd: PedCmd::Copy { install, mods, .. } } => (install, mods),
+                _ => unreachable!(),
+            });
+            assert_eq!(with(&[]).ok(), Some((false, None)));
+            assert_eq!(with(&["--install"]).ok(), Some((true, None)));
+            assert_eq!(with(&["--install", "--mods", "M"]).ok(), Some((true, Some("M".into()))));
+            assert!(with(&["--mods", "M"]).is_err());
+        }
+    }
+
     #[test]
     fn glob_matches_wildcards() {
         assert!(glob("*", "a/b"));
@@ -2504,6 +4293,10 @@ mod tests {
         assert_eq!(safe("CON"), "_CON");
         assert_eq!(safe("data/nul.txt"), "data/_nul.txt");
         assert_eq!(safe("com1"), "_com1");
+        assert_eq!(safe("LPT\u{b9}.txt"), "_LPT\u{b9}.txt");
+        assert_eq!(safe("a/com\u{b3}"), "a/_com\u{b3}");
+        assert_eq!(safe("com\u{b2}\u{b2}"), "com\u{b2}\u{b2}");
+        assert_eq!(safe("com10"), "com10");
         assert_eq!(safe("console"), "console");
         assert_eq!(safe("stream:ads"), "stream_ads");
         assert_eq!(safe(""), "_");
@@ -2559,7 +4352,7 @@ mod tests {
         assert_eq!(failure(&many), (1, "checking the mod: a.rpf: one problem; b.rpf: another".to_string()));
         if cfg!(windows) {
             let (code, line) = failure(&anyhow::Error::from(std::io::Error::from_raw_os_error(32)).context("opening packs.rpf"));
-            assert!(code == 3 && line.starts_with("a game file is open in another program") && line.contains("opening packs.rpf") && !line.contains('\n'), "{line}");
+            assert!(code == 3 && line.starts_with("a game file is open in another program") && line.contains("close the game and try again (opening packs.rpf") && !line.contains('\n'), "{line}");
         }
     }
 
@@ -2586,7 +4379,40 @@ mod tests {
     pub(crate) fn game() -> Option<(PathBuf, Ctx)> {
         let dir = PathBuf::from(std::env::var("VICERPF_GAME_DIR").ok()?);
         let exe = Exe::load(&dir.join("game_scarlett_master.exe")).unwrap();
-        Some((dir, Ctx { exe, names: Names::default(), failed: AtomicUsize::new(0), json: false, plugins: Vec::new() }))
+        Some((dir, Ctx { exe, names: Names::default(), failed: AtomicUsize::new(0), json: false, plugins: Vec::new(), overwrite: Default::default() }))
+    }
+
+    /// With VICERPF_GAME_DIR: every entry of the package whose kind is one of `kinds` ("pm" for `.zpm`, ".gfx" as it is) goes through
+    /// `check` with its bytes and the length of its virtual block. With `VICERPF_EVERY` = n only each nth one, from
+    /// the `VICERPF_FROM`th, so n runs side by side cover them all. Prints how many passed and the first that did not.
+    pub(crate) fn every(kinds: &[&str], check: impl Fn(&str, &[u8], usize) -> Result<()> + Sync) {
+        let Some((dir, ctx)) = game() else { return };
+        let var = |k: &str, or: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+        let ctx = &ctx;
+        let archives = ctx.archives(&dir).unwrap();
+        let exts: Vec<String> = kinds.iter().map(|k| if k.starts_with('.') { k.to_string() } else { ctx.exe.platform.ext(k) }).collect();
+        let all: Vec<_> = archives.iter().flat_map(|a| a.entries.iter().map(move |e| (a, e, ctx.name(e)))).filter(|(.., name)| exts.iter().any(|x| name.ends_with(x.as_str())))
+            .skip(var("VICERPF_FROM", 0)).step_by(var("VICERPF_EVERY", 1).max(1)).collect();
+        let bad: Vec<String> = all.par_iter().filter_map(|(a, e, name)| {
+            a.read(&ctx.exe, e).and_then(|d| check(name, &d, e.virt as usize)).err().map(|err| format!("{}/{name}: {err:#}", a.label))
+        }).collect();
+        for b in bad.iter().take(20) {
+            println!("e.g. {b}");
+        }
+        println!("{}: PASS {} of {}", kinds.join(" "), all.len() - bad.len(), all.len());
+        assert!(!all.is_empty() && bad.is_empty());
+    }
+
+    /// With VICERPF_GAME_DIR: a temp folder whose `game/common.rpf` is a copy of the game's archive of billboard
+    /// models, so a test can pack against it without writing a 76 GB levels.rpf.
+    pub(crate) fn billboards(tag: &str) -> Option<(PathBuf, Ctx)> {
+        let (dir, ctx) = game()?;
+        let (a, _) = ctx.open(&format!("{}/levels.rpf/levels/americas/props/roadside/am_billboards.rpf", dir.to_string_lossy().replace('\\', "/"))).unwrap();
+        let tmp = std::env::temp_dir().join(format!("vicerpf-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("game")).unwrap();
+        std::fs::write(tmp.join("game/common.rpf"), a.src.read_at(a.base, a.len as usize).unwrap()).unwrap();
+        Some((tmp, ctx))
     }
 
     /// With VICERPF_PS5_DIR (a PS5 game folder: eboot.bin, signed or not, and its archives): every archive opens and
@@ -2598,7 +4424,7 @@ mod tests {
         let Some(dir) = std::env::var_os("VICERPF_PS5_DIR").map(PathBuf::from) else { return };
         let exe = Exe::load(&dir.join("eboot.bin")).unwrap();
         assert_eq!(exe.platform.name, "PS5");
-        let ctx = Ctx { exe, names: Names::default(), failed: AtomicUsize::new(0), json: false, plugins: Vec::new() };
+        let ctx = Ctx { exe, names: Names::default(), failed: AtomicUsize::new(0), json: false, plugins: Vec::new(), overwrite: Default::default() };
         let archives = ctx.archives(&dir).unwrap();
         let entries: usize = archives.iter().map(|a| a.entries.len()).sum();
         assert!(archives.iter().all(|a| !a.entries.is_empty() || a.label.contains("appdata")), "an archive with no entries");
@@ -2665,13 +4491,13 @@ mod tests {
     /// `names build --offline` from an empty list names more of 1.0.2.1 than the 54.8% it named before the
     /// letter, decimal, sibling, count, archive and affix rules, with no joaat column against a name; prints the coverage.
     #[test]
-    #[ignore = "reads the whole package (about 20 minutes): VICERPF_GAME_DIR=... cargo test --release -- --ignored --nocapture"]
+    #[ignore = "reads the whole package (about 9 minutes): VICERPF_GAME_DIR=... cargo test --release -- --ignored --nocapture"]
     fn an_offline_build_names_most_entries() {
         let Some((dir, mut ctx)) = game() else { return };
         let list = std::env::temp_dir().join(format!("vicerpf-offline-{}.txt", std::process::id()));
         let how = list.with_extension("tsv.gz");
         ctx.names.path = Some(list.clone());
-        names_build(ctx, &dir, 32, &[], true, false, Some(&how)).unwrap();
+        names_build(ctx, &dir, 32, &[], true, false, Pass::Whole, Some(&how)).unwrap();
         let (_, mut ctx) = game().unwrap();
         ctx.names = Names::load(Some(list.clone())).unwrap();
         let (mut all, mut named, mut bad) = (0, 0, 0);

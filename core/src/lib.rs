@@ -21,6 +21,9 @@ pub mod names;
 pub mod platform;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod plugin;
+#[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
+pub mod temp;
 pub mod rpf;
 pub mod verify;
 pub mod write;

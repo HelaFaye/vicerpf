@@ -1,0 +1,1 @@
+`vicerpf mod loader` and the window's Download button now get mod loader v0.2.10. It has a change for larp-more-better 0.9.1, which nobody has run there yet. If you play under something else, you can stay on v0.2.8. [Its release page](https://github.com/0x000NULL/vicerpf-modloader/releases/tag/v0.2.10) has the limits.

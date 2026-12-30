@@ -1,0 +1,1 @@
+- `gta5 ls` now lists an `.oiv` package that also edits one of the game's XML files, such as `dlclist.xml`. It stopped with "an <add> without a source". File paths written with a backslash work too.

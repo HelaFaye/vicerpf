@@ -1,0 +1,1 @@
+- `vicerpf mod pack` takes an edited `<entry>.json` of particle effects (`.zpt`) back. You can change every number of the effects, emitters and particles: how many, how fast, how big, which colour, which texture. The file has most curves twice, and both copies follow. Not tried in the game yet.

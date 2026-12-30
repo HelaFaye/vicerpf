@@ -1,0 +1,1 @@
+- The window opens faster: it reads the archives, and the names for reading files, beside each other on all cores.

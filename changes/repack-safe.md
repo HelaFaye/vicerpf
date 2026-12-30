@@ -1,0 +1,12 @@
+- `repack` now puts a file named by its hash into the entry with the same extension, also where two types share one (.znmd). It used to take the first entry with that hash, so it could replace the wrong one. When it can't tell which entry you mean, it stops and names them.
+- `repack` now finds the joaat of a new file named by its hash from any entry with that hash. When none has one, but other files in the archive do, it warns you that the game may not find the file.
+- `replace`, `add`, `delete`, `rename` and `repack` only touch the `-o` file once the new archive is written and checked. Before, a command that failed could leave an empty or broken file in place of a good one. `map export -o` and `diff --changelog` work the same way now. `-o NUL` and `-o /dev/null` still work.
+- `patch` of `vicerpf mcp` no longer writes a damaged archive when the one it reads was replaced while the server ran. The server now sees the new file.
+- A damaged archive that gives an entry an impossible size is now an error, in `extract` too. Before, it could stop the program or take all the memory.
+- `verify` now reports a nested archive whose start is damaged. It used to skip it and say 0 problems.
+- A renamed entry now stays in its folder. `rename` and a mod's `.rename` file used to drop the folder from its name. Give a path (`other/hi.txt`) to move it.
+- Two entries can no longer be renamed to the same name.
+- `verify --data` and `--deep` now read the textures of a `.ttpf` store. They used to check only its tables.
+- The same changes now always give the same archive, byte for byte.
+- An archive too big for its own table is now refused. Before, it could be written with wrong positions.
+- In the `vicerpf-core` crate, `FileSource(path)` is now `FileSource::open(path)`. An `Edits` key without a type now means the entry without a type first.

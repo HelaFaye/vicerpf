@@ -1,0 +1,1 @@
+- Fixed: the first pass of a technique in a shader database's `.json` was wrong in most effects (`first_pass`). It has 9 bits, not 8.

@@ -105,9 +105,46 @@ pub fn conform(p: &Pcm, channels: usize, rate: u32) -> Pcm {
 
 /// `p` (at 48 kHz) as Ogg Opus: 20 ms frames, the encoder's lookahead as the pre-skip.
 pub fn ogg_opus(p: &Pcm) -> Result<Vec<u8>> {
+    ogg_opus_sized(p, None)
+}
+
+/// `p` as `ogg_opus` makes it, in packets that fill `pages` of an AWC stream's 2 KiB pages: at the highest
+/// constant bitrate that gives that many. None when no bitrate does.
+fn ogg_opus_in(p: &Pcm, pages: usize) -> Result<Option<Vec<u8>>> {
+    let frames = (p.samples.len() / p.channels.max(1) + crate::awc::PRE_SKIP as usize).div_ceil(FRAME).max(1);
+    let Some(sizes) = packet_sizes(frames, pages) else { return Ok(None) };
+    let file = ogg_opus_sized(p, Some(&sizes))?;
+    let packets = crate::awc::read_ogg(&file)?.0;
+    Ok((crate::awc::paged(&packets)?.0.len() == pages * crate::awc::PAGE).then_some(file))
+}
+
+/// The bytes for each of `frames` packets so that they fill `pages` pages: as many pages as go hold one packet
+/// less than the others, so its packets are larger. None below 10 bytes a packet (4 kbit/s).
+fn packet_sizes(frames: usize, pages: usize) -> Option<Vec<usize>> {
+    if pages == 0 || frames < pages {
+        return None;
+    }
+    // a page holds a u16 before each packet and stops 2 bytes short of its end; a packet of one frame has 1,275 at most
+    let size = |a_page: usize| (((crate::awc::PAGE - 2) / a_page).saturating_sub(2)).min(1275);
+    let few = frames / pages;
+    let full = (0..=pages).rev().find(|n| n + (frames - n * few).div_ceil(few + 1) == pages)?;
+    let sizes: Vec<usize> = (0..frames).map(|f| size(if f < full * few { few } else { few + 1 })).collect();
+    sizes.iter().all(|&n| n >= 10).then_some(sizes)
+}
+
+/// Samples in one packet that vicerpf encodes (20 ms).
+const FRAME: usize = 960;
+
+/// `ogg_opus`, or with `sizes` each packet at a constant bitrate that gives it that many bytes.
+fn ogg_opus_sized(p: &Pcm, sizes: Option<&[usize]>) -> Result<Vec<u8>> {
     ensure!(p.rate == 48_000 && (1..=2).contains(&p.channels), "Opus is written from 48 kHz mono or stereo");
     let ch = if p.channels == 2 { ropus::Channels::Stereo } else { ropus::Channels::Mono };
     let mut enc = ropus::Encoder::builder(48_000, ch, ropus::Application::Audio).build().map_err(|e| anyhow::anyhow!("making the Opus encoder: {e:?}"))?;
+    if sizes.is_some() {
+        // at a low bitrate the encoder would make one channel of two, and an AWC stream keeps its channels
+        let force = if p.channels == 2 { ropus::ForceChannels::Stereo } else { ropus::ForceChannels::Mono };
+        enc.set_vbr(false).and_then(|()| enc.set_force_channels(force)).map_err(|e| anyhow::anyhow!("setting the Opus encoder: {e:?}"))?;
+    }
     let pre_skip = enc.lookahead() as u16;
     let mut out = Vec::new();
     let mut w = ogg::PacketWriter::new(&mut out);
@@ -123,17 +160,22 @@ pub fn ogg_opus(p: &Pcm) -> Result<Vec<u8>> {
     tags.extend_from_slice(b"vicerpf");
     tags.extend_from_slice(&0u32.to_le_bytes());
     w.write_packet(tags, serial, ogg::PacketWriteEndInfo::EndPage, 0)?;
-    const FRAME: usize = 960;
     // the stream ends past its last sample by the pre-skip, so that sample is still sent
     let total = p.samples.len() / p.channels;
     let frames = (total + pre_skip as usize).div_ceil(FRAME).max(1);
     let mut buf = vec![0u8; 4000];
     for f in 0..frames {
         let mut pcm = vec![0f32; FRAME * p.channels];
-        let from = f * FRAME * p.channels;
-        let have = p.samples.len().saturating_sub(from).min(pcm.len());
+        // the last frame can start past the last sample, when it holds only the pre-skip
+        let from = (f * FRAME * p.channels).min(p.samples.len());
+        let have = (p.samples.len() - from).min(pcm.len());
         pcm[..have].copy_from_slice(&p.samples[from..from + have]);
-        let n = enc.encode_float(&pcm, &mut buf).map_err(|e| anyhow::anyhow!("encoding Opus: {e:?}"))?;
+        let most = sizes.and_then(|s| s.get(f)).copied();
+        if let Some(n) = most.filter(|_| f == 0 || most != sizes.and_then(|s| s.get(f - 1)).copied()) {
+            // 50 packets a second
+            enc.set_bitrate(ropus::Bitrate::Bits(n as u32 * 8 * 50)).map_err(|e| anyhow::anyhow!("setting the Opus bitrate: {e:?}"))?;
+        }
+        let n = enc.encode_float(&pcm, &mut buf[..most.unwrap_or(4000)]).map_err(|e| anyhow::anyhow!("encoding Opus: {e:?}"))?;
         let last = f + 1 == frames;
         let granule = if last { (total + pre_skip as usize) as u64 } else { ((f + 1) * FRAME) as u64 };
         w.write_packet(buf[..n].to_vec(), serial, if last { ogg::PacketWriteEndInfo::EndStream } else { ogg::PacketWriteEndInfo::NormalPacket }, granule)?;
@@ -155,28 +197,66 @@ pub fn decode_opus(packets: &[Vec<u8>], channels: usize) -> Result<Vec<i16>> {
     Ok(out)
 }
 
+/// An Opus stream decoded (`convert --wav`): 48 kHz, its pre-skip left out, to the samples its header gives.
+pub fn of_stream(s: &crate::awc::Stream) -> Result<Pcm> {
+    let channels = if s.packets.first().is_some_and(|p| p[0] & 4 != 0) { 2 } else { 1 };
+    let pcm = decode_opus(&s.packets, channels)?;
+    let skip = (crate::awc::PRE_SKIP as usize * channels).min(pcm.len());
+    let end = s.samples.map_or(pcm.len(), |k| (skip + k as usize * channels).min(pcm.len()));
+    Ok(Pcm { samples: pcm[skip..end].iter().map(|&v| v as f32 / 32768.0).collect(), channels, rate: 48_000 })
+}
+
 /// A file given for stream `s` of an AWC, as the stream takes it: an `.opus` file as it is; a 16-bit
-/// mono WAV at a PCM stream's rate as it is (so an unedited one changes nothing); anything else that
-/// `decode` reads converted: to Ogg Opus at 48 kHz with the stream's channels, or to a 16-bit mono WAV at
-/// the PCM stream's rate.
-pub fn for_stream(s: &crate::awc::Stream, ext: &str, bytes: Vec<u8>) -> Result<Vec<u8>> {
-    if ext == "opus" {
+/// mono WAV at a PCM stream's rate as it is, and for the WAV that `convert --wav` writes of an Opus stream
+/// the stream's own packets (so an unedited one changes nothing); anything else that `decode` reads
+/// converted: to Ogg Opus at 48 kHz with the stream's channels, or to a 16-bit mono WAV at the PCM
+/// stream's rate. With `keep` the stream keeps its length and size, for a bank the game loads whole
+/// (`awc::listed`): a shorter sound gets silence at its end, one that is longer by less than a packet (20 ms) loses
+/// that, a longer one is refused, and Opus gets the bitrate that fills the old sound's pages. A sound that cannot
+/// fill them is converted as without it.
+pub fn for_stream(s: &crate::awc::Stream, ext: &str, bytes: Vec<u8>, keep: bool) -> Result<Vec<u8>> {
+    // an impulse response or XMA2 sound takes its own file alone (awc::import)
+    if ext == "opus" || matches!(s.codec, 0x02 | 0x05) {
         return Ok(bytes);
     }
     let p = decode(&bytes)?;
+    let fit = |mut p: Pcm| {
+        if let Some(old) = s.samples.filter(|_| keep) {
+            let (new, old, rate) = (p.samples.len() / p.channels, old as usize, p.rate as usize);
+            // the WAV vicerpf up to 0.17.0 made of a stereo sound is longer than the sound by a part of a packet
+            ensure!(
+                new < old + rate / 50,
+                "it is {:.2} seconds long, the sound it replaces is {:.2}, and the game loads this bank whole, so its size cannot change: make it as long as the old one, or shorter, or add it to a streamed bank, one the audio metadata does not list",
+                new as f64 / rate as f64,
+                old as f64 / rate as f64
+            );
+            p.samples.resize(old * p.channels, 0.0);
+        }
+        Ok(p)
+    };
     match s.codec {
         0x0B => {
+            if ext == "wav" && p.rate == 48_000 && of_stream(s).and_then(|own| decode(&wav16(&own))).is_ok_and(|own| own.channels == p.channels && own.samples == p.samples) {
+                return crate::awc::ogg_opus(s);
+            }
             let stereo = s.packets.first().is_some_and(|p| p[0] & 4 != 0);
-            ogg_opus(&conform(&p, if stereo { 2 } else { 1 }, 48_000))
+            let p = fit(conform(&p, if stereo { 2 } else { 1 }, 48_000))?;
+            if keep && s.music.is_none() {
+                if let Some(file) = ogg_opus_in(&p, crate::awc::paged(&s.packets)?.0.len() / crate::awc::PAGE)? {
+                    return Ok(file);
+                }
+            }
+            ogg_opus(&p)
         }
         0x00 => {
             let plain = bytes.len() >= 36 && u16::from_le_bytes([bytes[20], bytes[21]]) == 1 && u16::from_le_bytes([bytes[34], bytes[35]]) == 16;
-            if plain && p.channels == 1 && p.rate == s.rate as u32 {
+            let same = !keep || Some(p.samples.len() as u64) == s.samples;
+            if plain && p.channels == 1 && p.rate == s.rate as u32 && same {
                 return Ok(bytes);
             }
-            Ok(wav16(&conform(&p, 1, s.rate as u32)))
+            Ok(wav16(&fit(conform(&p, 1, s.rate as u32))?))
         }
-        c => bail!("a stream of codec 0x{c:02X}, which is not decoded, so it cannot be replaced"),
+        c => bail!("a stream of codec 0x{c:02X}, which is not read, so it cannot be replaced"),
     }
 }
 
@@ -200,7 +280,7 @@ pub fn wav16(p: &Pcm) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A 440 Hz tone at half scale, `secs` long.
@@ -224,6 +304,104 @@ mod tests {
         let peak = back.iter().map(|s| s.unsigned_abs()).max().unwrap() as f32 / 32768.0;
         assert!((0.45..0.56).contains(&peak), "peak {peak}");
         assert!(decode(b"not sound").is_err());
+    }
+
+    /// A sound of any length is encoded whole, also when its last frame holds only the pre-skip (a length
+    /// of 649 to 959 samples past a whole frame).
+    #[test]
+    fn a_sound_of_any_length_becomes_opus() {
+        for channels in [1, 2] {
+            for total in [0, 1, 648, 649, 959, 960, 961, 960 + 648, 960 + 649, 48_649] {
+                let p = Pcm { samples: vec![0.25; total * channels], channels, rate: 48_000 };
+                let (packets, samples, ch) = crate::awc::read_ogg(&ogg_opus(&p).unwrap()).unwrap();
+                assert_eq!((packets.len(), samples, ch as usize), ((total + 312).div_ceil(960), total as u64, channels), "{total} samples, {channels} channels");
+            }
+        }
+    }
+
+    /// Every count of pages up to one a packet has its packet sizes, and they fill that many pages.
+    #[test]
+    fn packets_fill_the_pages_asked_for() {
+        for frames in [1, 2, 7, 76, 151, 680] {
+            for pages in 1..=frames {
+                let Some(sizes) = packet_sizes(frames, pages) else {
+                    assert!(frames / pages >= 160, "{frames} packets in {pages} pages");
+                    continue;
+                };
+                let packets: Vec<Vec<u8>> = sizes.iter().map(|&n| [vec![0xF8], vec![1; n - 1]].concat()).collect();
+                assert_eq!((packets.len(), crate::awc::paged(&packets).unwrap().0.len()), (frames, pages * 0x800), "{frames} packets");
+            }
+        }
+        assert!(packet_sizes(3, 4).is_none() && packet_sizes(3, 0).is_none());
+    }
+
+    /// A bank of one Opus sound of `n` samples a channel, its packets of `size` bytes, and that sound's stream.
+    pub(crate) fn opus_bank(channels: usize, n: usize, size: usize) -> (Vec<u8>, crate::awc::Stream) {
+        let mut p = tone(48_000, channels, 4.0);
+        p.samples.truncate(n * channels);
+        let file = ogg_opus_sized(&p, Some(&vec![size; (n + 312).div_ceil(FRAME)])).unwrap();
+        let (packets, samples, _) = crate::awc::read_ogg(&file).unwrap();
+        assert!(packets.iter().all(|p| p.len() == size), "a constant bitrate");
+        // the first count is over the channels, the second of one, as in the game's stereo sounds
+        let mut d = crate::awc::tests::pack(&[(0x0B, (samples as usize * channels) as u32, 48_000, crate::awc::paged(&packets).unwrap().0)]);
+        d[0x10C..0x110].copy_from_slice(&(samples as u32).to_le_bytes());
+        d[0x11D] = channels as u8;
+        let s = crate::awc::streams(&d).unwrap().remove(0);
+        (d, s)
+    }
+
+    /// The WAV `convert --wav` writes of an Opus sound gives the sound's own packets back. Edited, it
+    /// fills the old sound's pages when the bank keeps its size: a shorter one with silence after it, one that is
+    /// longer by less than a packet without that part. One that is longer by a packet or more is refused.
+    #[test]
+    fn a_sound_keeps_its_size_in_a_bank_that_must() {
+        for (channels, n, size) in [(1, 72_000, 60), (2, 100_000, 160), (1, 30_000, 700)] {
+            let (d, s) = opus_bank(channels, n, size);
+            let own = of_stream(&s).unwrap();
+            assert_eq!((own.channels, own.samples.len()), (channels, n * channels));
+            // the seek table counts over the channels too
+            let table = crate::awc::paged(&s.packets).unwrap().1;
+            assert_eq!(table.last(), Some(&(((s.packets.len() - 1) * FRAME * channels) as u32)));
+            let put = |p: &Pcm, keep| {
+                let file = for_stream(&s, "wav", wav16(p), keep).unwrap();
+                crate::awc::import(&d, &[(0, file)]).unwrap()
+            };
+            assert!(put(&own, false) == d && put(&own, true) == d, "not edited");
+            let quiet = |p: &Pcm, n: usize| Pcm { samples: p.samples[..n * channels].iter().map(|v| v * 0.5).collect(), channels, rate: p.rate };
+            for len in [n, n - 7_000] {
+                let new = put(&quiet(&own, len), true);
+                assert_eq!(new.len(), d.len(), "{channels} channels, {len} of {n} samples");
+                let back = crate::awc::streams(&new).unwrap().remove(0);
+                let pcm = of_stream(&back).unwrap();
+                assert_eq!((back.samples, pcm.channels), (Some(n as u64), channels));
+                assert_eq!(new[0x100..0x120], d[0x100..0x120], "the same format header: both counts are the old ones");
+                let peak = |x: &[f32]| x.iter().fold(0f32, |a, v| a.max(v.abs()));
+                assert!((0.2..0.32).contains(&peak(&pcm.samples[..(len - 2_000) * channels])), "at half its loudness");
+                assert!(len == n || peak(&pcm.samples[(len + 2_000) * channels..]) < 0.02, "silence after it");
+            }
+            let longer = |more: usize| Pcm { samples: own.samples.iter().cycle().take((n + more) * channels).map(|v| v * 0.5).collect(), channels, rate: own.rate };
+            let new = put(&longer(FRAME - 1), true);
+            assert_eq!((new.len(), &new[0x100..0x120]), (d.len(), &d[0x100..0x120]), "a part of a packet is left out");
+            for more in [FRAME, 5 * FRAME, n] {
+                let err = format!("{:#}", for_stream(&s, "wav", wav16(&longer(more)), true).unwrap_err());
+                assert!(err.contains(&format!("the sound it replaces is {:.2}", n as f64 / 48_000.0)) && err.contains("or shorter"), "{more} samples more: {err}");
+                assert!(put(&longer(more), false).len() >= 0x800, "a bank that may grow takes it");
+            }
+            // without `keep` it is encoded as before: at the encoder's own bitrate, and no longer than it is
+            let plain = quiet(&own, n - 7_000);
+            assert_eq!(for_stream(&s, "wav", wav16(&plain), false).unwrap(), ogg_opus(&decode(&wav16(&plain)).unwrap()).unwrap());
+        }
+        // 16-bit samples: a shorter WAV gets silence too
+        let d = crate::awc::tests::pack(&[(0x00, 4, 44_100, crate::awc::tests::pcm16(&[1, -2, 300, -32768]))]);
+        let s = crate::awc::streams(&d).unwrap().remove(0);
+        let short = wav16(&Pcm { samples: vec![0.5, 0.5], channels: 1, rate: 44_100 });
+        let made = |keep| crate::awc::import(&d, &[(0, for_stream(&s, "wav", short.clone(), keep).unwrap())]).unwrap();
+        assert_eq!((made(true).len(), made(false).len()), (d.len(), d.len() - 4));
+        assert_eq!(crate::awc::streams(&made(true)).unwrap()[0].pcm, crate::awc::tests::pcm16(&[16384, 16384, 0, 0]));
+        // 20 ms at its own rate
+        let long = |n| for_stream(&s, "wav", wav16(&Pcm { samples: vec![0.5; n], channels: 1, rate: 44_100 }), true);
+        assert_eq!(crate::awc::streams(&crate::awc::import(&d, &[(0, long(4 + 881).unwrap())]).unwrap()).unwrap()[0].pcm.len(), 8);
+        assert!(long(4 + 882).is_err());
     }
 
     /// With VICERPF_GAME_DIR: two sounds added to a bank of a prop's sounds from a WAV tone (`new_<name>.wav`

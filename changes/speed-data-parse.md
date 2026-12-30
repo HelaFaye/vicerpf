@@ -1,0 +1,1 @@
+- Installing a mod that changes a data file reads the changed XML once, where it was read three times.

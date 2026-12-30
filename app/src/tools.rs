@@ -57,10 +57,10 @@ fn parse_log(v: &Value) -> (Vec<String>, usize) {
 }
 
 /// (button, job kind, tooltip), as the old Tools menu.
-const JOBS: [(&str, &str, &str); 5] = [
+pub(crate) const JOBS: [(&str, &str, &str); 5] = [
     ("Verify", "verify", "Signatures, layout and name hashes of every archive"),
     ("Verify deeply", "verify-deep", "Also read every entry vicerpf knows as its format (slow)"),
-    ("Build name list", "names-build", "Collect names from the game's files (about 8 minutes); restart the window to use them"),
+    ("Build name list", "names-build", "Collect names from the game's files in the background, which takes several minutes"),
     ("Build search index", "search-build", "The full-text index the Text search uses"),
     ("Build reference index", "refs-build", "The index the Used by tab uses"),
 ];
@@ -116,6 +116,12 @@ impl ToolsView {
             };
             let _ = tx.send(m);
         });
+    }
+
+    /// New names are in: what was found has other paths now, and more may be found.
+    pub fn names_shown(&mut self) {
+        self.search_id += 1;
+        (self.hits, self.searching) = (None, false);
     }
 
     fn start(&mut self, api: Api, kind: &str, other: Option<String>) {

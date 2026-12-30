@@ -1,0 +1,1 @@
+- An edited file that is clearly too big for its old place no longer goes through the slowest packing step, so its archive is built again sooner.

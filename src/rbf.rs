@@ -642,7 +642,7 @@ pub(crate) mod tests {
     #[ignore = "reads the package: VICERPF_GAME_DIR=... cargo test --release rbf_entries -- --ignored --nocapture"]
     fn rbf_entries_of_the_package() {
         let Some(dir) = std::env::var_os("VICERPF_GAME_DIR").map(std::path::PathBuf::from) else { return };
-        let ctx = crate::Ctx { exe: vicerpf_core::exe::Exe::load(&dir.join("game_scarlett_master.exe")).unwrap(), names: Default::default(), failed: Default::default(), json: false, plugins: Vec::new() };
+        let ctx = crate::Ctx { exe: vicerpf_core::exe::Exe::load(&dir.join("game_scarlett_master.exe")).unwrap(), names: Default::default(), failed: Default::default(), json: false, plugins: Vec::new(), overwrite: Default::default() };
         let (mut seen, mut parsed, mut back) = (0usize, 0usize, 0usize);
         let mut by = std::collections::BTreeMap::<String, usize>::new();
         for a in ctx.archives(&dir).unwrap() {

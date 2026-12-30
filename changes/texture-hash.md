@@ -1,0 +1,1 @@
+- The window finds a texture by its hash, the number a model's material names it by. Paste it into the search box (`0x` or not, 8 or more digits are enough) and the texture store it's in opens with that texture shown. Texture dictionaries and stores have a filter box too: by name, and in a store also by hash.

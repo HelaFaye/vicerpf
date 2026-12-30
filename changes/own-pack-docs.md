@@ -1,0 +1,1 @@
+- The docs said a pack of your own that can't be mounted at session start does nothing. The game can stop then, and they say so now (#19).

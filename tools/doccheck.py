@@ -7,10 +7,13 @@ What it looks for, in every tracked .md file:
   - a relative link whose file is missing, or whose #anchor has no heading
   - a `path/in/the/repo` in backticks that is not there (a path in another project goes in tools/doccheck-allow.txt)
   - rows of a table cut off from their header by a blank line (they show as plain text)
+  - a button of the window (src/gui.html) whose text is in no doc
+  - a call of the Python package (py/src/lib.rs) that is in no doc
 With the built program (--exe, else target/release/vicerpf or vicerpf.exe; --need-exe makes a missing one an error):
   - each `vicerpf <command> ...` in a doc names a command and options that `vicerpf --help` lists
   - each command and each option in `--help` is named in some doc (an option by its long or its short name)
-A thing that is meant to stay out of the docs goes in tools/doccheck-allow.txt: `kind name  why`, kind path, command or option.
+A thing that is meant to stay out of the docs goes in tools/doccheck-allow.txt: `kind name  why`, kind path, command, option,
+button (its text in small letters, with - for each space) or python.
 """
 import pathlib
 import re
@@ -166,6 +169,39 @@ def cli_check(helpfn, docs, allow):
     return bad
 
 
+def window_buttons(html):
+    """Texts of the window's buttons: <button>Text</button> and the ones its script makes. One made of a value has no fixed text."""
+    found = re.findall(r"<button\b(?:[^>\"]|\"[^\"]*\")*>([^<]*)", html) + re.findall(r"\bbutton\('([^']+)'", html)
+    found += re.findall(r"\.id = '[^']*'; \w+\.textContent = '([^']+)'", html) + re.findall(r"\['([A-Z][^']+)', (?:true|false)\]", html)
+    out = []
+    for t in found:
+        t = re.sub(r"\s+", " ", t).strip()
+        if re.search(r"[A-Za-z]{2}", t) and "${" not in t and t not in out:
+            out.append(t)
+    return out
+
+
+def python_calls(src):
+    """Names of the functions and methods the Python package gives out."""
+    out = re.findall(r"#\[pyfunction\]\s*(?:#\[[^\n]*\]\s*)*(?:pub )?fn (\w+)", src)
+    for block in re.findall(r"#\[pymethods\]\s*impl [^\n]*\{\n(.*?)\n\}", src, re.S):
+        out += [n for n in re.findall(r"^    (?:pub )?fn (\w+)", block, re.M) if n != "new" and not n.startswith("__")]
+    return out
+
+
+def words_check(html, lib, alldocs, allow):
+    """Buttons and Python calls that no doc names."""
+    bad, plain = [], re.sub(r"\s+", " ", alldocs.replace("\u2026", "..."))
+    for t in window_buttons(html):
+        # as a name in a doc is written: **bold**, or `code`
+        if ("button", re.sub(r"\s", "-", t.lower())) not in allow and not re.search(r"(?:\*\*|`)" + re.escape(t.replace("\u2026", "...")) + r"(?:\*\*|`)", plain):
+            bad.append("the window's button **%s** is named in no doc" % t)
+    for n in python_calls(lib):
+        if ("python", n) not in allow and not re.search(r"\b%s\(" % n, alldocs):
+            bad.append("the Python call %s() is named in no doc" % n)
+    return bad
+
+
 def find_exe(root, given):
     if given:
         return pathlib.Path(given)
@@ -181,6 +217,10 @@ def check(root, exe=None, need_exe=False):
     files = md_files(root)
     allow = allowed(root)
     problems = files_check(root, files, allow)
+    html, lib = text(root / "src/gui.html"), text(root / "py/src/lib.rs")
+    if not window_buttons(html) or not python_calls(lib):
+        problems.append("found no buttons in src/gui.html or no calls in py/src/lib.rs: this check no longer reads them")
+    problems += words_check(html, lib, "\n".join(text(f) for f in files), allow)
     if exe is None:
         if need_exe:
             problems.append("no built vicerpf to check the command lines against (--exe, or build target/release first)")
@@ -209,6 +249,13 @@ def selftest():
     got = "\n".join(cli_check(helpfn, {"a.md": "`vicerpf ls` -r --json\n"}, set()))
     assert "mod init" in got and "--long" in got and "--name" in got, got
     assert cli_check(helpfn, {"a.md": "`vicerpf ls` -r --json\n"}, {("command", "mod"), ("command", "mod init"), ("option", "--long"), ("option", "--name")}) == []
+    html = '<button title="a > b">Verify\n deeply</button><button>${x}</button><button>\u2191</button>' + "button('Cancel', '', f)<button>Replace\u2026</button> b.id = 'x'; b.textContent = 'Copy it'; ['Go on', true]"
+    lib = "#[pymethods]\nimpl A {\n    #[new]\n    fn new() {\n    }\n    fn read() {\n    }\n    fn __len__() {\n    }\n}\n\n#[pyfunction]\nfn find() {\n}\nfn inner() {\n}\n"
+    assert window_buttons(html) == ["Verify deeply", "Replace\u2026", "Cancel", "Copy it", "Go on"], window_buttons(html)
+    assert python_calls(lib) == ["find", "read"], python_calls(lib)
+    assert words_check(html, lib, "**Verify deeply** **Replace...** `Cancel` **Copy it** **Go on** find(x) a.read(y)", set()) == []
+    got = "\n".join(words_check(html, lib, "Verify deeply, **Replace...** find()", {("button", "cancel")}))
+    assert "Verify deeply" in got and "read()" in got and "Cancel" not in got and "Replace" not in got and "find()" not in got, got
     with tempfile.TemporaryDirectory() as d:
         root = pathlib.Path(d)
         (root / "docs").mkdir()

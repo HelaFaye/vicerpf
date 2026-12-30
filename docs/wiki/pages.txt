@@ -1,0 +1,78 @@
+# The wiki's pages in reading order. tools/wiki.py makes the site's pages and the GitHub wiki from them.
+# A line is a file, then | and a short name for the side menu when the title is long. "?" in front: the file may not be there yet.
+# "= name" gives the page another name on the site.
+# "made" is a page tools/wiki.py writes itself.
+
+## Start here
+home.md | Welcome
+install.md | Install and update
+check-your-download.md | Check your download
+words.md | Words
+
+## Play with mods
+install-a-mod.md | Install a mod
+install-from-a-command-line.md | From a command line
+mod-loader.md | The mod loader
+load-order.md | Load order
+launchers.md | Launchers
+mod-problems.md | A mod doesn't work
+
+## The window
+window.md | Look around
+window-changes.md | Change files
+window-tools.md | The Tools panel
+browser.md | Terminal and web page
+
+## Make a mod
+first-mod.md | Your first mod
+how-a-mod-is-laid-out.md | How a mod is laid out
+textures.md | Textures
+text-and-languages.md | Text and languages
+sounds.md | Sounds
+data-files.md | Data files
+patches.md | Patches
+models.md | Models
+animations.md | Animations
+map-edits.md | Map edits
+loose-files.md | Loose files
+live-edits.md | Live edits
+share-a-mod.md | Share a mod
+
+## From GTA V
+from-gta5.md | What converts
+gta5-window.md | Add one in the window
+gta5-cars.md | Add a car
+gta5-bikes-vans.md | Add a van or motorbike
+gta5-peds.md | Add a ped
+gta5-maps.md | Add a map
+gta5-props.md | Props
+gta5-handling.md | Handling
+gta5-car-commands.md | Car commands
+gta5-ped-commands.md | Ped commands
+gta5-map-commands.md | Map and model commands
+
+## Look things up
+browse-and-extract.md | Look inside archives
+names.md | Names and hashes
+search.md | Search
+compare-builds.md | Compare two builds
+scripts.md | Scripts
+catalogues.md | Weapons, cars, people
+convert.md | Convert files
+
+## Build on it
+write-archives.md | Change an archive
+ai-agents.md | AI agents
+../TOOLS.md | Call it from a program
+rust-and-python.md | Rust and Python
+plugins.md | Your own file format
+loader-for-plugins.md | Ask the mod loader
+loader-inside.md | How the mod loader works
+../LAUNCHERS.md = for-launcher-makers | For launcher makers
+
+## Reference
+made all-commands | All commands
+../FORMAT.md | The RPF9 format
+verify-and-speed.md | Check files, speed
+limits.md | Limits
+tested-in-game.md | Tested in the game

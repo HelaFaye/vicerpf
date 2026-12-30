@@ -219,6 +219,7 @@ mod tests {
         let Some(dir) = std::env::var_os("VICERPF_GAME_DIR") else { return };
         let dir = std::path::PathBuf::from(dir);
         let files = [std::fs::read(dir.join("game_scarlett_master.exe")).unwrap(), std::fs::read(dir.join("common.rpf")).unwrap()];
+        let size = files[1].len() as f64;
         READER.with(|r| {
             *r.borrow_mut() = Some(Box::new(move |f, off, buf: &mut [u8]| {
                 let d = &files[f as usize];
@@ -229,7 +230,7 @@ mod tests {
         });
         assert_eq!(load_exe(), 0);
         let label = b"common.rpf";
-        assert_eq!(unsafe { open_archive(1, 0.0, label.as_ptr(), label.len() as u32) }, 0);
+        assert_eq!(unsafe { open_archive(1, size, label.as_ptr(), label.len() as u32) }, 0);
         assert_eq!(list(0), 0);
         let v: serde_json::Value = STATE.with(|s| serde_json::from_slice(&s.borrow().out).unwrap());
         let n = v["entries"].as_array().unwrap().len();

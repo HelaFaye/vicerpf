@@ -150,34 +150,11 @@ fn thumbnail(path: &Path) -> Option<egui::ColorImage> {
     Some(egui::ColorImage::from_rgba_unmultiplied([TILE, TILE], &out))
 }
 
-/// The system's Chinese font as a fallback, so Han characters show (egui's own fonts have none).
-pub fn chinese_font(ctx: &egui::Context) -> Option<&'static str> {
-    let candidates = [
-        "C:\\Windows\\Fonts\\msyh.ttc",
-        "C:\\Windows\\Fonts\\simsun.ttc",
-        "/System/Library/Fonts/PingFang.ttc",
-        "/System/Library/Fonts/STHeiti Medium.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-    ];
-    let (path, bytes) = candidates.iter().find_map(|p| Some((*p, std::fs::read(p).ok()?)))?;
-    let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("cjk".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
-    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-        fonts.families.entry(family).or_default().push("cjk".into());
-    }
-    ctx.set_fonts(fonts);
-    Some(path)
-}
-
 impl App {
     fn new(cc: &eframe::CreationContext, list: &Path, pictures: Option<&Path>, auto: Option<PathBuf>) -> Self {
         let started = Instant::now();
         let mut events = vec![];
-        match chinese_font(&cc.egui_ctx) {
-            Some(p) => events.push(format!("Chinese font: {p}")),
-            None => events.push("no Chinese font found: Han characters show as boxes".into()),
-        }
+        crate::fonts::set(&cc.egui_ctx, "en");
         let t = Instant::now();
         let rows = load_list(list);
         events.push(format!("list: {} rows read in {:.0} ms", rows.len(), t.elapsed().as_secs_f64() * 1e3));

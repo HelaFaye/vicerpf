@@ -1,0 +1,1 @@
+- A forge9 package that edits an entry and then replaces it with a whole file installs the file alone again, as its author wrote it.

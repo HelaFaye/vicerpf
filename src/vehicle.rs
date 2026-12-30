@@ -544,7 +544,7 @@ fn placed(model: &[Drawable], scale: [f32; 3], bead: f32, mirror: bool, turn: [f
             if mirror {
                 indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2)); // a mirror turns the faces inside out; this turns them back
             }
-            geometries.push(Geometry { positions, uvs: g.uvs.clone(), normals, indices, shader: g.shader, joints: Vec::new(), weights: Vec::new() });
+            geometries.push(Geometry { positions, uvs: g.uvs.clone(), more_uvs: g.more_uvs.clone(), normals, indices, shader: g.shader, joints: Vec::new(), weights: Vec::new() });
         }
         out.push(Drawable { geometries, diffuse: d.diffuse.clone(), bump: d.bump.clone(), bones: Vec::new(), name: d.name.clone() });
     }
@@ -760,7 +760,7 @@ mod tests {
     /// The paint goes on the materials whose shader names no texture, and the glTF binary stays whole.
     #[test]
     fn paint_colours_the_paint_shaders_without_a_texture() {
-        let geometry = |shader| crate::model::Geometry { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], uvs: None, normals: Vec::new(), indices: vec![0, 1, 2], shader, joints: Vec::new(), weights: Vec::new() };
+        let geometry = |shader| crate::model::Geometry { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], uvs: None, more_uvs: Vec::new(), normals: Vec::new(), indices: vec![0, 1, 2], shader, joints: Vec::new(), weights: Vec::new() };
         let ds = [Drawable { geometries: vec![geometry(0), geometry(1), geometry(2), geometry(3)], diffuse: vec![Some(NO_TEXTURE), Some(5), None, Some(NO_TEXTURE), Some(NO_TEXTURE)], bump: Vec::new(), bones: Vec::new(), name: String::new() }];
         // shader 3 names no texture either but is not the paint shader (a lamp's); shader 4 is the paint shader's and no primitive uses it
         let names = [vec![PAINT, PAINT, PAINT, 0x4D2B_05E7, PAINT]];
@@ -991,7 +991,7 @@ mod tests {
     #[test]
     fn wheels_are_sized_turned_and_placed() {
         let pi = std::f32::consts::PI;
-        let geometry = |positions: Vec<[f32; 3]>, joints: Vec<[u16; 8]>, weights: Vec<[u8; 8]>| Geometry { positions, uvs: None, normals: Vec::new(), indices: vec![0, 1, 2], shader: 0, joints, weights };
+        let geometry = |positions: Vec<[f32; 3]>, joints: Vec<[u16; 8]>, weights: Vec<[u8; 8]>| Geometry { positions, uvs: None, more_uvs: Vec::new(), normals: Vec::new(), indices: vec![0, 1, 2], shader: 0, joints, weights };
         let bone = |hash: u32, at: [f32; 3]| {
             let mut inverse_bind = [0.0; 16];
             (inverse_bind[0], inverse_bind[5], inverse_bind[10]) = (1.0, 1.0, 1.0);
@@ -1048,7 +1048,7 @@ mod tests {
     /// the model reader gives a drawable's shader names.
     #[test]
     fn glass_materials_blend() {
-        let geometry = |shader| Geometry { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], uvs: None, normals: Vec::new(), indices: vec![0, 1, 2], shader, joints: Vec::new(), weights: Vec::new() };
+        let geometry = |shader| Geometry { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], uvs: None, more_uvs: Vec::new(), normals: Vec::new(), indices: vec![0, 1, 2], shader, joints: Vec::new(), weights: Vec::new() };
         let ds = [Drawable { geometries: vec![geometry(0), geometry(1)], diffuse: vec![Some(5), Some(5)], bump: Vec::new(), bones: Vec::new(), name: String::new() }];
         let glb = crate::model::glb("car", &ds, &mut |_| None).unwrap();
         let out = glaze(&glb, &[vec![3, GLASS], vec![GLASS]]).unwrap();

@@ -38,22 +38,27 @@ pub fn layer(name: &str) -> u8 {
     }
 }
 
-/// The entities of a map file's XML (`pso::to_xml`): each `<Item>` that has a `<position>`.
-pub fn entities(xml: &str) -> Vec<Entity> {
-    let mut out = Vec::new();
-    for item in xml.split("<Item type=").skip(1) {
-        let Some(p) = tag(item, "position") else { continue };
-        let v: Vec<f32> = p.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-        if v.len() != 3 || v.iter().any(|x| !x.is_finite()) {
-            continue;
-        }
-        let archetype = tag(item, "_0xA023A02C").and_then(|h| u32::from_str_radix(h.trim().trim_start_matches("0x"), 16).ok()).unwrap_or(0);
-        out.push(Entity { pos: [v[0], v[1], v[2]], archetype });
+/// What an entity's item has in `pso::to_xml`: its place and its archetype.
+const TAGS: [&str; 2] = ["position", "_0xA023A02C"];
+
+/// The entity of an item, from the texts of its `TAGS`: None without a place.
+fn entity([place, archetype]: [Option<&str>; 2]) -> Option<Entity> {
+    let v: Vec<f32> = place?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if v.len() != 3 || v.iter().any(|x| !x.is_finite()) {
+        return None;
     }
-    out
+    let archetype = archetype.and_then(|h| u32::from_str_radix(h.trim().trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+    Some(Entity { pos: [v[0], v[1], v[2]], archetype })
+}
+
+/// The entities of a map file's XML (`pso::to_xml`): each `<Item>` that has a `<position>`.
+#[cfg(test)]
+fn entities(xml: &str) -> Vec<Entity> {
+    xml.split("<Item type=").skip(1).filter_map(|item| entity(TAGS.map(|t| tag(item, t)))).collect()
 }
 
 /// The text of the first `<name>...</name>` in `s`.
+#[cfg(test)]
 fn tag<'a>(s: &'a str, name: &str) -> Option<&'a str> {
     let open = format!("<{name}>");
     let a = s.find(&open)? + open.len();
@@ -238,21 +243,23 @@ pub fn build(ctx: &Ctx, exe: &Path, game: &Path, out: Option<&Path>) -> Result<(
     let names = crate::convert::joaat_names(exe)?;
     let mut files = Vec::new();
     let mut failed = 0;
+    // four at a time and behind other programs, so a game can run beside it
+    let four = rayon::ThreadPoolBuilder::new().num_threads(4).stack_size(8 << 20).start_handler(|_| crate::below_normal()).build()?;
     for a in ctx.archives(game)? {
         let maps: Vec<_> = a.entries.iter().filter(|e| e.virt > 0 && ctx.name(e).ends_with(".zmap")).collect();
         if maps.is_empty() {
             continue;
         }
-        let done: Vec<_> = maps
+        let read = maps
             .par_iter()
             .map(|e| {
                 let lookup = |h: u32| names.get(&h).cloned();
                 let dict = Dict(&lookup);
                 let name = ctx.name(e);
-                let es = a.read(&ctx.exe, e).and_then(|d| crate::pso::to_xml(&d, e.virt, &dict)).map(|x| x.map(|x| entities(&x)).unwrap_or_default());
+                let es = a.read(&ctx.exe, e).and_then(|d| crate::pso::items(&d, e.virt, &dict, TAGS)).map(|x| x.unwrap_or_default().iter().filter_map(|i| entity(i.each_ref().map(Option::as_deref))).collect::<Vec<_>>());
                 (format!("{}/{name}", a.label), layer(&name), es)
-            })
-            .collect();
+            });
+        let done: Vec<_> = four.install(|| read.collect());
         for (p, l, es) in done {
             match es {
                 Ok(es) if !es.is_empty() => files.push((p, l, es)),
@@ -270,10 +277,7 @@ pub fn build(ctx: &Ctx, exe: &Path, game: &Path, out: Option<&Path>) -> Result<(
         Some(p) => p.to_path_buf(),
         None => index_path().context("no vicerpf data folder")?,
     };
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    std::fs::write(&path, &bytes)?;
+    crate::put_new(&path, &bytes, true)?;
     let n: usize = files.iter().map(|f| f.2.len()).sum();
     let per = |l: u8| files.iter().filter(|f| f.1 == l).map(|f| f.2.len()).sum::<usize>();
     println!("{} map files, {n} entities (hd {}, lod {}, slod {}, other {}), {failed} map files not read -> {} ({} MB)", files.len(), per(0), per(1), per(2), per(3), path.display(), bytes.len() >> 20);

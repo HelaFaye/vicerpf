@@ -10,9 +10,18 @@ mods for players is in [LAUNCHERS.md](LAUNCHERS.md); this page is what every com
 | 0 | done |
 | 1 | the command failed: the reason is the last line on stderr |
 | 2 | the command line is wrong (an unknown command, a missing argument): stderr has the usage |
-| 3 | a game file is open in another program, most likely the running game: close it and run the command again |
+| 3 | a game file is open in another program, most likely the running game, or the mod's zip is: close it and run the command again |
 
 `mod check` and `verify` exit 1 when they find a problem, after listing every one.
+
+`extract` and `convert` leave a file that is there with other contents as it is: they name it on stderr, write the
+rest, count it as failed and exit 1. If your tool runs them again into the same folder and wants the new contents,
+pass `--overwrite`. The same contents again is exit 0.
+
+`replace`, `delete`, `rename`, `add` and `repack` stop with exit 1 when a file is there at `-o`, whatever is in it, and
+leave it as it is. `--overwrite` writes over it. If your tool writes the same archive on every run, pass it.
+`fit` and `lang export` do the same for their `-o`, and `diff` for its `--changelog` file. `lang import` stops when one of
+its tables is there with other contents, and writes none of them.
 
 ## Errors
 
@@ -25,7 +34,9 @@ error: opening C:\Games\GTA VI\x.rpf: The system cannot find the file specified.
 
 When the running game holds a file vicerpf needs (`packs.rpf` while the game runs under larp), the line starts
 `error: a game file is open in another program, most likely the running game` and the exit code is 3, so a tool can
-ask the player to close the game instead of showing a bare open error. Warnings and notes go to stderr before it,
+ask the player to close the game instead of showing a bare open error. When it is the mod's zip that is open in
+another program, the exit code is 3 too, and the line starts with the zip's path: `error: <zip> is open in another
+program: close whatever has it open and run this again`. Warnings and notes go to stderr before it,
 as `warning: ` and `note: ` lines.
 
 ## JSON

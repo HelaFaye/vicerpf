@@ -1,0 +1,1 @@
+- The warning about a missing mod loader now says what happens without it: the game does not use your mods. It said the game stops on a rebuilt archive, but without the loader the game opens its own archives.

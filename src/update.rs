@@ -68,7 +68,7 @@ pub fn run(yes: bool, out: &Path) -> Result<()> {
     if dest.exists() {
         bail!("{} is there already", dest.display());
     }
-    std::fs::write(&dest, &bytes)?;
+    crate::put_new(&dest, &bytes, false)?;
     println!("Saved {} (SHA-256 checked). Unpack it where this vicerpf is, in its place.", dest.display());
     Ok(())
 }

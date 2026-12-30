@@ -1,0 +1,2 @@
+You can now add as many pairs to a hash map as you like. Before, a full map was refused, so `install.dat` only had room for two packs of your own. The game ran with three added packs in it. Larger maps in other files have not been tried in the game yet.
+vicerpf refuses a new pair in a hash map that has its table together with another map of the file. We have not seen such a file, but we did not check every file of the game.

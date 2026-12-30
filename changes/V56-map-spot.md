@@ -1,0 +1,1 @@
+- The GTA V window's last screen always gives whole numbers for where to go to see a map. When it found no open floor or ground, the spot beside the map had a point in it, such as `-2440 -5771.2 3.2`, and ViceMenu's **Go to coordinates** can't take that.

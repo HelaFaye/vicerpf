@@ -136,33 +136,43 @@ pub fn parse(po: &str) -> Result<(String, BTreeMap<String, Vec<(u32, String)>>)>
 }
 
 /// `lang export`.
-pub fn export(ctx: &Ctx, game: &Path, language: &str, source: Option<&str>, out: &Path) -> Result<()> {
+pub fn export(ctx: &Ctx, game: &Path, language: &str, source: Option<&str>, out: &Path, overwrite: bool) -> Result<()> {
+    crate::free_name(out, overwrite)?;
     let target = tables(ctx, game, language)?;
     let src = source.map(|s| tables(ctx, game, s)).transpose()?;
     let text = po(language, &target, src.as_ref());
-    std::fs::write(out, &text).with_context(|| format!("writing {}", out.display()))?;
+    crate::write_whole(out, |f| Ok(std::io::Write::write_all(f, text.as_bytes())?), |_| crate::free_name(out, overwrite))?;
     println!("{}: {} tables, {} texts", out.display(), target.len(), target.values().map(Vec::len).sum::<usize>());
     Ok(())
 }
 
+/// Writes each table's file. One that is there with other contents is an error, unless `overwrite`, and then none is written:
+/// half of an import next to the files of an older one would be neither of the two.
+fn write_tables(files: &[(std::path::PathBuf, String)], overwrite: bool) -> Result<()> {
+    let other = |p: &Path, text: &str| p.is_file() && !std::fs::read(p).is_ok_and(|b| b == text.as_bytes());
+    let there: Vec<String> = files.iter().filter(|(p, text)| !overwrite && other(p, text)).map(|(p, _)| p.display().to_string()).collect();
+    ensure!(there.is_empty(), "nothing is written, because these files are there with other contents (--overwrite writes over them):\n{}", there.join("\n"));
+    files.iter().try_for_each(|(p, text)| crate::put_new(p, text.as_bytes(), overwrite))
+}
+
 /// `lang import`: the texts of `po` that differ from the game's, as a mod folder `out`
 /// (`data.rpf/data/lang/<language>_final.rpf/<table>.json`, then `mod init`).
-pub fn import(ctx: &Ctx, game: &Path, po_path: &Path, out: &Path) -> Result<()> {
+pub fn import(ctx: &Ctx, game: &Path, po_path: &Path, out: &Path, overwrite: bool) -> Result<()> {
     let (language, given) = parse(&std::fs::read_to_string(po_path).with_context(|| format!("reading {}", po_path.display()))?)?;
     let game_tables = tables(ctx, game, &language)?;
     let dir = out.join(archive(Path::new(""), &language).trim_start_matches('/'));
-    let (mut tables_n, mut texts_n) = (0, 0);
+    let (mut files, mut texts_n) = (Vec::new(), 0);
     for (table, texts) in &given {
         let have: BTreeMap<u32, &str> = game_tables.get(table).with_context(|| format!("{table}: {language} has no such table"))?.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let changed: BTreeMap<String, &str> = texts.iter().filter(|(k, t)| have.get(k) != Some(&t.as_str())).map(|(k, t)| (format!("0x{k:08X}"), t.as_str())).collect();
         if changed.is_empty() {
             continue;
         }
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join(format!("{table}.json")), serde_json::to_string_pretty(&changed)?)?;
-        tables_n += 1;
+        files.push((dir.join(format!("{table}.json")), serde_json::to_string_pretty(&changed)?));
         texts_n += changed.len();
     }
+    write_tables(&files, overwrite)?;
+    let tables_n = files.len();
     println!("{}: {texts_n} changed texts in {tables_n} tables", out.display());
     Ok(())
 }
@@ -186,6 +196,28 @@ mod tests {
         assert_eq!(back["global.zldbmt"], texts[..4]);
         assert!(parse("msgid \"\"\nmsgstr \"\"\n").is_err(), "no language header");
         assert!(parse("msgctxt \"x/0xZZ\"\nmsgid \"a\"\nmsgstr \"b\"\n").is_err());
+    }
+
+    /// An import leaves every file as it was when one of them is there with other contents; `overwrite` writes them all.
+    #[test]
+    fn an_import_keeps_a_table_that_was_edited() {
+        let dir = std::env::temp_dir().join(format!("vicerpf-lang-over-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let files = |text: &str| [("new", "n"), ("same", "s"), ("mine", text)].map(|(n, t)| (dir.join(format!("{n}.json")), t.to_string()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("same.json"), "s").unwrap();
+        std::fs::write(dir.join("mine.json"), "edited").unwrap();
+        let e = write_tables(&files("m"), false).unwrap_err().to_string();
+        assert!(e.contains("mine.json") && !e.contains("same.json") && !e.contains("new.json"), "{e}");
+        assert!(!dir.join("new.json").exists());
+        assert_eq!(std::fs::read(dir.join("mine.json")).unwrap(), b"edited");
+        write_tables(&files("m"), true).unwrap();
+        for (p, text) in files("m") {
+            assert_eq!(std::fs::read_to_string(p).unwrap(), text);
+        }
+        // the same import again is no error
+        write_tables(&files("m"), false).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// With VICERPF_GAME_DIR: every language of the package, out to PO and back. Every text comes back

@@ -1,0 +1,1 @@
+Fixed: about one sound in three stopped vicerpf with an error ("range start index ... out of range") when a `.wav`, `.flac`, `.mp3` or `.ogg` (Vorbis) was made into Opus, for example in `mod check` and `mod install`. It depended only on the length of the sound.

@@ -1,0 +1,4 @@
+- A sound in a pack that the game loads whole, like `hud.awc`, can be replaced by any `.wav`, `.ogg`, `.flac` or `.mp3` that is as long or shorter. vicerpf picks the bitrate that keeps the pack at its size. Before, it was refused even when nothing was changed, because the new sound came out bigger. A longer sound is still refused. Not tried in the game yet.
+- A `.wav` from `convert --wav` that you didn't edit gives back the game's own sound, instead of one encoded again.
+- `mod pack --loose` refuses a sound that changes the size of such a pack, as `mod pack` and `mod check` do. Before, it wrote the pack at the wrong size, with a note but no error.
+- A stereo sound put into a sound pack gets the lengths and seek table the game's own stereo sounds have. Before, one of the two lengths and the seek table were written at half. Music wasn't affected. Nobody has checked in the game what that did. If your mod replaces a stereo sound, pack it again.

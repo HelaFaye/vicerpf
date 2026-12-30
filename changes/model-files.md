@@ -1,0 +1,1 @@
+- `mod check` and `mod pack` tell you when a model you changed has more files in the game that your mod leaves out. A car part is three files (`x_hi`, `x_mid` and `x`), so a change to only `x_hi` leaves the game's own shape in the other two.

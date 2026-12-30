@@ -1,0 +1,1 @@
+`mod check`, `mod pack` and `repack` now warn when you add a file the game looks up by joaat to an archive that keeps no joaats. The game would not find it there. A file that was in the archive already gets no warning.

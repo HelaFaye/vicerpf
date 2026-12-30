@@ -73,8 +73,7 @@ pub fn build_index(ctx: &Ctx, dir: &Path) -> Result<PathBuf> {
     for r in &rows {
         text.push_str(&format!("{}\t{}\t{}\t{}\n", r.path, r.size, r.stored, r.digest.map_or(String::from("-"), |d| format!("{d:016x}"))));
     }
-    std::fs::create_dir_all(path.parent().unwrap())?;
-    std::fs::write(&path, text)?;
+    crate::put_new(&path, text.as_bytes(), true)?;
     if ctx.json {
         println!("{}", serde_json::json!({ "entries": rows.len(), "index": path }));
     } else {

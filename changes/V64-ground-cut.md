@@ -1,0 +1,11 @@
+- `gta5 addon-map` now takes only the part of a mod's ground that is within about 1 m of its models, and yards up to 2,500 square metres that have this ground on most sides. Many mods bring the ground of a whole GTA V block, and that would lie over GTA VI's own. An interior's collision stays whole, and `--whole-ground` keeps all of the ground. Tried in the game with two houses.
+- `gta5 addon-map` now checks that the floors of the models have collision under them. It warns when you could fall through a large one, when a `.ybn` can't be read or is near no model, and when the floors could not be checked. The window doesn't add a map with such a warning.
+- `gta5 addon-map` now puts in a model part that reaches 127 m or more from its model's zero point, as more than one prop. It was left out before.
+- `gta5 addon-map`, `gta5 prop` and `gta5 model` now give GTA V's ground its pictures. It came out plain grey before. Each triangle gets the picture it has most of, so you see hard edges where GTA V blends them.
+- `gta5 addon-map --json` now has `refuse`, the list of reasons the window would not add the map.
+- The window now says when a map only moves GTA V's own objects around. It said "Something went wrong" before.
+- The window now says when a map is too large to add.
+- The window now says when a map has collision that vicerpf couldn't place, so you may fall through a floor or walk through a wall.
+- Ground of a map that shows nothing now gets a plain grey surface, so you see where you walk. Tried in the game with one map. Its edge goes only 0.5 m down, so you can see under it where the map stands higher.
+- `gta5 addon-map` and the window now say how much of a map's ground is plain grey. When there is no grey surface, they say how much shows nothing. Buildings can seem to float above GTA VI's ground there.
+- A model in a map can now be seen from at most 20 km. Some mods write a distance of millions of metres, which means always, and no place in the game is further away than 20 km. Tested offline only.

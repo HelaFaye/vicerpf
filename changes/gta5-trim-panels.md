@@ -1,0 +1,1 @@
+Dark parts of a GTA V car or bike, like the seats or the holder of the front plate, no longer get patches in the color of the body. Each part now gets one color of the stock car's trim. Tried in the game on a four-door car, a two-door car and a bike.

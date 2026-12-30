@@ -1,0 +1,1 @@
+- `vicerpf mod pack` takes an edited `<entry>.json` of a navmesh (`.znv`) back. You can change what kind of ground a polygon is (road, pavement, interior and so on), how much room there is at its corners, and the height and heading of the climbs, drops and jumps inside a cell. Not tried in the game yet.
