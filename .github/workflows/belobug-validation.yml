@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       source_sha:
-        description: Full 40-character commit SHA in HelaFaye/Belobug-HUD-Audit-Handoff
+        description: Full 40-character commit SHA in HelaFaye/Belobug-VIctory
         required: true
         type: string
       bundle_tag:
@@ -29,7 +29,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BELOBUG_REPOSITORY: HelaFaye/Belobug-HUD-Audit-Handoff
+  BELOBUG_REPOSITORY: HelaFaye/Belobug-VIctory
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -85,7 +85,7 @@ jobs:
       - name: Check out the exact private Belobug commit
         uses: actions/checkout@v4
         with:
-          repository: HelaFaye/Belobug-HUD-Audit-Handoff
+          repository: HelaFaye/Belobug-VIctory
           ref: ${{ needs.preflight.outputs.source_sha }}
           token: ${{ secrets.BELOBUG_READ_TOKEN }}
           path: belobug
@@ -110,7 +110,7 @@ jobs:
       - name: Check out the exact private Belobug commit
         uses: actions/checkout@v4
         with:
-          repository: HelaFaye/Belobug-HUD-Audit-Handoff
+          repository: HelaFaye/Belobug-VIctory
           ref: ${{ needs.preflight.outputs.source_sha }}
           token: ${{ secrets.BELOBUG_READ_TOKEN }}
           path: belobug
@@ -159,7 +159,7 @@ jobs:
       - name: Check out the exact private Belobug commit
         uses: actions/checkout@v4
         with:
-          repository: HelaFaye/Belobug-HUD-Audit-Handoff
+          repository: HelaFaye/Belobug-VIctory
           ref: ${{ needs.preflight.outputs.source_sha }}
           token: ${{ secrets.BELOBUG_READ_TOKEN }}
           path: belobug
@@ -189,7 +189,7 @@ jobs:
       - name: Check out the exact private Belobug commit
         uses: actions/checkout@v4
         with:
-          repository: HelaFaye/Belobug-HUD-Audit-Handoff
+          repository: HelaFaye/Belobug-VIctory
           ref: ${{ needs.preflight.outputs.source_sha }}
           token: ${{ secrets.BELOBUG_READ_TOKEN }}
           path: belobug
@@ -211,7 +211,7 @@ jobs:
       - name: Check out the exact private Belobug commit
         uses: actions/checkout@v4
         with:
-          repository: HelaFaye/Belobug-HUD-Audit-Handoff
+          repository: HelaFaye/Belobug-VIctory
           ref: ${{ needs.preflight.outputs.source_sha }}
           token: ${{ secrets.BELOBUG_READ_TOKEN }}
           path: belobug
