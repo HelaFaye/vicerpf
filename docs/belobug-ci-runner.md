@@ -78,9 +78,10 @@ its small sanitized report and hardware record are placed in the run summary.
 
 ## Upstream moderation workflow boundary
 
-The upstream v0.19.0 snapshot included
-`.github/workflows/malware-guard.yml`. This fork intentionally omits it from
-the sync until its behavior can be independently pinned and reviewed.
+The upstream v0.19.0 snapshot included its
+[malware-guard Actions workflow](https://github.com/0x000NULL/vicerpf/blob/d7a513201dffb42936201e0b7abfaf3c6a4d1caf/.github/workflows/malware-guard.yml).
+This fork intentionally omits that workflow from the sync until its behavior
+can be independently pinned and reviewed.
 
 The imported workflow called
 `0x000NULL/vicehook/.github/workflows/malware-guard.yml@main` with
