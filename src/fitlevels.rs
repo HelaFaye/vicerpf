@@ -171,6 +171,7 @@ impl Placed {
             tangent: [1.0, 0.0, 0.0, 1.0],
             uv: [Some(c.uv.map(f64::from)), None, None, None],
             colours: [None; 2],
+            like: None,
             bone: None,
         };
         let vertices: Vec<_> = self.model.iter().flatten().map(vertex).collect();

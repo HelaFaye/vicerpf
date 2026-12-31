@@ -294,7 +294,7 @@ fn call(ctx: &Ctx, dir: &Path, out_dir: Option<&Path>, name: &str, args: &Value)
         "pack" => {
             let (src, dest) = (writable(out_dir, arg("mod")?)?, target(dir, out_dir, arg("dest")?)?);
             let (warnings, written) = crate::modpack::pack_report(ctx, dir, &src, &dest, false)?;
-            Ok(json!({ "written": written, "to": dest, "warnings": warnings }).to_string())
+            Ok(json!({ "written": written, "to": crate::shown(&dest), "warnings": warnings }).to_string())
         }
         "patch" => {
             let file = writable(out_dir, arg("file")?)?;

@@ -171,12 +171,18 @@ pub struct Report {
     table: Option<Vec<u8>>,
     /// an archive was rebuilt, not written in place (a nested one too): its signature no longer holds
     rebuilt: bool,
+    /// the manifest of the mod that was checked, when it could be read
+    about: Option<serde_json::Value>,
     /// the mod folders that the files come from (`folders`): a mod's whole file for an entry goes before its own edits of it
     folders: Vec<PathBuf>,
-    /// entries that no mod file gives, for the next archive `rebuild` writes (the copy of the car lists, `COPY`)
+    /// entries that no mod file gives, for the next archive `rebuild` writes (the copies `Small` tells of)
     add: Vec<(String, write::Change)>,
-    /// the next archive `rebuild` writes is `CHANGES`, and its change set is to name the copy
-    point: bool,
+    /// the next archive `rebuild` writes is `CHANGES`, and its lists are to name these copies
+    point: Small,
+    /// what the entries of `add` are copies of
+    copies: Small,
+    /// every file an install would write, or why that can't be told (`mods::writes`). None: nobody asked
+    pub writes: Option<Result<Vec<crate::mods::writes::Written>, String>>,
 }
 
 /// The folders that `files` (path in the mod, file) are in, each once.
@@ -248,7 +254,8 @@ fn taken(pf: &'static Platform, d: &[u8], name: &str, virt: u64) -> String {
         _ if crate::menu::is_menu(d) => format!("{name}.swf"),
         _ if name.ends_with(&pf.ext("td")) && virt > 0 => format!("{name}/<texture>.png or .dds"),
         _ if name.ends_with(&pf.ext("ft")) && virt > 0 => format!("{name}.glb or .json"),
-        _ if ["dr", "dd", "cd", "ad"].iter().any(|x| name.ends_with(&pf.ext(x))) && virt > 0 => format!("{name}.glb"),
+        _ if name.ends_with(&pf.ext("cd")) && virt > 0 => format!("{name}.glb, or {name}/new_<clip>.glb to add a clip"),
+        _ if ["dr", "dd", "ad"].iter().any(|x| name.ends_with(&pf.ext(x))) && virt > 0 => format!("{name}.glb"),
         _ if d.starts_with(b"ADAT") => format!("{name}.opus or .wav, or {name}/<NNN_hash>.opus or .wav for one of its sounds"),
         _ => "no converted form: a whole file of its own kind replaces it".into(),
     }
@@ -588,11 +595,27 @@ fn bank_table(ctx: &Ctx, a: &Archive) -> Result<Option<Vec<u8>>> {
     inner.entries.iter().find(|e| e.name == crate::awc::BANK_TABLE).map(|t| inner.read(&ctx.exe, t)).transpose()
 }
 
+/// How many changes were made, and the archives they are in.
+type Inside = (usize, Vec<(String, write::Change)>);
+
+/// The archives in `a` that files go into (by entry), made again with them. Without `write` they are only checked.
+fn inside(ctx: &Ctx, a: &Archive, nested: &BTreeMap<usize, Vec<(Vec<String>, PathBuf)>>, write: bool, r: &mut Report) -> Result<Inside> {
+    let (mut n, mut changes) = (0, Vec::new());
+    for (&i, files) in nested {
+        let e = &a.entries[i];
+        let inner = a.nested(&ctx.exe, e, &ctx.name(e))?;
+        let mut bytes = Vec::new();
+        n += rebuild(ctx, &inner, files.clone(), write.then_some(&mut bytes as &mut dyn std::io::Write), r)?;
+        changes.push((format!("{}/{}", a.label, ctx.name(e)), write::Change { virt: None, name: e.name, hash32: e.hash32, ty: e.ty, bytes, raw: true }));
+    }
+    Ok((n, changes))
+}
+
 /// `a` with `files` (paths relative to it, in the order the mods load) put in, into `out` (none: only
 /// checked). A raw file and converted edits of one entry follow that order: edits after the raw file are
 /// applied to it, a raw file after edits replaces them. In one mod the raw file goes first, whatever the names are.
 fn rebuild(ctx: &Ctx, a: &Archive, files: Vec<(Vec<String>, PathBuf)>, out: Option<&mut dyn std::io::Write>, r: &mut Report) -> Result<usize> {
-    let ours = r.add.first().map(|c| (c.1.name, c.1.ty));
+    let ours: Vec<_> = r.add.iter().map(|c| (c.0.clone(), (c.1.name, c.1.ty))).collect();
     let point = std::mem::take(&mut r.point);
     // each file names an entry of `a` (the longest run of its parts that does), or one inside a nested archive
     let mut changes: Vec<(String, write::Change)> = std::mem::take(&mut r.add);
@@ -730,54 +753,77 @@ fn rebuild(ctx: &Ctx, a: &Archive, files: Vec<(Vec<String>, PathBuf)>, out: Opti
     // the entries the mod has something for, and the ones among them that are a model with another shape
     let given: BTreeSet<usize> = converted.keys().chain(raws.keys()).copied().chain((0..a.entries.len()).filter(|&i| edits.delete.iter().any(|d| d.0 == a.entries[i].name && d.1.is_none_or(|t| Some(t) == a.entries[i].ty)))).collect();
     let mut models: Vec<(usize, String)> = raws.iter().map(|(&i, (path, ..))| (i, path.rsplit('/').next().unwrap_or_default().to_string())).collect();
-    for (i, files) in converted {
-        let e = &a.entries[i];
-        let name = ctx.name(e);
-        let base = match raws.remove(&i) {
-            Some((path, _, Some(_))) => {
-                r.errors.push(format!("{path}: a resource file (RSC8 or VRES) with converted files for the same entry: give one or the other"));
-                continue;
-            }
-            Some((_, bytes, None)) => bytes,
-            None => a.read(&ctx.exe, e)?,
-        };
-        let virt = match virt_of(e, base.len()) {
-            Ok(v) => v,
-            Err(err) => {
-                r.errors.push(format!("{}/{name}: {err:#}", a.label));
-                continue;
-            }
-        };
-        // a bank the game loads whole keeps its size: its sounds are made to fit the ones they replace. One that still
-        // changes is refused with the others, once this archive's level is done
-        let pack = a.label.rsplit('/').next().unwrap_or_default();
-        let keep = base.starts_with(b"ADAT") && r.table.as_ref().is_some_and(|t| crate::awc::listed(t, crate::awc::bank_hash(pack, &name), e.size as usize) > 0);
-        match unconvert::entry_sized(&ctx.plugins, ctx.exe.platform, &base, &name, virt, &files, keep) {
-            // what is written must read as what it is (verify --deep's reading)
-            Ok(bytes) => {
-                if let Some((_, f)) = files.iter().find(|f| f.0.eq_ignore_ascii_case(".glb")).filter(|_| bytes != base && models.iter().all(|m| m.0 != i)) {
-                    // without a name list the entry is its hash, and the mod's file has the name
-                    let own = f.file_stem().map(|s| s.to_string_lossy().into_owned()).filter(|_| ctx.names.get(e.name).is_none());
-                    models.push((i, own.unwrap_or_else(|| name.clone())));
+    // plugins run one at a time: each works in its own folder, where two at once could write the same file
+    let alone = nested.is_empty() || converted.is_empty() || !ctx.plugins.is_empty();
+    let unconverted = || -> Result<()> {
+        for (i, files) in converted {
+            let e = &a.entries[i];
+            let name = ctx.name(e);
+            let base = match raws.remove(&i) {
+                Some((path, _, Some(_))) => {
+                    r.errors.push(format!("{path}: a resource file (RSC8 or VRES) with converted files for the same entry: give one or the other"));
+                    continue;
                 }
-                // a sound added to a pack, as an added texture: a misspelt name adds one too
-                if base.starts_with(b"ADAT") {
-                    for (m, _) in files.iter().filter(|f| f.0.starts_with("new_")) {
-                        let stem = m.rsplit_once('.').map_or(m.as_str(), |x| x.0);
-                        r.warnings.push(format!("{}/{name}/{m}: adds sound {:08x}; the game plays it only where its sound metadata names it (`banks` in the JSON of a Sounds file)", a.label, crate::awc::stream_hash(&stem["new_".len()..])));
+                Some((_, bytes, None)) => bytes,
+                None => a.read(&ctx.exe, e)?,
+            };
+            let virt = match virt_of(e, base.len()) {
+                Ok(v) => v,
+                Err(err) => {
+                    r.errors.push(format!("{}/{name}: {err:#}", a.label));
+                    continue;
+                }
+            };
+            // a bank the game loads whole keeps its size: its sounds are made to fit the ones they replace. One that still
+            // changes is refused with the others, once this archive's level is done
+            let pack = a.label.rsplit('/').next().unwrap_or_default();
+            let keep = base.starts_with(b"ADAT") && r.table.as_ref().is_some_and(|t| crate::awc::listed(t, crate::awc::bank_hash(pack, &name), e.size as usize) > 0);
+            match unconvert::entry_sized(&ctx.plugins, ctx.exe.platform, &base, &name, virt, &files, keep) {
+                // what is written must read as what it is (verify --deep's reading)
+                Ok(bytes) => {
+                    if let Some((_, f)) = files.iter().find(|f| f.0.eq_ignore_ascii_case(".glb")).filter(|_| bytes != base && models.iter().all(|m| m.0 != i)) {
+                        // without a name list the entry is its hash, and the mod's file has the name
+                        let own = f.file_stem().map(|s| s.to_string_lossy().into_owned()).filter(|_| ctx.names.get(e.name).is_none());
+                        models.push((i, own.unwrap_or_else(|| name.clone())));
+                    }
+                    // a sound added to a pack, as an added texture: a misspelt name adds one too
+                    if base.starts_with(b"ADAT") {
+                        for (m, _) in files.iter().filter(|f| f.0.starts_with("new_")) {
+                            let stem = m.rsplit_once('.').map_or(m.as_str(), |x| x.0);
+                            r.warnings.push(format!("{}/{name}/{m}: adds sound {:08x}; the game plays it only where its sound metadata names it (`banks` in the JSON of a Sounds file)", a.label, crate::awc::stream_hash(&stem["new_".len()..])));
+                        }
+                    }
+                    // a converted form keeps the physical block and may grow the virtual one (items added to a PSO resource's arrays)
+                    let virt = (e.virt > 0).then(|| (bytes.len() as u64).saturating_sub(e.size - e.virt));
+                    match unreadable(ctx.exe.platform, &bytes, &name, virt.unwrap_or(0)) {
+                        Some(p) => r.errors.push(format!("{}/{name}: as written, {p}", a.label)),
+                        None => changes.push((format!("{}/{name}", a.label), write::Change { virt, name: e.name, hash32: e.hash32, ty: e.ty, bytes, raw: r.stored })),
                     }
                 }
-                // a converted form keeps the physical block and may grow the virtual one (items added to a PSO resource's arrays)
-                let virt = (e.virt > 0).then(|| (bytes.len() as u64).saturating_sub(e.size - e.virt));
-                match unreadable(ctx.exe.platform, &bytes, &name, virt.unwrap_or(0)) {
-                    Some(p) => r.errors.push(format!("{}/{name}: as written, {p}", a.label)),
-                    None => changes.push((format!("{}/{name}", a.label), write::Change { virt, name: e.name, hash32: e.hash32, ty: e.ty, bytes, raw: r.stored })),
-                }
+                Err(err) if format!("{err:#}").contains("not a converted form") => r.errors.push(format!("{}/{err:#}; {name} takes {}", a.label, taken(ctx.exe.platform, &base, &name, virt))),
+                Err(err) => r.errors.push(format!("{}/{name}: {err:#}", a.label)),
             }
-            Err(err) if format!("{err:#}").contains("not a converted form") => r.errors.push(format!("{}/{err:#}; {name} takes {}", a.label, taken(ctx.exe.platform, &base, &name, virt))),
-            Err(err) => r.errors.push(format!("{}/{name}: {err:#}", a.label)),
         }
-    }
+        Ok(())
+    };
+    // the archives inside are made meanwhile, with a report of their own. That is what making them in their turn, further
+    // down, gives too, when nothing is wrong and no sound bank changed before it. If not, `ahead` is dropped there
+    let ahead = if alone {
+        unconverted()?;
+        None
+    } else {
+        let mut own = Report { stored: r.stored, folders: r.folders.clone(), copies: r.copies.clone(), ..Report::default() };
+        let (table, write, nested) = (r.table.clone(), out.is_some(), &nested);
+        std::thread::scope(|s| {
+            let t = s.spawn(move || {
+                own.table = bank_table(ctx, a).ok().flatten().or(table);
+                (inside(ctx, a, nested, write, &mut own), own)
+            });
+            let done = unconverted();
+            let ahead = t.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+            done.map(|()| Some(ahead))
+        })?
+    };
     for (i, (path, bytes, given)) in raws {
         let e = &a.entries[i];
         // the nested rebuild below is built from the game's archive and would win over this file whatever the mod order
@@ -788,11 +834,16 @@ fn rebuild(ctx: &Ctx, a: &Archive, files: Vec<(Vec<String>, PathBuf)>, out: Opti
         changes.push((path, write::Change { virt: given, name: e.name, hash32: e.hash32, ty: e.ty, bytes, raw: e.ty == Some(0) || r.stored }));
     }
     r.warnings.extend(other_level_files(ctx, a, &models, |i| given.contains(&i)));
-    if point {
+    if point.cars {
         point_at_copy(ctx, a, &mut changes, &edits, r.stored)?;
     }
-    // (a mod can have a file of the copy's name itself)
-    ensure!(ours.is_none_or(|k| changes.iter().filter(|c| (c.1.name, c.1.ty) == k).count() == 1), NoLine);
+    if !point.levels.is_empty() {
+        point_at_levels(ctx, a, &mut changes, &edits, r.stored, &point.levels)?;
+    }
+    // (a mod can have a file of a copy's name itself)
+    if let Some((path, _)) = ours.iter().find(|(_, k)| changes.iter().filter(|c| (c.1.name, c.1.ty) == *k).count() != 1) {
+        bail!(NoLine(r.copies.of(path)));
+    }
     // a sound bank whose size changes: checked against the bank table once its archive's level is done
     let pack = a.label.rsplit('/').next().unwrap_or_default();
     for (path, c) in &changes {
@@ -806,13 +857,21 @@ fn rebuild(ctx: &Ctx, a: &Archive, files: Vec<(Vec<String>, PathBuf)>, out: Opti
     if !nested.is_empty() {
         r.table = bank_table(ctx, a).ok().flatten().or(r.table.take());
     }
-    for (i, files) in nested {
-        let e = &a.entries[i];
-        let inner = a.nested(&ctx.exe, e, &ctx.name(e))?;
-        let mut bytes = Vec::new();
-        n += rebuild(ctx, &inner, files, out.is_some().then_some(&mut bytes as &mut dyn std::io::Write), r)?;
-        changes.push((format!("{}/{}", a.label, ctx.name(e)), write::Change { virt: None, name: e.name, hash32: e.hash32, ty: e.ty, bytes, raw: true }));
-    }
+    let made = match ahead.filter(|_| r.errors.is_empty() && r.banks.is_empty()) {
+        Some((made, own)) => {
+            r.errors = own.errors;
+            r.banks = own.banks;
+            r.warnings.extend(own.warnings);
+            r.notes.extend(own.notes);
+            r.in_place.extend(own.in_place);
+            r.rebuilt |= own.rebuilt;
+            made
+        }
+        None => inside(ctx, a, &nested, out.is_some(), r),
+    };
+    let (inner, more) = made?;
+    n += inner;
+    changes.extend(more);
     r.table = outer;
     // a bank the game loads whole keeps its size (awc::listed): refused here, before this archive is written
     // (the table of an archive around this one too: a loose build has only this one)
@@ -1269,6 +1328,8 @@ fn print_warnings(r: &Report) {
         eprintln!("warning: {w}");
     }
     for n in &r.notes {
+        #[cfg(test)]
+        crate::mods::tests::said(n);
         eprintln!("note: {n}");
     }
 }
@@ -1289,7 +1350,7 @@ pub fn pack_files_with(ctx: &Ctx, game: &Path, files: Vec<(String, PathBuf)>, ou
 
 /// `pack_files_with`; `real` as in `build_from`.
 fn pack_files_from(ctx: &Ctx, game: &Path, files: Vec<(String, PathBuf)>, out: &Path, stored: bool, real: Option<&Path>) -> Result<Vec<String>> {
-    let built = build_from(ctx, game, files, out, stored, Dest::Given(out), false, real)?;
+    let built = build_from(ctx, game, files, out, stored, Dest::Given(out), &Small::default(), real)?;
     // (held until the old archives are gone)
     let _lock = match pack_lock(out).and_then(|l| bring_back(&built).map(|()| l)) {
         Ok(l) => l,
@@ -1526,15 +1587,88 @@ pub const CHANGES: &str = "common.rpf";
 pub const COPY: &str = "vicerpf/addon/vehicle_metadata.rpf";
 pub const CHANGE_SET: &str = "changesets/ccs_core_vehicle.meta";
 
-/// The car lists can't go into a copy: the change set does not name them exactly once, or something the copy needs is not
-/// as in the game. They go into `packs.rpf` then.
+/// The game's biggest archive. It is a folder of whole archives, and the lists in `CHANGES` name nearly every one of them.
+pub const LEVELS: &str = "levels.rpf";
+/// The folder of the copies in `SCRIPT`.
+const COPIES: &str = "vicerpf/addon/";
+
+/// What goes in the small way: the mods' files are in copies of the game's own archives in `SCRIPT`, `CHANGES` names
+/// those, and the archive they come from stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Small {
+    /// the car lists (`newcar::METADATA`), as `COPY`
+    pub cars: bool,
+    /// archives in `LEVELS`: their paths in it, in lower case. Each one's copy is at `copy_path`
+    pub levels: BTreeSet<String>,
+}
+
+impl Small {
+    pub fn any(&self) -> bool {
+        self.cars || !self.levels.is_empty()
+    }
+
+    /// Whether `other` has all of it.
+    pub fn within(&self, other: &Small) -> bool {
+        (!self.cars || other.cars) && self.levels.is_subset(&other.levels)
+    }
+
+    /// Takes out what `no` has; whether that was anything.
+    pub fn take_out(&mut self, no: &Small) -> bool {
+        let before = self.clone();
+        self.cars &= !no.cars;
+        self.levels.retain(|x| !no.levels.contains(x));
+        *self != before
+    }
+
+    /// What a `CHANGES` names that an earlier change could not remove: any copy, and one that no new `SCRIPT` has.
+    pub fn unknown() -> Small {
+        Small { cars: true, levels: BTreeSet::from(["?".to_string()]) }
+    }
+
+    /// The part of it whose copy has the path `path` in the game.
+    fn of(&self, path: &str) -> Small {
+        let is = |copy: &str| path.strip_prefix(SCRIPT).and_then(|p| p.strip_prefix('/')) == Some(copy);
+        Small { cars: self.cars && is(COPY), levels: self.levels.iter().filter(|x| is(&copy_path(x))).cloned().collect() }
+    }
+}
+
+/// Where the copy of the archive `x` of `LEVELS` goes in `SCRIPT`.
+pub fn copy_path(x: &str) -> String {
+    format!("{COPIES}{}", x.rsplit('/').next().unwrap_or(x))
+}
+
+/// The archive in `LEVELS` that a file with the path `parts` in it goes into: how many of the parts name it, and its path
+/// in lower case. None for a file that is in no archive there, or replaces one.
+fn level_in<S: AsRef<str>>(parts: &[S]) -> Option<(usize, String)> {
+    let n = 1 + parts.iter().position(|p| p.as_ref().to_ascii_lowercase().ends_with(".rpf"))?;
+    let path = parts[..n].iter().map(|p| p.as_ref().to_ascii_lowercase()).collect::<Vec<_>>().join("/");
+    (n < parts.len()).then_some((n, path))
+}
+
+/// `level_in` of the mod file `f`.
+pub fn level_of(f: &str) -> Option<String> {
+    let parts: Vec<&str> = f.split('/').collect();
+    Some(level_in(parts.split_first().filter(|p| p.0.eq_ignore_ascii_case(LEVELS))?.1)?.1)
+}
+
+/// These can't go into copies: `CHANGES` does not name each of them exactly once, or something a copy needs is not as in
+/// the game. They go into the archive they are in then.
 #[derive(Debug)]
-pub struct NoLine;
+pub struct NoLine(pub Small);
 
 impl std::fmt::Display for NoLine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{CHANGES}/{CHANGE_SET} does not name {} exactly once, or a mod has a file where its copy goes", crate::newcar::METADATA)
+        if self.0.cars {
+            return write!(f, "{CHANGES}/{CHANGE_SET} does not name {} exactly once, or a mod has a file where its copy goes", crate::newcar::METADATA);
+        }
+        let x = self.0.levels.iter().map(|x| format!("{LEVELS}/{x}")).collect::<Vec<_>>().join(", ");
+        write!(f, "{CHANGES} does not name {x} exactly once, or a mod has a file where the copy goes")
     }
+}
+
+/// The error of the car lists.
+fn no_cars() -> NoLine {
+    NoLine(Small { cars: true, ..Small::default() })
 }
 
 impl std::error::Error for NoLine {}
@@ -1547,9 +1681,9 @@ fn car_lists() -> &'static str {
 /// Changes the one line of the change set in `a` (`CHANGES`) that names the game's car lists: it names their copy. The
 /// change set can be one a mod changed already (in `changes`).
 fn point_at_copy(ctx: &Ctx, a: &Archive, changes: &mut Vec<(String, write::Change)>, edits: &write::Edits, stored: bool) -> Result<()> {
-    let e = a.entries.iter().find(|e| ctx.names_entry(CHANGE_SET, e)).ok_or(NoLine)?;
+    let e = a.entries.iter().find(|e| ctx.names_entry(CHANGE_SET, e)).ok_or_else(no_cars)?;
     let key = (e.name, e.ty);
-    ensure!(!edits.delete.contains(&key) && !edits.rename.iter().any(|r| r.0 == key), NoLine);
+    ensure!(!edits.delete.contains(&key) && !edits.rename.iter().any(|r| r.0 == key), no_cars());
     let given = changes.iter().position(|c| (c.1.name, c.1.ty) == key);
     let bytes = match given {
         Some(i) => std::mem::take(&mut changes[i].1.bytes),
@@ -1557,11 +1691,68 @@ fn point_at_copy(ctx: &Ctx, a: &Archive, changes: &mut Vec<(String, write::Chang
     };
     let (old, new) = (format!("$(target)/{}", car_lists()), format!("$(target)/{COPY}"));
     let at: Vec<usize> = bytes.windows(old.len()).enumerate().filter(|(_, w)| w.eq_ignore_ascii_case(old.as_bytes())).map(|(i, _)| i).collect();
-    let [at] = at[..] else { bail!(NoLine) };
+    let [at] = at[..] else { bail!(no_cars()) };
     let bytes = [&bytes[..at], new.as_bytes(), &bytes[at + old.len()..]].concat();
     match given {
         Some(i) => changes[i].1.bytes = bytes,
         None => changes.push((format!("{}/{}", a.label, ctx.name(e)), write::Change { virt: None, name: e.name, hash32: e.hash32, ty: e.ty, bytes, raw: e.ty == Some(0) || stored })),
+    }
+    Ok(())
+}
+
+/// Where `text` names one of `levels`: which one, at which byte, and whether as the game's lists do
+/// (`<Name>platform:/levels/...rpf</Name>`), so that another path can stand there.
+fn named_in<'a>(text: &[u8], levels: &'a BTreeSet<String>) -> Vec<(&'a str, usize, bool)> {
+    const FOLDER: &[u8] = b"levels";
+    let mut out = Vec::new();
+    for (i, w) in text.windows(FOLDER.len() + 1).enumerate() {
+        if !matches!(w[0], b'l' | b'L') || !matches!(w[FOLDER.len()], b'/' | b'\\') || !w[..FOLDER.len()].eq_ignore_ascii_case(FOLDER) {
+            continue;
+        }
+        let len = text[i..].iter().position(|c| !c.is_ascii_graphic() || b"<>\"'".contains(c)).unwrap_or(text.len() - i);
+        let path = &text[i..i + len];
+        let lower: String = path.iter().map(|&c| if c == b'\\' { '/' } else { c.to_ascii_lowercase() as char }).collect();
+        for (j, x) in lower.match_indices(".rpf") {
+            if let Some(x) = levels.get(&lower[..j + x.len()]) {
+                let plain = x.len() == len && !path.contains(&b'\\') && text.get(i + len) == Some(&b'<');
+                let after = |p: &str| i >= p.len() && text[i - p.len()..i].eq_ignore_ascii_case(p.as_bytes());
+                out.push((x.as_str(), i, plain && (after("platform:/") || after("$(target)/"))));
+            }
+        }
+    }
+    out
+}
+
+/// Whether `text`, a file of `CHANGES`, names an archive that `small` has a copy of: the name of the copy goes there.
+pub fn names_levels(text: &[u8], small: &Small) -> bool {
+    !small.levels.is_empty() && !named_in(text, &small.levels).is_empty()
+}
+
+/// Changes the line that names each of `levels`, in whichever list of `a` (`CHANGES`) it is: it names the copy. A list can
+/// be one a mod changed or added (in `changes`).
+fn point_at_levels(ctx: &Ctx, a: &Archive, changes: &mut Vec<(String, write::Change)>, edits: &write::Edits, stored: bool, levels: &BTreeSet<String>) -> Result<()> {
+    // (a list that is taken out or gets another name: what it names is then named nowhere, and goes the other way)
+    let given: BTreeSet<_> = changes.iter().map(|c| (c.1.name, c.1.ty)).chain(edits.delete.iter().copied()).chain(edits.rename.iter().map(|r| r.0)).collect();
+    for e in a.entries.iter().filter(|e| !given.contains(&(e.name, e.ty)) && !a.is_archive(e)) {
+        // (one that can't be read names nothing)
+        let Ok(bytes) = a.read(&ctx.exe, e) else { continue };
+        if !named_in(&bytes, levels).is_empty() {
+            changes.push((format!("{}/{}", a.label, ctx.name(e)), write::Change { virt: None, name: e.name, hash32: e.hash32, ty: e.ty, bytes, raw: e.ty == Some(0) || stored }));
+        }
+    }
+    let mut at: BTreeMap<&str, Vec<(usize, usize, bool)>> = levels.iter().map(|x| (x.as_str(), Vec::new())).collect();
+    for (n, c) in changes.iter().enumerate() {
+        for (x, i, plain) in named_in(&c.1.bytes, levels) {
+            at.get_mut(x).unwrap().push((n, i, plain));
+        }
+    }
+    let no: BTreeSet<String> = at.iter().filter(|(_, l)| !matches!(l[..], [(_, _, true)])).map(|(x, _)| x.to_string()).collect();
+    ensure!(no.is_empty(), NoLine(Small { cars: false, levels: no }));
+    let mut lines: Vec<(usize, usize, &str)> = at.into_iter().map(|(x, l)| (l[0].0, l[0].1, x)).collect();
+    // from the end, so the places before one stay as they are
+    lines.sort_by_key(|l| std::cmp::Reverse((l.0, l.1)));
+    for (n, i, x) in lines {
+        changes[n].1.bytes.splice(i..i + x.len(), copy_path(x).into_bytes());
     }
     Ok(())
 }
@@ -1579,77 +1770,191 @@ fn take_cars(plan: &mut Plan) -> Vec<(Vec<String>, PathBuf)> {
     cars.into_iter().map(|(parts, file)| (parts[inner.len()..].to_vec(), file)).collect()
 }
 
-/// The game's car lists with `files` in them, as the entry `COPY` of `SCRIPT`, and how many changes that is.
-fn car_copy(ctx: &Ctx, game: &Path, files: Vec<(Vec<String>, PathBuf)>, stored: bool, folders: &[PathBuf]) -> Result<(usize, (String, write::Change))> {
-    let packs = Archive::open(&ctx.exe, &game.join("packs.rpf"))?;
-    let e = packs.entries.iter().find(|e| ctx.names_entry(car_lists(), e) && packs.is_archive(e)).ok_or(NoLine)?;
-    let lists = packs.nested(&ctx.exe, e, &ctx.name(e))?;
+/// Takes the files that go into one of `levels` out of `plan`: by that archive, their paths in it.
+fn take_levels(plan: &mut Plan, levels: &BTreeSet<String>) -> BTreeMap<String, Vec<(Vec<String>, PathBuf)>> {
+    let mut out: BTreeMap<String, Vec<_>> = BTreeMap::new();
+    let Some(all) = plan.get_mut(LEVELS) else { return out };
+    for (parts, file) in std::mem::take(&mut all.2) {
+        match level_in(&parts).filter(|(_, x)| levels.contains(x)) {
+            Some((n, x)) => out.entry(x).or_default().push((parts[n..].to_vec(), file)),
+            None => all.2.push((parts, file)),
+        }
+    }
+    if all.2.is_empty() {
+        plan.remove(LEVELS);
+    }
+    out
+}
+
+/// The archive `e` of `a` with `files` in it, as the entry `to` of `SCRIPT`, and how many changes that is.
+fn copy_with(ctx: &Ctx, a: &Archive, e: &rpf::Entry, files: Vec<(Vec<String>, PathBuf)>, to: &str, stored: bool, folders: &[PathBuf]) -> Result<(usize, (String, write::Change))> {
+    let inner = a.nested(&ctx.exe, e, &ctx.name(e))?;
     let mut r = Report { stored, folders: folders.to_vec(), ..Report::default() };
     let mut bytes = Vec::new();
-    let n = rebuild(ctx, &lists, files, Some(&mut bytes), &mut r);
+    let n = rebuild(ctx, &inner, files, Some(&mut bytes), &mut r);
+    // (a note would say that the game's archive is rebuilt: only this copy is, and `SCRIPT` around it has a note of its own)
+    r.notes.clear();
     print_warnings(&r);
     if n.is_ok() && !r.errors.is_empty() {
         bail!("{}", r.errors.join("\n"));
     }
-    let (name, ty, hash32) = added_name(ctx, COPY);
-    Ok((n?, (format!("{SCRIPT}/{COPY}"), write::Change { virt: None, name, hash32, ty: ty.or(e.ty), bytes, raw: true })))
+    Ok((n?, as_copy(ctx, e, to, bytes)))
+}
+
+/// The entry `to` of `SCRIPT`, a copy of the archive `e` that holds `bytes`.
+fn as_copy(ctx: &Ctx, e: &rpf::Entry, to: &str, bytes: Vec<u8>) -> (String, write::Change) {
+    let (name, ty, hash32) = added_name(ctx, to);
+    (format!("{SCRIPT}/{to}"), write::Change { virt: None, name, hash32, ty: ty.or(e.ty), bytes, raw: true })
+}
+
+/// The game's car lists with `files` in them, as the entry `COPY` of `SCRIPT`, and how many changes that is.
+fn car_copy(ctx: &Ctx, game: &Path, files: Vec<(Vec<String>, PathBuf)>, stored: bool, folders: &[PathBuf]) -> Result<(usize, (String, write::Change))> {
+    let (packs, i) = stock_cars(ctx, game)?;
+    copy_with(ctx, &packs, &packs.entries[i], files, COPY, stored, folders)
+}
+
+/// The game's car lists in its `packs.rpf`.
+fn stock_cars(ctx: &Ctx, game: &Path) -> Result<(Archive, usize)> {
+    let packs = Archive::open(&ctx.exe, &game.join("packs.rpf"))?;
+    let i = packs.entries.iter().position(|e| ctx.names_entry(car_lists(), e) && packs.is_archive(e)).ok_or_else(no_cars)?;
+    Ok((packs, i))
+}
+
+/// The archive `x` in the game's `LEVELS`, which is open as `stock`.
+fn level_entry<'a>(ctx: &Ctx, stock: Option<&'a Archive>, x: &str) -> Option<(&'a Archive, &'a rpf::Entry)> {
+    let a = stock?;
+    Some((a, a.entries.iter().find(|e| ctx.names_entry(x, e) && a.is_archive(e))?))
+}
+
+/// What a build writes, found out before it writes anything (`parts`).
+struct Parts {
+    /// the archives and stores, with the files that go right into each
+    plan: Plan,
+    /// what is left out, and why
+    left: Vec<String>,
+    /// the files that go into a copy of the car lists, and those that go into copies of archives in `LEVELS`
+    cars: Vec<(Vec<String>, PathBuf)>,
+    levels: BTreeMap<String, Vec<(Vec<String>, PathBuf)>>,
+    /// what those copies are of
+    copies: Small,
+    /// the game's `LEVELS`, when there is a copy from it
+    stock: Option<Archive>,
+}
+
+fn parts(ctx: &Ctx, game: &Path, files: Vec<(String, PathBuf)>, small: &Small) -> Result<Parts> {
+    let (mut plan, left) = plan(game, files);
+    ensure!(!plan.is_empty(), NOTHING);
+    let cars = if small.cars { take_cars(&mut plan) } else { Vec::new() };
+    let levels = take_levels(&mut plan, &small.levels);
+    let copies = Small { cars: !cars.is_empty(), levels: levels.keys().cloned().collect() };
+    if copies.any() {
+        for x in [CHANGES, SCRIPT] {
+            ensure!(game.join(x).is_file(), NoLine(copies.clone()));
+            plan.entry(x.to_string()).or_insert_with(|| (game.join(x), x.to_string(), Vec::new()));
+        }
+    }
+    let stock = if levels.is_empty() { None } else { Some(Archive::open(&ctx.exe, &game.join(LEVELS))?) };
+    // (before the long part, as the lines in `CHANGES`)
+    // (two of one name would be one copy)
+    let alone = |x: &str| copy_path(x) != COPY && levels.keys().filter(|y| copy_path(y) == copy_path(x)).count() == 1;
+    let no: BTreeSet<String> = levels.keys().filter(|x| level_entry(ctx, stock.as_ref(), x).is_none() || !alone(x)).cloned().collect();
+    ensure!(no.is_empty(), NoLine(Small { cars: false, levels: no }));
+    Ok(Parts { plan, left, cars, levels, copies, stock })
+}
+
+/// The archives and stores `build_as` writes for the same `files` and `small`, or the same `NoLine` error, and nothing is
+/// written. For copies it goes through the two archives they change as the build does, without the copies' contents.
+pub fn would_build(ctx: &Ctx, game: &Path, files: Vec<(String, PathBuf)>, small: &Small) -> Result<Vec<String>> {
+    let folders = folders(&files);
+    let Parts { plan, copies, levels, stock, .. } = parts(ctx, game, files, small)?;
+    for key in [CHANGES, SCRIPT].into_iter().filter(|_| copies.any()) {
+        let (archive, _, files) = &plan[key];
+        let mut r = Report { folders: folders.clone(), copies: copies.clone(), ..Report::default() };
+        if key == CHANGES {
+            r.point = copies.clone();
+        } else {
+            if copies.cars {
+                let (packs, i) = stock_cars(ctx, game)?;
+                r.add.push(as_copy(ctx, &packs.entries[i], COPY, Vec::new()));
+            }
+            r.add.extend(levels.keys().filter_map(|x| Some(as_copy(ctx, level_entry(ctx, stock.as_ref(), x)?.1, &copy_path(x), Vec::new()))));
+        }
+        // (what is wrong with the files themselves is for `check_own`)
+        rebuild(ctx, &Archive::open(&ctx.exe, archive)?, files.clone(), None, &mut r)?;
+    }
+    Ok(plan.into_values().map(|p| p.1).collect())
 }
 
 /// Every archive and store `files` go into, written beside its place under `out` and read back; on any
 /// error none of them is left, nor a folder made for them, and nothing in `out` has changed (`commit` puts them in place).
 /// `goes` says what `out` is (`make_folder`).
 pub fn build(ctx: &Ctx, game: &Path, files: Vec<(String, PathBuf)>, out: &Path, stored: bool, goes: Dest) -> Result<Vec<Built>> {
-    build_as(ctx, game, files, out, stored, goes, false)
+    build_as(ctx, game, files, out, stored, goes, &Small::default())
 }
 
-/// `build`; with `small` the files that go into the game's car lists go into a copy of them (`COPY`). A `NoLine` error
-/// says that this can't be done, and then nothing was written.
-pub fn build_as(ctx: &Ctx, game: &Path, files: Vec<(String, PathBuf)>, out: &Path, stored: bool, goes: Dest, small: bool) -> Result<Vec<Built>> {
+/// `build`; the files that go into what `small` has go into copies of that. A `NoLine` error says for which of it that
+/// can't be done, and then nothing was written.
+pub fn build_as(ctx: &Ctx, game: &Path, files: Vec<(String, PathBuf)>, out: &Path, stored: bool, goes: Dest, small: &Small) -> Result<Vec<Built>> {
     build_from(ctx, game, files, out, stored, goes, small, None)
+}
+
+/// Waits for the archive that is on its way to the disk, if one is.
+fn settled(last: &mut Option<std::thread::ScopedJoinHandle<Result<()>>>) -> Result<()> {
+    last.take().map_or(Ok(()), |t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
 }
 
 /// `build_as`; `real` is the game folder when `game` stands in for it with nested archives taken out (`loose_from`): the
 /// audio bank table is in the archive around them, so it's read from there.
 #[allow(clippy::too_many_arguments)]
-fn build_from(ctx: &Ctx, game: &Path, files: Vec<(String, PathBuf)>, out: &Path, stored: bool, goes: Dest, small: bool, real: Option<&Path>) -> Result<Vec<Built>> {
+fn build_from(ctx: &Ctx, game: &Path, files: Vec<(String, PathBuf)>, out: &Path, stored: bool, goes: Dest, small: &Small, real: Option<&Path>) -> Result<Vec<Built>> {
     let folders = folders(&files);
-    let (mut plan, left) = plan(game, files);
-    ensure!(!plan.is_empty(), NOTHING);
-    let mut cars = if small { take_cars(&mut plan) } else { Vec::new() };
-    let with_cars = !cars.is_empty();
-    if with_cars {
-        for x in [CHANGES, SCRIPT] {
-            ensure!(game.join(x).is_file(), NoLine);
-            plan.entry(x.to_string()).or_insert_with(|| (game.join(x), x.to_string(), Vec::new()));
-        }
-    }
+    let Parts { mut plan, left, mut cars, mut levels, copies, stock } = parts(ctx, game, files, small)?;
+    let in_stock = |x: &str| level_entry(ctx, stock.as_ref(), x);
     print_warnings(&Report { warnings: left, ..Report::default() });
     let mut built: Vec<Built> = Vec::new();
     let mut made: Vec<PathBuf> = Vec::new();
-    let r = (|| -> Result<()> {
-        // (by name: the change set comes before the copy, so one that does not name the lists is found before the long part)
-        for (key, (archive, rel, files)) in plan {
+    // what a disk takes to have an archive for good is time the next one is made in: each is read back on its own thread
+    let r = std::thread::scope(|s| -> Result<()> {
+        // (`CHANGES` first, so a line that is not there is found before the long part)
+        let parts = plan.len();
+        let first = plan.remove_entry(CHANGES);
+        let mut last: Option<std::thread::ScopedJoinHandle<Result<()>>> = None;
+        let mut one = |part: usize, key: String, archive: PathBuf, rel: String, files: Vec<(Vec<String>, PathBuf)>| -> Result<Option<(std::fs::File, PathBuf)>> {
             let dest = out.join(&rel);
             make_folder(&dest, game, &rel, goes, &mut made)?;
-            let mut r = Report { stored, folders: folders.clone(), point: with_cars && key == CHANGES, ..Report::default() };
+            let mut r = Report { stored, folders: folders.clone(), copies: copies.clone(), ..Report::default() };
+            if key == CHANGES {
+                r.point = copies.clone();
+            }
             let n = files.len();
             let tmp = crate::mods::partial(&dest);
             built.push(Built { rel: rel.clone(), tmp: tmp.clone(), dest, files: n, signed: false });
             if is_store(&rel) {
                 store(&archive, &rel, files, Some(&tmp), &mut r)?;
-                continue;
+                return Ok(None);
             }
             let a = Archive::open(&ctx.exe, &archive)?;
             if let Some((real, k)) = real.zip(rel.to_ascii_lowercase().find(".rpf/")) {
                 r.table = bank_table(ctx, &Archive::open(&ctx.exe, &real.join(&rel[..k + 4]))?)?;
             }
             let mut more = 0;
-            if with_cars && key == SCRIPT {
-                let (n, copy) = car_copy(ctx, game, std::mem::take(&mut cars), stored, &folders)?;
-                r.add = vec![copy];
-                more = n.saturating_sub(1);
+            if key == SCRIPT {
+                let mut all = Vec::new();
+                if copies.cars {
+                    all.push(car_copy(ctx, game, std::mem::take(&mut cars), stored, &folders)?);
+                }
+                for (x, files) in std::mem::take(&mut levels) {
+                    let (a, e) = in_stock(&x).unwrap();
+                    all.push(copy_with(ctx, a, e, files, &copy_path(&x), stored, &folders)?);
+                }
+                for (n, copy) in all {
+                    r.add.push(copy);
+                    more += n.saturating_sub(1);
+                }
             }
-            let mut f = std::io::BufWriter::new(crate::mods::new_file(&tmp).with_context(|| format!("creating {}", tmp.display()))?);
+            let to = crate::mods::new_file(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+            let size = std::fs::metadata(&archive).map_or(0, |m| m.len());
+            let mut f = std::io::BufWriter::new(crate::said::Progress::new(to, &rel, (part + 1, parts), size));
             let n = rebuild(ctx, &a, files, Some(&mut f), &mut r);
             print_warnings(&r);
             if n.is_ok() && !r.errors.is_empty() {
@@ -1660,12 +1965,26 @@ fn build_from(ctx: &Ctx, game: &Path, files: Vec<(String, PathBuf)>, out: &Path,
             built.last_mut().unwrap().signed = r.in_place.contains(&a.label) && !r.rebuilt;
             #[cfg(test)]
             tests::archive_written();
-            f.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-            // as it is on disk: a map of an earlier file of this path would be read otherwise
-            open_unmapped(ctx, &tmp).context("reading back the archive written")?;
+            Ok(Some((f.into_inner().map_err(|e| e.into_error())?.to, tmp)))
+        };
+        for (part, (key, (archive, rel, files))) in first.into_iter().chain(plan).enumerate() {
+            let new = one(part, key, archive, rel, files);
+            // the one before it is told of first, and at most one is on its way to the disk
+            settled(&mut last)?;
+            if let Some((f, tmp)) = new? {
+                last = Some(s.spawn(move || {
+                    f.sync_all()?;
+                    drop(f);
+                    // as it is on disk: a map of an earlier file of this path would be read otherwise
+                    open_unmapped(ctx, &tmp).context("reading back the archive written").map(drop)
+                }));
+            }
         }
+        settled(&mut last)?;
+        // they are put in place by name
+        built.sort_by_key(|b| b.rel.to_ascii_lowercase());
         Ok(())
-    })();
+    });
     if let Err(e) = r {
         drop_built(&built);
         for d in made.iter().rev() {
@@ -1898,9 +2217,9 @@ fn commit_as(ctx: &Ctx, mut built: Vec<Built>, by: By) -> Result<Vec<String>> {
         done.push((&b.dest, had));
         if crate::quiet() {
         } else if ctx.json {
-            println!("{}", serde_json::json!({ (if is_store(&b.rel) { "store" } else { "archive" }): b.rel, "written": b.dest, "files": b.files, "signed": b.signed }));
+            crate::said::line(serde_json::json!({ (if is_store(&b.rel) { "store" } else { "archive" }): b.rel, "written": b.dest.display().to_string(), "files": b.files, "signed": b.signed }));
         } else {
-            println!("{}: {} files -> {}{}", b.rel, b.files, b.dest.components().collect::<PathBuf>().display(), if b.signed { " (in place: its signature still holds)" } else { "" });
+            crate::said::line(format!("{}: {} files -> {}{}", b.rel, b.files, b.dest.components().collect::<PathBuf>().display(), if b.signed { " (in place: its signature still holds)" } else { "" }));
         }
         written.push(b.rel.clone());
     }
@@ -1953,10 +2272,18 @@ pub fn check(ctx: &Ctx, game: &Path, src: &Path, mods: Option<&Path>) -> Result<
 }
 
 /// `check`, with what it prints on stdout written to `out`: whether there are no errors.
-fn check_to(ctx: &Ctx, game: &Path, src: &Path, mods: Option<&Path>, out: &mut dyn std::io::Write) -> Result<bool> {
+pub(crate) fn check_to(ctx: &Ctx, game: &Path, src: &Path, mods: Option<&Path>, out: &mut dyn std::io::Write) -> Result<bool> {
     let (n, r) = check_report(ctx, game, src, mods)?;
     if ctx.json {
-        writeln!(out, "{}", serde_json::json!({ "files": n, "errors": r.errors, "warnings": r.warnings }))?;
+        let said = |k: &str| r.about.as_ref().and_then(|m| m[k].as_str()).filter(|t| !t.is_empty());
+        let writes = match &r.writes {
+            _ if !r.errors.is_empty() => Err("the mod has errors, so nothing would be installed"),
+            _ if mods.is_none() => Err("this depends on the mods that are installed: give the mods folder with --mods"),
+            Some(Ok(w)) => Ok(w.iter().map(crate::mods::writes::Written::json).collect::<Vec<_>>()),
+            Some(Err(why)) => Err(why.as_str()),
+            None => Err("it was not looked at"),
+        };
+        writeln!(out, "{}", serde_json::json!({ "name": said("name"), "version": said("version"), "author": said("author"), "files": n, "errors": r.errors, "warnings": r.warnings, "writes": writes.as_ref().ok(), "writes_unknown": writes.as_ref().err() }))?;
     } else {
         print_warnings(&r);
         for e in &r.errors {
@@ -1984,7 +2311,7 @@ fn check_as(ctx: &Ctx, game: &Path, src: &Path, name: Option<(&str, &str)>, mods
         let tmp = vicerpf_core::temp::folder("check-zip")?;
         let r = match crate::mods::unzip(src, &tmp) {
             // refused for what is in it. A file that is no zip has no mod to check
-            Err(e) if std::fs::File::open(src).is_ok_and(|z| zip::ZipArchive::new(z).is_ok()) => found(Err(e)),
+            Err(e) if std::fs::File::open(src).is_ok_and(|z| zip::ZipArchive::new(z).is_ok()) => found(Err(e), None),
             r => r.and_then(|_| {
                 let (dir, name, from) = crate::mods::package_in(&tmp, src)?;
                 check_as(ctx, game, &dir, Some((&name, from)), mods).map(clean)
@@ -2002,22 +2329,27 @@ fn check_as(ctx: &Ctx, game: &Path, src: &Path, name: Option<(&str, &str)>, mods
     if crate::foreign::kind(src).is_some() {
         let tmp = vicerpf_core::temp::folder("foreign-check")?;
         let r = crate::foreign::convert(ctx, game, src, name, &tmp.join("mod"), &mut Vec::new());
-        let r = r.and_then(|d| check_own(ctx, game, &d, name, true, mods)?.with_context(|| format!("{} holds no files", src.display()))).map(clean);
-        return found(r);
+        let r = r.and_then(|d| found(check_own(ctx, game, &d, name, true, mods).and_then(|r| r.with_context(|| format!("{} holds no files", src.display()))), Some(&d))).map(clean);
+        return found(r, None);
     }
     match check_own(ctx, game, src, name, false, mods).transpose() {
-        Some(r) => found(r),
+        Some(r) => found(r, Some(src)),
         None => bail!("{} holds no files", src.display()),
     }
 }
 
 /// A mod that is refused is a finding like the others, so a launcher gets it as one. A file held open by another
-/// program says nothing about the mod: that stays an error, with its own exit code.
-fn found(r: Result<(usize, Report)>) -> Result<(usize, Report)> {
-    match r {
-        Err(e) if !crate::held(&e) => Ok((0, Report { errors: vec![crate::failure(&e).1], ..Default::default() })),
-        r => r,
+/// program says nothing about the mod: that stays an error, with its own exit code. With the mod's folder `dir`, a refused
+/// one still says which mod it is.
+fn found(r: Result<(usize, Report)>, dir: Option<&Path>) -> Result<(usize, Report)> {
+    let (n, mut r) = match r {
+        Err(e) if !crate::held(&e) => (0, Report { errors: vec![crate::failure(&e).1], ..Default::default() }),
+        r => r?,
+    };
+    if let Some(m) = dir.and_then(|d| crate::mods::manifest_json(d).ok()) {
+        r.about = Some(m);
     }
+    Ok((n, r))
 }
 
 /// Why `mod install` would refuse the mod folder `src` with the manifest `m`, apart from its files: for the pack that comes with
@@ -2093,6 +2425,9 @@ fn check_own(ctx: &Ctx, game: &Path, src: &Path, name: Option<(&str, &str)>, mad
         }
         let a = Archive::open(&ctx.exe, &archive)?;
         rebuild(ctx, &a, files, None, &mut r)?;
+    }
+    if let Some(root) = mods.filter(|_| ctx.json && r.errors.is_empty()) {
+        r.writes = Some(crate::mods::writes::writes(ctx, game, root, src, made, name.is_some(), own::beside(src, name)).map_err(|e| crate::no_temp(format!("{e:#}"))));
     }
     Ok(Some((n, r)))
 }
@@ -3002,7 +3337,7 @@ pub(crate) mod tests {
     use vicerpf_core::{exe::Exe, hash, names::Names, rpf::{COL_HASH32, COL_LOC, COL_LOC_RSC, COL_NAME}};
 
     pub(crate) fn ctx() -> Ctx {
-        Ctx { exe: Exe::empty(), names: Names::default(), failed: AtomicUsize::new(0), json: false, plugins: Vec::new(), overwrite: Default::default() }
+        Ctx { exe: Exe::empty(), names: Names::default(), failed: AtomicUsize::new(0), json: false, plugins: Vec::new(), overwrite: Default::default(), models: Default::default() }
     }
 
     /// What stands beside `p` under the name it has until it is whole.
@@ -3436,6 +3771,148 @@ pub(crate) mod tests {
         let cut = raw_errors(&ctx, &a3, "inner.rpf", &inner3[..inner3.len() - 0x5000], &dir);
         assert!(cut.len() == 1 && cut[0].contains("the file is cut short: 2 of its entries end past its end"), "{cut:?}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The archives inside one are made beside its other changes: the same files and words as one after the other, and nothing
+    /// is told of the ones inside when something is wrong around them.
+    #[test]
+    fn archives_inside_are_made_beside_the_rest() {
+        let ctx = ctx();
+        let dir = std::env::temp_dir().join(format!("vicerpf-beside-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (cols, stock) = ([(COL_LOC, 24), (COL_NAME, 8)], crate::pso::tests::texts());
+        archive(&ctx, &dir.join("in.rpf"), &cols, vec![("b.zmt", None, stock.clone())]);
+        archive(&ctx, &dir.join("out.rpf"), &cols, vec![("a.zmt", None, stock.clone()), ("in.rpf", Some(0), std::fs::read(dir.join("in.rpf")).unwrap())]);
+        let a = Archive::open(&ctx.exe, &dir.join("out.rpf")).unwrap();
+        let xml = crate::pso::to_xml(&stock, 0, &crate::psin::Dict(&|_| None)).unwrap().unwrap();
+        // the texts of an entry with this one for `base/a`
+        let with = |t: &str| xml.replace(">base/a<", &format!(">{t}<"));
+        let make = |files: &[(&str, &str)]| {
+            let files = files.iter().enumerate().map(|(i, (rel, text))| {
+                std::fs::write(dir.join(i.to_string()), text).unwrap();
+                (rel.split('/').map(String::from).collect(), dir.join(i.to_string()))
+            });
+            let (mut r, mut out) = (Report::default(), Vec::new());
+            rebuild(&ctx, &a, files.collect(), Some(&mut out), &mut r).unwrap();
+            // each line up to what is wrong or new, with the names its hashes stand for
+            let named = |l: &str| ["in.rpf", "a.zmt", "b.zmt", "new.txt"].iter().fold(l.to_string(), |l, n| l.replace(&format!("{:016x}", hash::name64(n)), n));
+            let short = |l: &[String]| l.iter().map(|l| named(l.split(": ").next().unwrap())).collect::<Vec<_>>();
+            (out, short(&r.errors), short(&r.warnings), short(&r.notes), (r.in_place.iter().map(|l| named(l)).collect::<Vec<_>>(), r.rebuilt))
+        };
+        let (long, bad) = (with("a text that is longer than it was"), "<");
+        let (out, errors, warnings, notes, how) = make(&[("a.zmt.xml", &with("base/x")), ("new.txt", "1"), ("in.rpf/b.zmt.xml", &long), ("in.rpf/new.txt", "2")]);
+        assert_eq!((errors, how), (vec![], (vec![], true)));
+        assert_eq!(warnings[..2], ["out.rpf/new.txt", "out.rpf/in.rpf/new.txt"], "{warnings:?}");
+        assert_eq!(notes, ["entry new.txt is not in out.rpf/in.rpf", "entry new.txt is not in out.rpf"]);
+        std::fs::write(dir.join("made.rpf"), out).unwrap();
+        let made = Archive::open(&ctx.exe, &dir.join("made.rpf")).unwrap();
+        let holds = |a: &Archive, n: &str, t: &str| {
+            let e = a.entries.iter().find(|e| e.name == hash::name64(n)).unwrap();
+            crate::pso::to_xml(&a.read(&ctx.exe, e).unwrap(), 0, &crate::psin::Dict(&|_| None)).unwrap().unwrap() == t
+        };
+        let inner = made.nested(&ctx.exe, made.entries.iter().find(|e| e.ty == Some(0)).unwrap(), "in.rpf").unwrap();
+        assert!(holds(&made, "a.zmt", &with("base/x")) && holds(&inner, "b.zmt", &long));
+        // in place, both of them
+        let (_, errors, _, notes, how) = make(&[("a.zmt.xml", &with("base/x")), ("in.rpf/b.zmt.xml", &with("base/y"))]);
+        assert_eq!((errors, notes, how), (vec![], vec![], (vec!["out.rpf/in.rpf".into(), "out.rpf".into()], false)));
+        // wrong around it, in it, and both: the outer one's first, and then the one inside is not written, so nothing is noted
+        for (a, b, wrong) in [(bad, &*long, &["out.rpf/a.zmt"][..]), (&long, bad, &["out.rpf/in.rpf/b.zmt"]), (bad, bad, &["out.rpf/a.zmt", "out.rpf/in.rpf/b.zmt"])] {
+            let (out, errors, _, notes, _) = make(&[("a.zmt.xml", a), ("in.rpf/b.zmt.xml", b)]);
+            assert_eq!((out.len(), &errors[..], &notes[..]), (0, &wrong.iter().map(|s| s.to_string()).collect::<Vec<_>>()[..], &[][..]));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Plugins are not run side by side: one may keep its files under the same names in its folder each time.
+    #[test]
+    fn plugins_run_one_at_a_time() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        static NOW: AtomicUsize = AtomicUsize::new(0);
+        static MOST: AtomicUsize = AtomicUsize::new(0);
+        static RUNS: AtomicUsize = AtomicUsize::new(0);
+        struct Slow;
+        impl vicerpf_core::plugin::Converter for Slow {
+            fn name(&self) -> &str {
+                "slow"
+            }
+            fn ext(&self) -> &str {
+                "slow"
+            }
+            fn handles(&self, _: &str, _: &[u8]) -> bool {
+                true
+            }
+            fn convert(&self, _: &str, data: &[u8]) -> Result<Vec<u8>> {
+                Ok(data.to_vec())
+            }
+            fn back(&self, _: &str, original: &[u8], _: &[u8]) -> Option<Result<Vec<u8>>> {
+                MOST.fetch_max(NOW.fetch_add(1, SeqCst) + 1, SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                NOW.fetch_sub(1, SeqCst);
+                RUNS.fetch_add(1, SeqCst);
+                Some(Ok(original.to_vec()))
+            }
+        }
+        let mut ctx = ctx();
+        ctx.plugins = vec![Box::new(Slow)];
+        let dir = std::env::temp_dir().join(format!("vicerpf-plugins-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (cols, stock) = ([(COL_LOC, 24), (COL_NAME, 8)], crate::pso::tests::texts());
+        archive(&ctx, &dir.join("in.rpf"), &cols, vec![("b.zmt", None, stock.clone())]);
+        archive(&ctx, &dir.join("out.rpf"), &cols, vec![("a.zmt", None, stock), ("in.rpf", Some(0), std::fs::read(dir.join("in.rpf")).unwrap())]);
+        let a = Archive::open(&ctx.exe, &dir.join("out.rpf")).unwrap();
+        std::fs::write(dir.join("f"), "x").unwrap();
+        let files = ["a.zmt.slow", "in.rpf/b.zmt.slow"].map(|rel| (rel.split('/').map(String::from).collect(), dir.join("f")));
+        let mut r = Report::default();
+        rebuild(&ctx, &a, files.to_vec(), Some(&mut Vec::new()), &mut r).unwrap();
+        assert_eq!((r.errors, RUNS.load(SeqCst), MOST.load(SeqCst)), (vec![], 2, 1));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An archive is read back while the next one is made: what is wrong with it is told before what is wrong with the next,
+    /// and nothing that was written stays.
+    #[test]
+    fn an_archive_that_does_not_read_back_is_told_first() {
+        let ctx = ctx();
+        let dir = std::env::temp_dir().join(format!("vicerpf-read-back-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (game, src, out) = (dir.join("game"), dir.join("mod"), dir.join("out"));
+        for (n, text) in [("x", "new"), ("y", "new")] {
+            std::fs::create_dir_all(src.join(format!("{n}.rpf"))).unwrap();
+            std::fs::create_dir_all(&game).unwrap();
+            archive(&ctx, &game.join(format!("{n}.rpf")), &[(COL_LOC, 24), (COL_NAME, 8)], vec![("a.txt", None, b"a".to_vec()), ("a.zmt", None, crate::pso::tests::texts())]);
+            std::fs::write(src.join(format!("{n}.rpf/a.txt")), text).unwrap();
+        }
+        let pack = || pack(&ctx, &game, &src, &out);
+        let left = || std::fs::read_dir(&out).map_or(0, |d| d.count());
+        pack().unwrap();
+        assert_eq!(left(), 2);
+        std::fs::remove_dir_all(&out).unwrap();
+        let cut = || {
+            let out = out.clone();
+            WRITTEN.set(Some(Box::new(move || {
+                let f = std::fs::read_dir(&out).unwrap().next().unwrap().unwrap().path();
+                std::fs::OpenOptions::new().write(true).open(f).unwrap().set_len(0x10).unwrap();
+            })));
+        };
+        let failed = || {
+            let e = format!("{:#}", pack().unwrap_err());
+            assert_eq!(left(), 0, "{e}");
+            e
+        };
+        cut();
+        assert!(failed().contains("reading back the archive written"));
+        // and with the next one wrong too
+        std::fs::write(src.join("y.rpf/a.zmt.xml"), "<").unwrap();
+        cut();
+        let e = failed();
+        assert!(e.contains("reading back the archive written") && !e.contains("reading the XML"), "{e}");
+        let e = failed();
+        assert!(e.contains("y.rpf/") && e.contains("reading the XML"), "{e}");
+        // the last one is read back too, also when it is the only one
+        std::fs::remove_dir_all(src.join("y.rpf")).unwrap();
+        cut();
+        assert!(failed().contains("reading back the archive written"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A link in a mod folder is not followed: the files of the folder it names are not the mod's.
@@ -4294,7 +4771,7 @@ pub(crate) mod tests {
     fn a_bank_the_game_loads_whole_keeps_its_size() {
         use crate::sound::{of_stream, tests::opus_bank, wav16, Pcm};
         let mut ctx = ctx();
-        ["core.metadata.rpf", "sfx/core.test.rpf", "bank.awc", "streamed.awc"].iter().for_each(|n| {
+        ["core.metadata.rpf", "sfx/core.test.rpf", "bank.awc", "streamed.awc", "outer.awc"].iter().for_each(|n| {
             ctx.names.add(n);
         });
         let dir = std::env::temp_dir().join(format!("vicerpf-loadedbank-{}", std::process::id()));
@@ -4302,14 +4779,16 @@ pub(crate) mod tests {
         let cols = [(COL_LOC, 24), (COL_NAME, 8)];
         let (bank, s) = opus_bank(1, 72_000, 60);
         archive(&ctx, &dir.join("pack.rpf"), &cols, vec![("bank.awc", None, bank.clone()), ("streamed.awc", None, bank.clone())]);
-        // the bank table: one record, laid out as the game's
-        let table: Vec<u8> = [0, 0, crate::awc::bank_hash("core.test.rpf", "bank.awc"), bank.len() as u32, 0, 2048, 7, 4].iter().flat_map(|v: &u32| v.to_le_bytes()).collect();
+        // the bank table: two records, laid out as the game's
+        let record = |pack, name| [crate::awc::bank_hash(pack, name), bank.len() as u32, 0, 2048, 7, 4];
+        let table: Vec<u8> = [&[0, 0][..], &record("core.test.rpf", "bank.awc"), &record("audio.rpf", "outer.awc")].concat().iter().flat_map(|v: &u32| v.to_le_bytes()).collect();
         write::empty_archive(&dir.join("start.rpf"), &cols);
         let row = write::Change { virt: None, name: crate::awc::BANK_TABLE, hash32: None, ty: None, bytes: table, raw: false };
         write::rebuild(&ctx.exe, &Archive::open(&ctx.exe, &dir.join("start.rpf")).unwrap(), vec![row], &mut std::fs::File::create(dir.join("meta.rpf")).unwrap()).unwrap();
         let read = |n: &str| std::fs::read(dir.join(n)).unwrap();
-        archive(&ctx, &dir.join("audio.rpf"), &cols, vec![("core.metadata.rpf", Some(0), read("meta.rpf")), ("sfx/core.test.rpf", Some(0), read("pack.rpf"))]);
+        archive(&ctx, &dir.join("audio.rpf"), &cols, vec![("core.metadata.rpf", Some(0), read("meta.rpf")), ("sfx/core.test.rpf", Some(0), read("pack.rpf")), ("a.zmt", None, crate::pso::tests::texts()), ("outer.awc", None, bank.clone())]);
         let a = Archive::open(&ctx.exe, &dir.join("audio.rpf")).unwrap();
+        let more = std::cell::RefCell::new(Vec::new());
 
         let own = of_stream(&s).unwrap();
         let sound = |n: usize| wav16(&Pcm { samples: own.samples.iter().cycle().take(n).map(|v| v * 0.5).collect(), channels: 1, rate: 48_000 });
@@ -4318,7 +4797,8 @@ pub(crate) mod tests {
             let p = dir.join(file);
             std::fs::write(&p, bytes).unwrap();
             let (mut r, mut out) = (Report::default(), Vec::new());
-            rebuild(&ctx, &a, vec![(["sfx", "core.test.rpf", bank, file].map(String::from).to_vec(), p)], Some(&mut out), &mut r).unwrap();
+            let files = std::iter::once((["sfx", "core.test.rpf", bank, file].map(String::from).to_vec(), p)).chain(more.borrow().clone());
+            rebuild(&ctx, &a, files.collect(), Some(&mut out), &mut r).unwrap();
             assert!(r.table.is_none());
             if !r.errors.is_empty() {
                 return Err(r.errors.join("; "));
@@ -4346,6 +4826,20 @@ pub(crate) mod tests {
         let big = crate::sound::ogg_opus(&crate::sound::decode(&sound(72_000)).unwrap()).unwrap();
         let err = put("bank.awc", &name.replace(".wav", ".opus"), big).unwrap_err();
         assert!(err.contains(&format!("at the {} bytes", bank.len())), "{err}");
+        // the same with a converted file beside the pack, where the pack is made at the same time
+        let xml = crate::pso::to_xml(&crate::pso::tests::texts(), 0, &crate::psin::Dict(&|_| None)).unwrap().unwrap();
+        std::fs::write(dir.join("a.xml"), xml.replace(">base/a<", ">base/x<")).unwrap();
+        more.borrow_mut().push((vec!["a.zmt.xml".to_string()], dir.join("a.xml")));
+        let alone = put("bank.awc", &name, sound(72_000)).unwrap();
+        assert!(alone.len() == bank.len() && alone != bank);
+        let big = std::fs::read(dir.join(name.replace(".wav", ".opus"))).unwrap();
+        let beside = put("bank.awc", &name.replace(".wav", ".opus"), big).unwrap_err();
+        assert_eq!(beside, err);
+        // and with a bank beside it that changes size: refused when the table lists it, whatever is in the pack
+        std::fs::copy(dir.join(name.replace(".wav", ".opus")), dir.join("outer.opus")).unwrap();
+        more.borrow_mut().push((vec!["outer.awc".to_string(), name.replace(".wav", ".opus")], dir.join("outer.opus")));
+        let err = put("bank.awc", &name, sound(72_000)).unwrap_err();
+        assert!(err.contains("outer.awc") && err.contains("the game loads this bank whole") && !err.contains("; "), "{err}");
         // --loose builds the archive in audio.rpf on its own: the table still holds
         let at = dir.join("mod/audio.rpf/sfx/core.test.rpf/bank.awc");
         std::fs::create_dir_all(&at).unwrap();
@@ -4475,6 +4969,18 @@ pub(crate) mod tests {
             let r = check_to(&ctx, &g, src, None, &mut out);
             (r, String::from_utf8(out).unwrap())
         };
+        // one that is fine says which mod it is, null for what the manifest leaves out or leaves empty
+        let good = dir.join("good");
+        std::fs::create_dir_all(good.join("a.rpf")).unwrap();
+        std::fs::write(good.join("a.rpf/hello.txt"), "x").unwrap();
+        for (more, version, author) in [(r#""version":"1.2","author":"Me","#, serde_json::json!("1.2"), serde_json::json!("Me")), (r#""author":"","#, serde_json::Value::Null, serde_json::Value::Null)] {
+            std::fs::write(good.join("vicerpf-mod.json"), format!(r#"{{"name":"Good One",{more}"build":"1.0.2.1","files":["a.rpf/hello.txt"]}}"#)).unwrap();
+            let (r, text) = run(&good);
+            let j: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert!(r.unwrap(), "{text}");
+            assert_eq!((&j["name"], &j["version"], &j["author"], &j["files"], &j["errors"]), (&serde_json::json!("Good One"), &version, &author, &serde_json::json!(1), &serde_json::json!([])), "{text}");
+        }
+        std::fs::remove_dir_all(&good).unwrap();
         let mut wrong = Vec::new();
         for (what, src) in [
             ("folder, path", &path), ("folder, name", &name), ("folder, link", &behind),
@@ -4484,7 +4990,13 @@ pub(crate) mod tests {
             let (r, text) = run(src);
             let j: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
             let errors = j["errors"].as_array().map_or(0, Vec::len);
-            if errors == 0 || !j["files"].is_u64() || !j["warnings"].is_array() || !matches!(r, Ok(false)) || text.contains("SECRET") || ["vicerpf-check-zip", "vicerpf-foreign"].iter().any(|t| text.contains(t)) {
+            // the name of a refused one too, where its manifest is there to read
+            let named = match what {
+                "folder, name" => "../m".into(),
+                "folder, path" | "folder, link" | "zip, listed path" => "m".into(),
+                _ => serde_json::Value::Null,
+            };
+            if errors == 0 || j["name"] != named || !j["files"].is_u64() || !j["warnings"].is_array() || !matches!(r, Ok(false)) || text.contains("SECRET") || ["vicerpf-check-zip", "vicerpf-foreign"].iter().any(|t| text.contains(t)) {
                 wrong.push(format!("{what}: {text:?} {:?}", r.map_err(|e| format!("{e:#}"))));
             }
         }

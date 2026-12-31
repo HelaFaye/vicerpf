@@ -39,16 +39,20 @@ another program, the exit code is 3 too, and the line starts with the zip's path
 program: close whatever has it open and run this again`. Warnings and notes go to stderr before it,
 as `warning: ` and `note: ` lines.
 
+With `--json`, a `mod` command also prints the error as its last line on stdout (not for a mistake in the command line, exit code 2), with a short code that stays the same when
+the words change (from 0.18.0 on): [LAUNCHERS.md](LAUNCHERS.md#errors) has the codes.
+
 ## JSON
 
-`--json` goes anywhere on the command line. Lists are one JSON object per line, so an empty list is no output at all;
-a summary is one object. These give JSON:
+`--json` goes anywhere on the command line. Lists are one JSON object per line, so an empty list is no output at all (but `mod list` always has its line about the loader);
+a summary is one object. Skip a line that has no field you know: a later version can add new ones. These give JSON:
 
 - `ls --json <archive>`: one object per entry: `path`, `hash`, `name` (null when the name list doesn't have it),
   `type`, `size`, `virtual` (a resource's virtual block, else null), `stored`, `offset`, `encrypted`, and the chunks.
 - `extract --json <archive>`: one `{"path": ...}` per file written, then `{"extracted": n, "failed": n}`.
 - `info --json <archive>`: one object with the header and table summary.
-- `mod list --json`, `mod check --json`, `mod install --json`: as in [LAUNCHERS.md](LAUNCHERS.md).
+- `mod list --json`, `mod check --json`, `mod install --json` and the other commands that change the mods folder: as in
+  [LAUNCHERS.md](LAUNCHERS.md).
 - `find --json <game folder> <pattern>` and `grep --json <path> <text>`: one `{"path": ...}` per entry found.
 - `verify --json <path>`: one `{"archive": ..., "problem": ...}` (or `"note"`) per finding, then one summary,
   `{"archives": n, "entries": n, "decoded": bool, "read": bool, "problems": n, "notes": n}`.

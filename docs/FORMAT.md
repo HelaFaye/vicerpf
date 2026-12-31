@@ -2522,6 +2522,16 @@ The regions of a text table (`data/lang`):
 - 0x99331089: the root, `{ u32 groups, u32 slots in use, u32 string pages, u32 0 }` (`global`: 4,096,
   36,888, 3).
 
+Timing in a text (`~sl:0.41:0.7~`): 90 of the 323,901 American texts have it, 198 tags. A tag stands before a piece
+of the text. It reads as `~sl:wait~` or `~sl:wait:show~`, both in seconds: wait this long, then show the piece this long.
+That comes from the texts only and was not checked in the game or against a sound:
+- The second number (121 tags) fits the time it takes to say the piece: 17.2 letters a second in the middle,
+  10.2 to 21.4 in the middle 80%. In 4 tags it is smaller than the first, so it is not an end time.
+- The first number is 0 in 94 tags, 0.04 in the middle and 2.36 at most. In 17 of the 59 texts with several pieces it falls
+  from one piece to a later one, so it does not count from the start of the line.
+- The last piece has no second number in 77 of the 90 texts, and every earlier piece has one.
+- Whether the tags and a sound's 0xBD markers belong together is not known.
+
 Writing (vicerpf's choice): a label the table does not have is added. Its text goes at the end of the
 last string page (as an edited text's), a value `{ 0, string word }` at the end of the values, which
 move to the end of the resource, its hash into the map's first empty slot from its home group, and the
@@ -3098,6 +3108,10 @@ dictionary's or a fragment's drawables without their own roots.
   (0xC8E8C282 `DiffuseTex`, 0x1E77BF4C `BumpTex`, 0xC6F46E79 `SpecularTex`). A texture object's +0x30
   points to its name record, whose +8 is the hash the texture stores are keyed by; 0x5D7A3A87CC19967D
   stands for no texture.
+- A normal map's red points to its right and its green down the picture (+v), the other way up from glTF's. The clothes' pixel shader
+  `PS_DeferredPedTexturedNC` makes n = normalize(T (2 red - 1) + B (2 green - 1) + N sqrt(max(0.0001, 1 - x^2 - y^2))), B the way v grows. The
+  pictures say the same: read as slopes, those of a surface have no curl, and in the 24 of 27 normal maps of a man, a dog, a
+  deer, an alligator, a chair, a barrel, a bench grinder and a helmet where that tells the two ways apart, green is down. vicerpf turns it over for glTF.
 - A shader's render group is the low 7 bits of its byte +0x39: 0 solid, 1 see-through, 2 decal, 3 cut-out. The byte
   +0x3C is 1 << group and +0x3D is 0xFF. It is so in all 3,470 shaders of 2,118 prop files from 16 archives (2,790
   solid, 73 see-through, 264 decal, 341 cut-out, and 2 of a group 6 whose use is not known). The names come from what
@@ -3149,6 +3163,12 @@ dictionary's or a fragment's drawables without their own roots.
   signed 16-bit integers, 8192 a texture; size 8, format 0x10: two floats). In some models the two
   floats of slot 33 (UV set 5) are packed bits and no coordinates: some read as NaN (0x7F8B8000), so copy
   them as bits.
+- On a car the 8 bytes of slot 33 are four u16: the vertex's place in the crash cage of the far file. Without bit 15 the
+  first one is a cell, and the others over 65535 say how far along the cell's third, second and first axis the vertex is.
+  With bit 15 it is the number of the vertex's bone, for a part that is in no cell. The others are then the vertex's place
+  on the car, each axis as `(c / 8 + 0.5) * 65535`. All vertices of a part are in one group of cells, but for 24 in the
+  five stock cars checked. A vertex just outside its cells has the closest place in them, up to 5 cm off on the doors,
+  bonnet and boot.
 - Position, size 8, format 0x10: one 64-bit word, fields A = bits 8 to 31, B = bits 32 to 47 above bits
   0 to 7, C = bits 48 to 63; a value is `field * scale + offset`, with three float offsets at +0x60 of
   the vertex data and three scales at +0x70. The u32 at +0x6C says which axis the 16-bit field C is:
@@ -3348,11 +3368,23 @@ dictionary's or a fragment's drawables without their own roots.
   name (the bone's +0x1C) and under the u16 at +0x4A of the bone; a key's slot is `key & (slots - 1)`,
   or the next free one after it. +0x28 the bones, 0x50 bytes each, +0x30 a matrix a bone from model space to the bone's (the
   inverse bind matrix), +0x38 a matrix a bone of its place under its parent, +0x40 an i16 a bone, its
-  parent, +0x48, +0x50 and +0x58 pointers (not decoded), +0x60 three u32 (not decoded), +0x6C u16 the
+  parent, +0x48 and +0x58 pointers (not decoded), +0x50 a pointer to the list of a car's lamps (see
+  below; null in a car's far file), +0x60 three u32 (not decoded), +0x6C u16 the
   number of bones. A matrix is 16 floats with the translation in floats 12 to 14; floats 3, 7, 11 and
   15 are not 0, 0, 0, 1 (in the +0x38 matrices the last one is the bone's name hash).
+- List of lamps: +0x18 and +0x1C u32 the number of groups (1), +0x20 the place of the group. Every place
+  in the list is a u64 counted from where it is written. Group: +0x20 and +0x24 u32 the number of its
+  fields (2), +0x28 the place of the fields, 0x20 bytes each. Field: +0x00 u32 hash, +0x04 u8 kind,
+  +0x10 and +0x14 u32 the number of values (the top bit is something else), +0x18 the place of the
+  values. 0xDB82B1CC (kind 0x18) has the bone numbers of the lamps as u32, in no order, and
+  0xFAE1878F (kind 0x17) a float for each: how large the reflectors on that bone are, in m², summed
+  over all levels of the file. The body and the boot are in it too when they have reflectors, with only
+  those: that fits in the `_hi` files of five cars. In four `_hi` and eight `_mid` files the lamps fit
+  their meshes within 5%, except the small side markers of one van (11%). On a bone that has paint too
+  that can't be counted in the second level of a `_mid` file, where paint and lamps have one shader.
 - Bone: +0x00 rotation, a quaternion (x, y, z, w), +0x10 translation, +0x20 scale (three floats each),
-  all three relative to the parent; +0x1C joaat of the name, +0x30 a pointer to the name (a string in
+  all three relative to the parent; +0x1C joaat of the name, +0x2C in a ped's part the joaat of the ped's
+  bone it hangs on (below), +0x30 a pointer to the name (a string in
   the virtual block), +0x38 a pointer (null in the two skeletons looked at bone by bone), +0x40 u32
   flags (not decoded), +0x44 i16 the next bone of the same parent, +0x46 i16 the parent (-1 for none;
   a parent comes before its children), +0x48 and +0x4C u16 the bone's own number, +0x4A u16 a second
@@ -3371,8 +3403,9 @@ dictionary's or a fragment's drawables without their own roots.
   0x0D (the parts of peds) the pointer leads to +0x14 joaat hashes of bone names, in rising order, and
   a bone number is a place in that list. A ped's part does not hold the ped's skeleton: it has no
   skeleton, or skeletons of bones of its own (the one at +0x18 of its drawable, and more behind
-  +0xA0 of the drawable, which points to an array of pointers to them whose count was not found),
-  and the ped's is in a fragment of its own (next item). In every other
+  +0xA0 of the drawable, which points to an array of pointers to them, u32 +0x9C of them: with that
+  count all 1,613 skeletons that 912 parts and the 330 fragments of peds hold are reached; one
+  drawable without an array has 0xFFFFFFFF there), and the ped's is in a fragment of its own (next item). In every other
   model seen a bone number is a bone of the drawable's own skeleton; the pointer is null with +0x31 =
   0x21, 0x25, 0x29 and 0x2D (weapons, props), leads to something else (not decoded) with 0x11, 0x31
   and 0x39 (vehicles) and to one zero word with 0x01 (the skeletons of peds). vicerpf reads the list
@@ -3392,16 +3425,13 @@ dictionary's or a fragment's drawables without their own roots.
   male's in 318 of 557 bones of the same name, the child's in 360 of 454. A part's own bones (a face
   rig of 43 bones in the eyes and in one kind of head, the garment bones of clothes: 25,485 of the
   26,421 bones of the player archive's 897 part skeletons have no parent) are given in the frame of
-  a bone of the ped's skeleton that the part does not name: the eye bones of two peds lie 0.73 from
-  the vertices they carry as the part places them and 0.001 from them when hung on the head bone,
-  the parent of the rig's top bone in the 45 animal fragments that hold it (that top bone has 17
-  bones under it, the eye bones among them; the rig's other top bone, with 26, is in no fragment);
-  the left and the right calf bones of one
-  pair of trousers are given 0.012 apart, so they are in the frames of different bones. Where the
-  game takes their parents from was not found, beyond that top bone (not in the bone records or the skeleton's tables; two
-  of the bone names looked for are not in the executable, nor their hashes in six kit and ped
-  definition files or in the 488 entries of the compute graph, compute scheme, face engine and
-  secondary motion asset map archives and the generated secondary motion file).
+  a bone of the ped's skeleton: the one whose name's joaat the bone has at +0x2C. A bone with a parent
+  in the part has the value of the top bone it is under, and the bones of a fragment's skeleton have 0.
+  In the 13,952 parts of packs.rpf that hold bones, all 570,041 top bones name a bone of the 330 skeletons this
+  way, and the 348,347 bones under them hold the value of theirs. The garment bones of a pair of
+  trousers hang on `SKEL_Pelvis`, `RB_L_Thigh01`, `RB_L_Thigh03`, `SKEL_L_Calf` and the like, and both
+  top bones of the face rig on `BM_Head`, which lies on `SKEL_Head`: the eye bones of two peds lie 0.73 from
+  the vertices they carry as the part places them and 0.001 from them when hung there.
 - A ped's textures. Most ped parts name no base colour: in 980 part entries of four ped archives
   486 shader instances have no
   DiffuseTex parameter (joaat 0xD5ED50F4 224, 0xEA8D09D0 160, 0x39DDB9CA 96, two more 6), the
@@ -3479,9 +3509,9 @@ dictionary's or a fragment's drawables without their own roots.
   pattern names go into one file under one skeleton, the one of the entry `--skeleton` names: a part's
   bones become that skeleton's bones of the same joaat, each part is a mesh of its own on a node with
   the one skin, and a bone the skeleton lacks is added after its bones, with the parent and the place
-  a part's own skeleton gives it (no parent for the top ones: see above) or none. The face rig's top
-  bone (joaat 0x54532D85) is hung on the head bone (joaat 0x34C53E77) with its place unchanged, and the
-  inverse bind matrices of it and the bones under it are taken after the head bone's. A `--join`
+  a part's own skeleton gives it or none. A top bone of a part is hung on the bone its +0x2C names
+  with its place unchanged, and the inverse bind matrices of it and the bones under it are taken
+  after that bone's. A `--join`
   pattern `<archive>/<pattern>` (cut at its last `/` or `\`) takes parts of another archive; an
   entry reached by two patterns is taken once, and a pattern that matches no model is an error.
   Under `--join` a shader whose own base colour no store holds gets, when its shader has a
@@ -3494,12 +3524,10 @@ dictionary's or a fragment's drawables without their own roots.
   clothes' `_ab` is not drawn by the game (above). A part converted by itself is unchanged.
 - The game's axes are Z up; glTF's are Y up.
 
-Not read by vicerpf: tangents, colours, the lower levels of detail, a
-part's skeletons behind +0xA0 of its drawable. A ped's part is joined to the ped's skeleton only when
-`convert` is told the fragment that holds it; of a part's own bones only the face rig's top bone is
-hung on the ped's. The textures the game makes for a ped at run time (0x1404D3AF0) are not made: a
-part gets the base colour of its kit or set, not the composed one; normal and other maps are not
-written.
+Not read by vicerpf: tangents, colours, the lower levels of detail. A ped's part is joined to the
+ped's skeleton only when `convert` is told the fragment that holds it. The textures the game makes for
+a ped at run time (0x1404D3AF0) are not made: a part gets the base colour of its kit or set, not the
+composed one; of its other maps only the normal map is written.
 
 Checked against:
 - the drawable: its base constructor 0x14054BF10 (under the root constructor 0x1452FC3F0). It tests the
@@ -3782,8 +3810,8 @@ clip_male_generic.rpf). Offsets are in the decoded entry; pointers are 0x5000000
   (3 f32); 2 static float (f32); 3 raw float (no data); 4 quantized float (u32 bits, f32 scale, f32 offset); 5 indirect quantized
   float (u32 index bits, u32 value bits, u32 n, f32 scale, f32 offset, then n words of palette, value bits an
   entry); 9 and 10 linear float (a block each, below). Types 7 and 8 carry no data: 7 rebuilds a quaternion
-  from the three values its slots got (the entry is 4 x track + the missing component, sqrt(1 - the others
-  squared)), 8 normalizes four. The game has no code for type 6: its decoder steps over the list.
+  from the three values that the track's first three slots got (the entry is 4 x track + the missing component, sqrt(1 -
+  the others squared); the three are the other components in order), 8 normalizes four (the entry is 4 x track). The game has no code for type 6: its decoder steps over the list.
 - A frame is one little-endian bit string: each type 3 channel's f32 as it is, then each type 4 channel's
   bits in list order (value = n x scale + offset), then each type 5 channel's palette index, padded to a
   32-bit word.
@@ -3800,8 +3828,44 @@ clip_male_generic.rpf). Offsets are in the decoded entry; pointers are 0x5000000
 
 Checked: quaternions come out unit length (46,410 in a female walk, `a_walk_clip_decodes_into_its_parts`); a
 walk's thighs swing in opposite phase; static rotations are the ped's rest pose once turned to glTF's axes (x,
-z, -y, w); 39,413 linear float headers are used to their last bit. Not known: a sequence's root motion data, and two lists of records each clip has (6 and 47 in the sprint landing) that the tracks
+z, -y, w); 39,413 linear float headers are used to their last bit. Not known: two lists of records each clip has (6 and 47 in the sprint landing) that the tracks
 don't need.
+
+The length of a clip is in these places. The numbers are from all 62,384 `.zcd` of the game (479,287 clips), counted on 2026-12-31. 52,923 of the
+files are in `anim.rpf`, 9,189 in `story000.rpf`, 170 in `levels.rpf` and 102 in the other `pack` archives.
+
+- There are two kinds of clip object, and the u32 at +0x20 says which: 2 has lists of entries, 1 plays one animation. Only 1,034 clips are of
+  kind 1, all in the 9,461 files outside `anim.rpf`. Kind 1 has at +0x68 a pointer to 16 bytes ahead of its animation, at +0x70 the joaat of the
+  animation's name, f32 start at +0x90, f32 end at +0x94 and the rate at +0x98. All 1,034 play the whole animation at rate 1. The rest is about
+  kind 2.
+- The clip object (the node's pointer at +0x08 of the table at +0x48, whose chains the u32 at +0x50 counts; the next node is at +0x10): f32
+  seconds at +0x78, its lists at +0x68 (0x18 bytes each, u16 count at +0x70). A list has its entries at +0x00 (u16 count at
+  +0x08) and that list's seconds at +0x10. In a clip with one list they are the clip's. 23,088 clips have several lists, up to 1,283, none of them in
+  `anim.rpf`. Their seconds add up to the clip's.
+- An entry (0x38 bytes) plays one animation: a pointer to 16 bytes ahead of it at +0x00, the joaat of its name at +0x08,
+  f32 start at +0x28, f32 end at +0x2C, and at +0x30 the rate, (end - start) over the list's seconds (1 in the 11 entries that don't fit that).
+- The pointer is 0 when the animation is in another file, and only the hash says which one it is. 144,504 of the 1,146,067 entries are like that, in
+  37,047 clips, none of them in `anim.rpf`. `cin@csc_drt_final_int_p3_t04.zcd` in `story000.rpf` has some, and their 45 hashes are all in the
+  `.zad` files beside it (`cin@csc_drt_final_int_p3_t04-5.zad` and so on). So check the pointer before you follow it.
+- Most clips play a piece of an animation, and others play the rest: 399,798 of the 479,287. In `anim.rpf` it's 271,511 of 294,836, and in 202,911 of
+  those 294,836 the parts (the body, the fingers) start at other seconds of their animations. So an animation's own time says nothing about
+  another's. Every start and end is on a frame.
+- An animation's rate is a whole number of frames a second (1, 2, 10, 15, 30, 60, 120). Its frames are the seconds times the rate, rounded up,
+  plus one, so a part at 10 frames a second can end up to a frame after the clip. The entry's rate makes up for it: at the clip's end each
+  part is at its own end.
+- An entry whose piece, from its start on, ends after the clip also has a map of the time: a pointer at +0x10, u16 count at +0x18 and u16 capacity at +0x1A
+  (3 and 3), 0 at +0x1C. All of it is 0 when the part ends with the clip, or when no whole frame of the part but its first lies in the clip.
+  A point is 16 bytes: f32 clip seconds, f32 mapped seconds, 8 zero bytes. The seconds count from the clip's start, also when the piece starts later in its animation. The three are (0, 0), (T, T / rate) and
+  (seconds, seconds), where T is the part's last whole frame inside the clip. So the part plays at its own speed up to T, and only its last
+  frame is squeezed in to the clip's end. From 256 seconds on, T / rate can be the clip's very end as an f32, and vicerpf takes the frame before
+  it as T then. Each map is one entry's. The rule for who has one holds for all entries of `anim.rpf`, and so do the three points of its 257,286 maps.
+- Outside `anim.rpf` 638 maps have more than three points, and 343 of them are in entries whose piece ends with the clip. They hold a frame and then
+  go on at the next one, for example (6.2, 6.2), (6.267, 6.2), (6.333, 6.4), (6.4, 6.4) in `cine@leadin@css_skymr`. That looks like a camera cut,
+  where a pose between the two frames would be wrong. A new length from vicerpf writes the map by the rule above, without such points.
+- The frames a sequence are one less than a multiple of 16. An animation in one sequence has its frames rounded up to that. There are
+  (frames - 1) over (frames a sequence) sequences, rounded up.
+- No sequence is over 0x18000 bytes, header and index counted, and one is exactly that. The longest animations have 70 of them.
+- A clip's events and properties (+0x40, +0x48) are placed from 0 to 1, so they go with the length (checked on 2,880 `.zcd`).
 
 The u16 at +0x14 is 2 in all 9,336 sequences read for it (each 40th `.zad` and `.zcd`), with and without linear float
 channels, so it does not say which of types 9 and 10 a sequence has. No type 9 is in them.
@@ -3809,13 +3873,77 @@ channels, so it does not say which of types 9 and 10 a sequence has. No type 9 i
 A clip can hold two animations that move one bone: 520 of 1,562 `.zcd` and 116 of 638 `.zad` do. No animation has a
 bone's rotation or translation twice.
 
+Rotations between frames: the game blends each stored value of two frames by itself (0x144F3B580 for type 4) and
+only then rebuilds (type 7) or normalizes (type 8) the rotation. q and -q are one rotation, but the middle of them is nothing, so a
+rotation must not change sign from one frame to the next in a sequence. The component that type 7 leaves out is
+always rebuilt as 0 or more, so it can't be one that crosses 0. In the 1,271 clips of clip_female_generic.rpf no rotation changes sign
+inside a sequence. Across the frame that two sequences share it can: 1,525 of 24,970 do, and 1,413 leave out another component there.
+Of 315,000 changing rotations in 2,500 `.zcd`, type 7 leaves out w in 258,000, z in 32,000, x in 25,000 and y in 7,000, and 18,000 more
+are type 8. vicerpf leaves out the component that stays farthest from 0, and writes all four when none stays above 0.1. Up to 0.18.0 it
+gave each frame the sign with w above 0 and always left out w. A rotation that went past half a turn then changed sign, and
+the bone snapped to about its zero rotation between those two frames. That was read in the code, not seen in the game.
+
+The root motion index: the tracks `moverabsolutetranslation` and `moverabsoluterotation` have their channels listed once more
+after the slot lists. The byte at +0x1F of the sequence
+counts them, the translation's in the high 4 bits and the rotation's in the low 4 (0x35 is three and five), and is 0 in
+a sequence without those tracks. Each is 6 bytes, the translation's first, each part sorted by type and component:
+
+| Offset | Type | Meaning |
+|---|---|---|
+| 0x00 | u8 | the channel's type |
+| 0x01 | u8 | its component in the track, the slot's low 2 bits |
+| 0x02 | u16 | its data, in 32-bit words from the start of the channel data |
+| 0x04 | u16 | types 4 and 5: its first bit in a frame. Types 0, 1 and 2: 0 |
+
+Types 7 and 8 have no data: there the two numbers are the end of the data of types 0 to 5 and the end of a frame's bits. Checked on
+3,518 sequences of 720 `.zcd` and 965 of 394 `.zad`: every place of types 0, 1, 2, 4 and 5 is the channel's own. No type 3, 9 or 10
+is in an index there. What the game does with it was not looked up. vicerpf up to 0.18.0 kept the old index when it wrote a
+sequence again, so it pointed at other channels' data.
+
 Writing back (src/clip.rs `replace`): a sequence's u32 at +0x04 is its length after the header, and the u32 at
-+0x10 is 0x20 more than the end of its slot lists. They are equal but in the body part, whose sequence holds
-0x30 bytes more after its lists (+0x04 covers them, +0x10 does not); vicerpf keeps those bytes. An animation's
-u32 at +0x34 is its longest sequence's +0x04 plus 0x20. The byte at +0x1E is 11, the number of channel types.
++0x10 is 0x20 more than the end of its slot lists. They are equal but where the
+sequence has root motion, whose index comes after the lists (+0x04 covers it, +0x10 does not). An animation's
+u32 at +0x38 is its longest sequence's +0x04 plus 0x20, and the u32 at +0x34 is 0 (all 2,881 animations of 720 `.zcd` and all 547 of
+394 `.zad` read for it). vicerpf up to 0.18.0 took +0x34 for the size and wrote it there. The byte at +0x1E is 11, the number of channel types.
 The u32 at +0x00 is not known: it is not crc32, adler32, joaat or FNV-1a of the sequence's bytes, and vicerpf
-keeps it. Sequences sit 16-byte aligned. A clip that grows past its memory block, or whose new sequence would lie across two, is padded to a whole 64 KiB: one
+keeps it. An animation that would get a sequence of over 0x18000 bytes is written again in more of them, all of its sequences and not
+only that one, and so is one of a new length. vicerpf up to 0.18.0 wrote one sequence whatever its size. Whether the game minds was not looked up. Sequences sit 16-byte aligned. A clip that grows past its memory block, or whose new sequence would lie across two, is padded to a whole 64 KiB: one
 block more than its page map has slots for stops the game at an assert when it loads the clip.
+
+A clip added to a file (src/newclip.rs). Read from the 2,880 `.zcd` of the game on 2026-12-30, not tried in the game yet.
+
+What a file has, from its root:
+
+- The clips: the pointer at +0x48 to u32 +0x50 buckets, u32 +0x58 clips in all. A node is `{ u32 key, u32 dictionary, pointer to the clip,
+  pointer to the next }`. The key is the joaat of the clip's name, the dictionary the joaat of the file's name. The bucket is
+  (dictionary << 32 | key) mod the buckets. The 590 files that start with `mega_` have the clips of several dictionaries, 2,249 in all, none of them a
+  file of the game. There a clip's name is `pack:/<dictionary>/<name>.clip`, and two dictionaries can have a clip of one name.
+- The animations: the items at +0x70 (16 bytes each, count u16 +0x78). One of them, with a 1 at +0x0C, is the file's own dictionary, in the form of a
+  `.zad`. Nothing else has its animations but a second table at +0x80 of u32 +0x88 buckets, u32 +0x90 nodes in all: `{ u32 key, u32
+  item, pointer to the next }`, the bucket the key mod the buckets.
+- An animation has a count at +0x10 of its object (the 0x70 bytes): the entries of clips that play it, and one. It holds for all 2,873
+  animations of each fourth file.
+- A clip object is 0x90 bytes: +0x18 the root, +0x28 its name as `pack:/<name>.clip` (u16 length +0x30, the length and one u16 +0x32, u32 1 +0x34), +0x40 its
+  events, +0x48 its properties, +0x58 the key, +0x5C the dictionary. The u32 at +0x38 is not the joaat of the name: clips of one scene and length share it.
+
+The events and properties of all clips are in one block, the pointer at +0xA0 of the root and u32 +0xA8 bytes. Offsets in it are i64 and
+count from their own place; 1 is none. The part of a clip is its list of properties, its list of events and what they lead to:
+
+- A list is 0x28 bytes: +0x10 the clip, +0x18 u32 count, +0x1C the count again (its top bit says something else), +0x20 the offset of the records. A property is 0x48
+  bytes and an event 0x50.
+- A record: u32 +0x10 small values, +0x18 their offset; u32 +0x20 large values, +0x28 their offset; +0x30 the pointer to its list.
+- A small value is 8 bytes and 4 more, or 16 more for type 0x0E. The type is the u16 at +0x04. No small value has an offset.
+- A large value is 0x20 bytes with its type in the byte at +0x04. Types 6, 7, 8, 0x0E and 0x12 are numbers. These have an offset at +0x18:
+  4 (text up to a zero byte), 5 (4 bytes), 0x17, 0x18 and 0x21 (u32 +0x10 numbers of 4 bytes), 0x0B (0x30 bytes, with the bytes'
+  number at +0x18 and their offset at +0x20) and 0x0D (a record of 0x40 bytes, whose +0x30 is left over from the tool that made it).
+- An offset leads to the clip's own part or to one before it, never to a later one: equal values are stored once.
+- A few files have one more list, at +0x60 of the root, with no clip.
+
+vicerpf copies the most similar clip of the file: the clip, its list, its entries with their maps, each animation with its sequences and
+tracks, and its part of the events. Each entry of the copy has the joaat of its new animation's name at +0x08, and starts at 0: a clip that is a copy of a
+piece has animations that are only that long. The game turns the pointers of an object into addresses when it loads the file and stops when it meets one twice, so
+a copy shares nothing that has a pointer in it. The events block is written again at the end of the file with the new part last, as
+far from a multiple of 16 as the old one, and offsets to earlier parts still lead there.
 
 ### Motions (`.zpm`, type 70; src/motion.rs)
 
@@ -4006,7 +4134,7 @@ count of 69,285 here did not say what it counted).
   with bit 16 got other numbers in their file names (the packets were the same). It refused the two
   files of more than 4,095 streams.
 - Tag: u64 = `type << 56 | size << 28 | offset`. 0x55 data, 0x76 sound format, 0x48 music format, 0xA3
-  seek table, 0x36 peaks, 0x5C face animation (speech), 0xBD markers (rare).
+  seek table, 0x36 peaks, 0x5C face animation (speech), 0xBD markers (648,937 of them; what they hold is not known).
 - Face animation (0x5C): the 16-byte `RSC8` header of a resource (version byte 0x41), then its body as it is, not packed or
   encrypted. Pointers are 0x50000000 + the offset after that header. The body is a dictionary with a name (pointer at
   +0x38 and u16 length at +0x40; up to 14 letters are in place at +0x38 with 0x80 + the length at +0x47), its joaat at

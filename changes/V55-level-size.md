@@ -1,0 +1,1 @@
+- `vicerpf gta5 body` and `vicerpf gta5 addon` now give each level of a very detailed GTA V car at most 206,000 triangles for its paint, trim, glass and lamps together. It is not what keeps the doors whole in a crash. It says which parts got fewer triangles. For example `vicerpf gta5 addon mycar --to feroci --game <game folder> -o mymod` needs no option for it.

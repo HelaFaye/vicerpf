@@ -75,8 +75,11 @@ GitHub 上有几个仓库排在真正的 GTA VI 工具旁边，看起来像恶�
 |---|---|
 | VIctory | `%LOCALAPPDATA%\victory\mods`；如果设置了 `VICTORY_HOME`，则是 `%VICTORY_HOME%\mods` |
 | larp | `%LOCALAPPDATA%\larp\mods` |
-| darner | `%LOCALAPPDATA%\darner\mods`；如果设置了 `DARNER_HOME`，则是 `%DARNER_HOME%\mods` |
+| darner | `%LOCALAPPDATA%\darner\mods`。如果设置了 `DARNER_HOME`，vicerpf 0.18.0 及更早版本请加上 `--mods "%LOCALAPPDATA%\darner\mods"`，之后的版本不需要。如果 `darner.exe` 就在 `DARNER_HOME` 文件夹里或它的下一级文件夹里，darner 会从 `DARNER_HOME\mods` 加载模组，不用加 `--mods` |
 | VODKA | `vodka.exe` 旁边的 `mods` 文件夹 |
+
+这里的命令用于 `cmd` 窗口。PowerShell 不会替换 `%LOCALAPPDATA%`，vicerpf 0.18.0 及更早版本会新建一个就叫这个名字的文件夹，之后的版本会停下并给出提示。在 PowerShell
+里请改用 `$env:LOCALAPPDATA` 和 `$env:USERPROFILE`，例如 `--mods "$env:LOCALAPPDATA\darner\mods"`。
 
 模组加载器只需下载一次，然后安装模组。`--yes` 表示不询问，直接下载加载器：
 

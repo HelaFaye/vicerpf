@@ -9,6 +9,7 @@ mod audiosettings;
 mod awc;
 mod bound;
 mod carbody;
+mod carcage;
 mod carplates;
 mod carwheels;
 mod carwrite;
@@ -68,6 +69,7 @@ mod mods;
 mod natives;
 mod navmesh;
 mod newcar;
+mod newclip;
 mod newped;
 mod package;
 mod particles;
@@ -87,6 +89,7 @@ mod rbf;
 mod refs;
 mod rig;
 mod rooms;
+mod said;
 mod script;
 mod search;
 mod sound;
@@ -164,7 +167,7 @@ enum CarCmd {
         #[arg(long)]
         shown: Option<String>,
         /// The mods folder whose mods may not have the new name (default: the --layer's, as for `mod install`)
-        #[arg(long)]
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
     },
 }
@@ -199,8 +202,8 @@ enum Gta5Cmd {
         #[arg(short, long)]
         out: PathBuf,
     },
-    /// A GTA V model (.ydr) as a .glb, with the diffuse textures and normal maps that are inside it. Static models
-    /// only: a prop or a piece of a building, not a ped or a car. What is not converted is listed
+    /// A GTA V model (.ydr) as a .glb, with the diffuse textures and normal maps that are inside it. For a
+    /// prop or a piece of a building, not a ped or a car: one with bones stands still. What is not converted is listed
     Model {
         /// The .ydr
         ydr: PathBuf,
@@ -331,13 +334,53 @@ enum Gta5Cmd {
         #[arg(long)]
         install: bool,
         /// The mods folder for --install (default: the --layer's, as for `mod install`)
-        #[arg(long, requires = "install")]
+        #[arg(long, requires = "install", value_parser = mods::folder_arg())]
+        mods: Option<PathBuf>,
+    },
+    /// A GTA V mod as you downloaded it, made into mods for GTA VI: vicerpf finds the cars, peds, map or handling in it and makes
+    /// a folder for each. Cars and peds come in under names of their own, and handling changes the cars the game has
+    Convert {
+        /// The mod: a .zip, .rar, .7z, .oiv or .rpf, or a folder. A car's files have to be in one folder
+        #[arg(value_name = "MOD")]
+        from: PathBuf,
+        /// Which one of the mod, by the name the command lists; can be given more than once (default: all of them)
+        #[arg(long)]
+        pick: Vec<String>,
+        /// What of the game to build it on: a car, or a ped (default: the best fit)
+        #[arg(long)]
+        to: Option<String>,
+        /// Its name in the game: a to z, 0 to 9 and _, up to 15 for a car and 24 for the rest (default: its name in the mod)
+        #[arg(long)]
+        name: Option<String>,
+        /// The name players see, for a car
+        #[arg(long)]
+        shown: Option<String>,
+        /// A car's body colour, as RRGGBB (default: the game car's)
+        #[arg(long, value_parser = addon::colour)]
+        colour: Option<u32>,
+        /// Where a map goes: x,y,z (default: an open lawn)
+        #[arg(long, value_parser = place::spot, allow_hyphen_values = true)]
+        at: Option<[f32; 3]>,
+        /// Degrees to turn a map, anticlockwise seen from above
+        #[arg(long, value_parser = place::degrees, allow_hyphen_values = true)]
+        turn: Option<f32>,
+        /// Hang no lamps in a map
+        #[arg(long)]
+        no_lamps: bool,
+        /// The game folder
+        #[arg(long)]
+        game: PathBuf,
+        /// The folder to write them in: a new one, or an empty one
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Your mods folder: the new names keep clear of what is in it (default: the --layer's, as for `mod install`)
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
     },
     /// A GTA V map mod as one more place in GTA VI: its models under names of their own, its collision and its maps, in one
     /// pack at a spot you choose. No model of the game changes
     AddonMap {
-        /// The folder with the mod's .ymap, .ytyp, .ydr, .ytd and .ybn files, taken out of its .rpf
+        /// The folder with the mod's .ymap, .ytyp, .ydr, .yft, .ytd and .ybn files, taken out of its .rpf
         folder: PathBuf,
         /// The game folder
         #[arg(long)]
@@ -377,10 +420,10 @@ enum Gta5Cmd {
         #[arg(short, long)]
         out: PathBuf,
     },
-    /// GTA V collision (a .ybn, or what is inside a .ydr) as GTA VI's (.zbn): triangles, boxes, spheres, capsules and
+    /// GTA V collision (a .ybn, or what is inside a .ydr or .yft) as GTA VI's (.zbn): triangles, boxes, spheres, capsules and
     /// cylinders, with their materials
     Collision {
-        /// The .ybn, or a .ydr with collision inside
+        /// The .ybn, or a .ydr or .yft with collision inside
         file: PathBuf,
         /// A GTA VI model (.zdr, from `vicerpf cat --loose` or a sized resource file) to put the collision inside, as a
         /// placed prop has it; -o is then the .zdr to write
@@ -479,7 +522,7 @@ enum Gta5Cmd {
         #[arg(short, long)]
         out: PathBuf,
         /// The mods folder whose mods may not have the new name (default: the --layer's, as for `mod install`)
-        #[arg(long)]
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
     },
 }
@@ -609,7 +652,8 @@ enum Cmd {
         #[arg(long, value_name = "ENTRY", requires = "join")]
         skeleton: Option<String>,
         /// An animation clip (a .zcd or .zad entry, by its full path) to add to each model written, as a glTF animation:
-        /// the bone rotations and translations of the bones the model has (a ped's walk on its skeleton)
+        /// the bone rotations and translations of the bones the model has (a ped's walk on its skeleton).
+        /// A .zcd with several clips gives all of its animations; <file>.zcd/<clip> gives what that one clip shows (since 0.19.0)
         #[arg(long, value_name = "ENTRY")]
         clip: Option<String>,
         /// Add the expressions of a ped's head to its model as shape keys (glTF morph targets): `expression 0` and on,
@@ -718,7 +762,7 @@ enum Cmd {
         overwrite: bool,
         /// Also name the installed mods (in this mods folder, or the default one with an empty value)
         /// that change entries the new build changed or removed: they need checking and `mod redeploy`
-        #[arg(long, num_args = 0..=1, default_missing_value = "")]
+        #[arg(long, num_args = 0..=1, default_missing_value = "", value_parser = mods::folder_or_usual())]
         mods: Option<PathBuf>,
         /// Compare what the builds hold instead of their entries: vehicles, weapons, clothing and other items,
         /// text labels and natives (two game folders; Xbox against PS5 works)
@@ -956,7 +1000,7 @@ enum Cmd {
         #[arg(long)]
         work: Option<PathBuf>,
         /// The mods folder mods are installed into (default: the --layer's; without one, the launcher picked in the window, else VIctory's)
-        #[arg(long)]
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
         /// Open in the web browser instead of a window
         #[arg(long)]
@@ -992,7 +1036,7 @@ enum PedCmd {
         /// The folder with the peds (their -o)
         dir: PathBuf,
         /// The mods folder (default: the --layer's, as for `mod install`)
-        #[arg(long)]
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
     },
     /// Copy a ped of the game under a new name, with a body and picture of your own if you give them
@@ -1016,7 +1060,7 @@ enum PedCmd {
         #[arg(long)]
         install: bool,
         /// The mods folder for --install (default: the --layer's, as for `mod install`)
-        #[arg(long, requires = "install")]
+        #[arg(long, requires = "install", value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
     },
 }
@@ -1052,7 +1096,7 @@ enum ModCmd {
         /// The mod folder
         src: PathBuf,
         /// The mods folder it is for: also say when the mod loader is not there, or too old for a mod with its own pack
-        #[arg(long)]
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
     },
     /// Write a mod's manifest (vicerpf-mod.json), listing every file in the folder (but those at its top,
@@ -1090,7 +1134,7 @@ enum ModCmd {
         /// The mod folder, or the .zip the mod came in
         src: PathBuf,
         /// The mods folder (default: the --layer's; VIctory's, VICTORY_HOME\mods or %LOCALAPPDATA%\victory\mods, without one)
-        #[arg(long)]
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
         /// Install a mod made for another game version
         #[arg(long)]
@@ -1101,7 +1145,7 @@ enum ModCmd {
     /// checked against its SHA-256, or a file you give with --from
     Loader {
         /// The mods folder (default: the --layer's; VIctory's, VICTORY_HOME\mods or %LOCALAPPDATA%\victory\mods, without one)
-        #[arg(long)]
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
         /// The loader file to copy, instead of downloading it (a build of your own)
         #[arg(long)]
@@ -1115,7 +1159,7 @@ enum ModCmd {
         /// The game folder
         game: PathBuf,
         name: String,
-        #[arg(long)]
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
     },
     /// Turn an installed mod off: the game starts without it, and vicerpf keeps its files
@@ -1123,7 +1167,7 @@ enum ModCmd {
         /// The game folder
         game: PathBuf,
         name: String,
-        #[arg(long)]
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
     },
     /// Turn a mod on again that is off, in the place it had in the load order
@@ -1131,12 +1175,12 @@ enum ModCmd {
         /// The game folder
         game: PathBuf,
         name: String,
-        #[arg(long)]
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
     },
     /// The installed mods in load order (later ones win), and the entries more than one changes
     List {
-        #[arg(long)]
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
         /// The game folder: warn when the game has been updated since the mods were built
         #[arg(long)]
@@ -1162,7 +1206,7 @@ enum ModCmd {
     Reads {
         /// The game folder
         game: PathBuf,
-        #[arg(long)]
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
         /// VIctory's DirectStorage request log (`VICTORY_DSTORAGE_LOG`) as well: the textures of rebuilt
         /// stores the game read, and whether it read the bytes mods changed
@@ -1176,7 +1220,7 @@ enum ModCmd {
     Redeploy {
         /// The game folder
         game: PathBuf,
-        #[arg(long)]
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
     },
     /// A mod folder as one zip to share: its manifest (checked) at the top and the files it lists, as `mod install`
@@ -1194,7 +1238,7 @@ enum ModCmd {
         game: PathBuf,
         name: String,
         position: usize,
-        #[arg(long)]
+        #[arg(long, value_parser = mods::folder_arg())]
         mods: Option<PathBuf>,
     },
 }
@@ -1270,6 +1314,8 @@ struct Ctx {
     plugins: Vec<Box<dyn vicerpf_core::plugin::Converter>>,
     /// `--overwrite`: what `extract` and `convert` write goes over files that are there with other contents (`put_new`)
     overwrite: AtomicBool,
+    /// the `.glb` files `convert` wrote, or found the same: the ones `--clip` goes into
+    models: std::sync::Mutex<std::collections::BTreeSet<PathBuf>>,
 }
 
 /// The plugins: they are programs, so they come only from `VICERPF_PLUGINS` or the data folder, never from
@@ -1281,6 +1327,12 @@ fn plugins() -> Result<Vec<Box<dyn vicerpf_core::plugin::Converter>>> {
         eprintln!("vicerpf: plugins from {} (programs that run with your rights): {}", dir.display(), found.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "));
     }
     Ok(found.into_iter().map(|p| Box::new(p) as Box<dyn vicerpf_core::plugin::Converter>).collect())
+}
+
+/// A path for JSON output, as `display` prints it. A path itself ends the program there when its name is not Unicode text,
+/// after the work is done.
+pub(crate) fn shown(p: impl AsRef<Path>) -> String {
+    p.as_ref().display().to_string()
 }
 
 /// One line of JSON output.
@@ -1417,7 +1469,7 @@ fn desktop_folder() -> Option<PathBuf> {
 }
 
 /// `text` with no path into the temporary folders a mod goes through (`vicerpf_core::temp::folder`: a zip sent to the window, a zip
-/// unpacked, another tool's package), which are gone when a person reads it: a file in one is named as it is in the mod.
+/// unpacked, another tool's package, a GTA V mod to convert), which are gone when a person reads it: a file in one is named as it is in the mod.
 pub(crate) fn no_temp(text: String) -> String {
     let start = std::env::temp_dir().join("vicerpf-").display().to_string();
     let mut parts = text.split(start.as_str());
@@ -1431,14 +1483,19 @@ pub(crate) fn no_temp(text: String) -> String {
             !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) && random.bytes().all(|b| b.is_ascii_hexdigit())
         };
         let of_a_mod = |k: &&str| name.strip_prefix(*k).and_then(|r| r.strip_prefix('-')).is_some_and(numbers);
-        let Some(kind) = ["install", "check", "zip", "check-zip", "foreign", "foreign-check", "window"].into_iter().find(of_a_mod) else {
+        let Some(kind) = ["install", "check", "zip", "check-zip", "foreign", "foreign-check", "window", "convert"].into_iter().find(of_a_mod) else {
             out.push_str(&start);
             out.push_str(p);
             continue;
         };
-        // a package of another tool is made into a mod folder one level down, `mod`
-        let inside = match inside.strip_prefix(['/', '\\']).and_then(|p| p.strip_prefix("mod")) {
-            Some(rest) if kind.starts_with("foreign") && !rest.starts_with(|c| in_name(c) || c == '.' || c == '_') => rest,
+        // a package of another tool is made into a mod folder one level down, `mod`, and a GTA V mod is copied into `in`
+        let own = match kind {
+            "foreign" | "foreign-check" => Some("mod"),
+            "convert" => Some("in"),
+            _ => None,
+        };
+        let inside = match own.and_then(|o| inside.strip_prefix(['/', '\\'])?.strip_prefix(o)) {
+            Some(rest) if !rest.starts_with(|c| in_name(c) || c == '.' || c == '_') => rest,
             _ => inside,
         };
         match inside.strip_prefix(['/', '\\']) {
@@ -1494,6 +1551,9 @@ fn main() {
         Some(d) => Cli::parse_from([std::ffi::OsString::from("vicerpf"), "gui".into(), d.clone().into_os_string()]),
         None => Cli::parse(),
     };
+    // only the `mod` commands: the others' output is as their readers know it, and `cat` writes a file there
+    let json = cli.json && matches!(cli.cmd, Cmd::Mod { .. });
+    said::set_json(json);
     if let Err(e) = run(cli) {
         // output piped into a program that stopped reading (`| head`) is not an error
         if e.chain().any(|c| c.downcast_ref::<std::io::Error>().is_some_and(|io| io.kind() == std::io::ErrorKind::BrokenPipe)) {
@@ -1511,6 +1571,10 @@ fn main() {
             let _ = std::io::stdin().read_line(&mut String::new());
             std::process::exit(code);
         }
+        if json && !quiet() {
+            // (a program that stopped reading is no second error)
+            let _ = emit(&mut std::io::stdout(), said::error_line(&e, &line));
+        }
         eprintln!("error: {line}");
         std::process::exit(code);
     }
@@ -1519,6 +1583,10 @@ fn main() {
 fn run(cli: Cli) -> Result<()> {
     if let Some(l) = cli.layer {
         mods::set_layer(l);
+        if l == mods::Layer::Darner && matches!(cli.cmd, Cmd::Mod { cmd: ModCmd::Check { mods: None, .. } }) {
+            // it uses no mods folder, but says too which mods are still in the one of 0.18.0
+            let _ = mods::default_root();
+        }
     }
     // a list asked for by name must exist (without one, names show as hashes): only `names build` makes it
     if let Some(p) = cli.names.as_ref().filter(|p| !p.is_file() && !matches!(cli.cmd, Cmd::Names { cmd: NamesCmd::Build { .. } })) {
@@ -1619,7 +1687,7 @@ fn run(cli: Cli) -> Result<()> {
         for (c, b) in &parts {
             put_new(&out.join(format!("{}.bin", c.offset)), b, true)?;
         }
-        let j = serde_json::json!({ "key": format!("{:016x}", t.hash), "store": store, "chunks": parts.iter().map(|(c, _)| { let mut v = c.json(); v["file"] = format!("{}.bin", c.offset).into(); v }).collect::<Vec<_>>() });
+        let j = serde_json::json!({ "key": format!("{:016x}", t.hash), "store": shown(store), "chunks": parts.iter().map(|(c, _)| { let mut v = c.json(); v["file"] = format!("{}.bin", c.offset).into(); v }).collect::<Vec<_>>() });
         put_new(&out.join("chunks.json"), (serde_json::to_string_pretty(&j)? + "\n").as_bytes(), true)?;
         eprintln!("{}: {} chunks", out.display(), parts.len());
         return Ok(());
@@ -1657,7 +1725,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Gta5 { cmd: Gta5Cmd::Place { files, game, name, at, from, turn, out } } => {
             let exe = Exe::load(&match &cli.exe { Some(p) => p.clone(), None => Exe::find(game)? })?;
             let names = Names::load(cli.names.clone().or_else(Names::default_path))?;
-            let ctx = Ctx { exe, names, failed: AtomicUsize::new(0), json: cli.json, plugins: Vec::new(), overwrite: Default::default() };
+            let ctx = Ctx { exe, names, failed: AtomicUsize::new(0), json: cli.json, plugins: Vec::new(), overwrite: Default::default(), models: Default::default() };
             return place::print(&ctx, &place::Ask { files, game, name, from: *from, at: *at, turn: *turn, out });
         }
         Cmd::Gta5 { cmd: Gta5Cmd::Car { yft, hi, out } } => return yft::print(yft, hi.as_deref(), out, cli.json),
@@ -1676,7 +1744,7 @@ fn run(cli: Cli) -> Result<()> {
         make_folder_of(out)?;
         write_whole(out, |f| Ok(f.write_all(&glb)?), |_| free_name(out, *overwrite))?;
         if cli.json {
-            println!("{}", serde_json::json!({ "out": out, "triangles": used, "donor_free": could }));
+            println!("{}", serde_json::json!({ "out": shown(out), "triangles": used, "donor_free": could }));
         } else {
             println!("{}: {used} triangles of the model placed, of {could} the donor could give", out.display());
         }
@@ -1688,7 +1756,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Mod { cmd: ModCmd::Pack { game, .. } | ModCmd::Install { game, .. } | ModCmd::Uninstall { game, .. } | ModCmd::Off { game, .. } | ModCmd::On { game, .. } | ModCmd::Order { game, .. } | ModCmd::Redeploy { game, .. } | ModCmd::Check { game, .. } | ModCmd::Reads { game, .. } | ModCmd::Live { game, .. } } => game.clone(),
         Cmd::Gta5 { cmd: Gta5Cmd::Prop { game, .. } } => game.clone(),
         Cmd::Lang { cmd: LangCmd::Export { game, .. } | LangCmd::Import { game, .. } } => game.clone(),
-        Cmd::Car { cmd: CarCmd::Copy { game, .. } } | Cmd::Gta5 { cmd: Gta5Cmd::Addon { game, .. } | Gta5Cmd::AddonPed { game, .. } | Gta5Cmd::AddonMap { game, .. } } => game.clone(),
+        Cmd::Car { cmd: CarCmd::Copy { game, .. } } | Cmd::Gta5 { cmd: Gta5Cmd::Addon { game, .. } | Gta5Cmd::AddonPed { game, .. } | Gta5Cmd::AddonMap { game, .. } | Gta5Cmd::Convert { game, .. } } => game.clone(),
         Cmd::Ped { cmd: PedCmd::Copy { game, .. } | PedCmd::Install { game, .. } } => game.clone(),
         Cmd::Mod { cmd: ModCmd::Init { .. } | ModCmd::List { .. } | ModCmd::Loader { .. } | ModCmd::Zip { .. } } | Cmd::Hash { .. } | Cmd::Whatis { .. } | Cmd::Names { cmd: NamesCmd::Export { .. } } => unreachable!(),
         Cmd::Gta5 { cmd: Gta5Cmd::Handling { game: Some(game), .. } } => game.clone(),
@@ -1709,7 +1777,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Catalog { .. } => true,
         _ => false,
     };
-    let mut ctx = Ctx { exe: if exe_path.as_os_str().is_empty() { Exe::empty() } else { Exe::load(&exe_path)? }, plugins: plugins()?, names, failed: AtomicUsize::new(0), json: cli.json, overwrite: AtomicBool::new(overwrite) };
+    let mut ctx = Ctx { exe: if exe_path.as_os_str().is_empty() { Exe::empty() } else { Exe::load(&exe_path)? }, plugins: plugins()?, names, failed: AtomicUsize::new(0), json: cli.json, overwrite: AtomicBool::new(overwrite), models: Default::default() };
     match cli.cmd {
         Cmd::Gta5 { cmd: Gta5Cmd::Prop { ydr, game, into, out } } => gta5prop::print(&ctx, &ydr, &game, &into, &out),
         Cmd::Info { path } => info(&ctx, &ctx.open(&path)?.0),
@@ -1721,8 +1789,12 @@ fn run(cli: Cli) -> Result<()> {
         }
         Cmd::Gta5 { cmd: Gta5Cmd::Addon { dir, to, body, car, name, shown, colour, game, out, mods } } => {
             let root = installed(&mods)?;
-            let ask = addon::Ask { dir: &dir, to: &to, body: body.as_deref(), car: car.as_deref(), name: name.as_deref(), shown: shown.as_deref(), colour, installed: root.as_deref(), out: &out };
+            let ask = addon::Ask { dir: &dir, ours: false, to: &to, body: body.as_deref(), car: car.as_deref(), name: name.as_deref(), shown: shown.as_deref(), colour, installed: root.as_deref(), out: &out };
             addon::run(&ctx, &game, &ask).map(drop)
+        }
+        Cmd::Gta5 { cmd: Gta5Cmd::Convert { from, pick, to, name, shown, colour, at, turn, no_lamps, game, out, mods } } => {
+            let root = installed(&mods)?;
+            gui::convert(&ctx, &gui::Convert { from: &from, game: &game, out: &out, pick: &pick, to: to.as_deref(), name: name.as_deref(), shown: shown.as_deref(), colour, at, turn, no_lamps, installed: root.as_deref() })
         }
         Cmd::Ls { path, recursive, long } => {
             let (a, _) = ctx.open(&path)?;
@@ -1745,11 +1817,10 @@ fn run(cli: Cli) -> Result<()> {
             if face {
                 let _ = face::ON.set(());
             }
-            let started = std::time::SystemTime::now();
             let done = convert::run(&ctx, &exe_path, &path, &out, recursive, dds, wav, skeleton.as_deref().map(|s| (&join[..], s)));
             // the models that were written get the clip, also when another entry failed
             let added = match clip {
-                Some(c) => clip::add_to_written(&ctx, &c, &out, started),
+                Some(c) => clip::add_to_written(&ctx, &c),
                 None => Ok(()),
             };
             done.and(added)
@@ -1859,7 +1930,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Gta5 { cmd: Gta5Cmd::Ls { .. } | Gta5Cmd::Handling { .. } | Gta5Cmd::Textures { .. } | Gta5Cmd::Model { .. } | Gta5Cmd::Map { .. } | Gta5Cmd::Place { .. } | Gta5Cmd::Collision { .. } | Gta5Cmd::Car { .. } | Gta5Cmd::Body { .. } | Gta5Cmd::Ped { .. } } => unreachable!("handled before the game is looked for"),
         Cmd::Update { .. } | Cmd::Fit { .. } | Cmd::Texture { .. } => unreachable!("handled before the game is looked for"),
         Cmd::Map { what, dir, out } => match what.as_str() {
-            "build" => map::build(&ctx, &exe_path, &dir, out.as_deref()),
+            "build" => map::build(&ctx, &dir, out.as_deref()),
             "export" => {
                 let p = map::index_path().context("no vicerpf data folder")?;
                 let index = std::fs::read(&p).with_context(|| format!("reading {}: run `vicerpf map build` first", p.display()))?;
@@ -1924,7 +1995,7 @@ fn run(cli: Cli) -> Result<()> {
             let json = ctx.json;
             // each side's keys come from its own executable
             let new_exe = Exe::find(&new).unwrap_or(exe_path.clone());
-            let other = Ctx { exe: Exe::load(&new_exe)?, names: Names::load(cli.names.clone().or_else(Names::default_path))?, failed: AtomicUsize::new(0), json, plugins: Vec::new(), overwrite: Default::default() };
+            let other = Ctx { exe: Exe::load(&new_exe)?, names: Names::load(cli.names.clone().or_else(Names::default_path))?, failed: AtomicUsize::new(0), json, plugins: Vec::new(), overwrite: Default::default(), models: Default::default() };
             if things {
                 return things::run(&ctx, &exe_path, &old, &other, &new_exe, &new);
             }
@@ -2413,7 +2484,7 @@ impl Ctx {
         })?;
         if quiet() {
         } else if self.json {
-            emit(&mut std::io::stdout(), serde_json::json!({ "written": out, "changed": n, "archive": label }))?;
+            emit(&mut std::io::stdout(), serde_json::json!({ "written": shown(out), "changed": n, "archive": label }))?;
         } else {
             println!("{} written: {}{label}", out.display(), match (n, edits_n) {
                 (n, (0, 0)) => format!("{n} entries changed in "),
@@ -2860,7 +2931,7 @@ fn names_quick_first(ctx: Ctx, dir: &Path, max_mb: u64) -> Result<()> {
     }
     let mut names = Names::default();
     names.path = Some(path.clone());
-    let next = Ctx { exe: ctx.exe.clone(), names, failed: Default::default(), json: ctx.json, plugins: Vec::new(), overwrite: Default::default() };
+    let next = Ctx { exe: ctx.exe.clone(), names, failed: Default::default(), json: ctx.json, plugins: Vec::new(), overwrite: Default::default(), models: Default::default() };
     names_build(ctx, dir, max_mb, &[], false, true, Pass::Quick, None)?;
     let Some(part) = Names::part(&path) else { return Ok(()) };
     eprintln!("the list can be used. Going on with the names that are written in the archives");
@@ -4379,7 +4450,7 @@ mod tests {
     pub(crate) fn game() -> Option<(PathBuf, Ctx)> {
         let dir = PathBuf::from(std::env::var("VICERPF_GAME_DIR").ok()?);
         let exe = Exe::load(&dir.join("game_scarlett_master.exe")).unwrap();
-        Some((dir, Ctx { exe, names: Names::default(), failed: AtomicUsize::new(0), json: false, plugins: Vec::new(), overwrite: Default::default() }))
+        Some((dir, Ctx { exe, names: Names::default(), failed: AtomicUsize::new(0), json: false, plugins: Vec::new(), overwrite: Default::default(), models: Default::default() }))
     }
 
     /// With VICERPF_GAME_DIR: every entry of the package whose kind is one of `kinds` ("pm" for `.zpm`, ".gfx" as it is) goes through
@@ -4424,7 +4495,7 @@ mod tests {
         let Some(dir) = std::env::var_os("VICERPF_PS5_DIR").map(PathBuf::from) else { return };
         let exe = Exe::load(&dir.join("eboot.bin")).unwrap();
         assert_eq!(exe.platform.name, "PS5");
-        let ctx = Ctx { exe, names: Names::default(), failed: AtomicUsize::new(0), json: false, plugins: Vec::new(), overwrite: Default::default() };
+        let ctx = Ctx { exe, names: Names::default(), failed: AtomicUsize::new(0), json: false, plugins: Vec::new(), overwrite: Default::default(), models: Default::default() };
         let archives = ctx.archives(&dir).unwrap();
         let entries: usize = archives.iter().map(|a| a.entries.len()).sum();
         assert!(archives.iter().all(|a| !a.entries.is_empty() || a.label.contains("appdata")), "an archive with no entries");

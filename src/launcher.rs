@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::mods::{layer_root, Layer};
+use crate::mods::{layer_root, left_behind, Layer};
 
 /// The environment, or a test's.
 pub type Env<'a> = &'a dyn Fn(&str) -> Option<OsString>;
@@ -22,6 +22,8 @@ pub struct Launcher {
     pub fixed: bool,
     /// VODKA's mods folder, as picked once (its launcher has no fixed place).
     vodka: Option<PathBuf>,
+    /// The mods folder beside darner.exe, for a person who picked that one over darner's own place.
+    darner: Option<PathBuf>,
     /// Where the pick is kept; None where there is no place for it.
     file: Option<PathBuf>,
 }
@@ -29,42 +31,60 @@ pub struct Launcher {
 /// The window's pages.
 const PAGES: [&str; 2] = ["player", "files"];
 
-/// Whether `dir` holds `vodka.exe` (in any case, on any system).
-fn has_vodka(dir: &Path) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|d| d.flatten().any(|e| e.file_name().eq_ignore_ascii_case("vodka.exe")))
+/// The program of a launcher whose mods folder can be the one beside it, picked in the window.
+pub fn program(layer: Layer) -> Option<&'static str> {
+    match layer {
+        Layer::Vodka => Some("vodka.exe"),
+        Layer::Darner => Some("darner.exe"),
+        _ => None,
+    }
 }
 
-/// VODKA's mods folder from what the person chose: the folder with `vodka.exe`, that file, or the mods folder beside it.
-pub fn vodka_mods(chosen: &Path) -> Result<PathBuf> {
+/// Whether `dir` holds the launcher's program (in any case, on any system).
+fn has(layer: Layer, dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|d| d.flatten().any(|e| program(layer).is_some_and(|p| e.file_name().eq_ignore_ascii_case(p))))
+}
+
+/// The mods folder beside a launcher's program, from what the person chose: the folder with the program, that file, or the mods
+/// folder beside it.
+pub fn mods_beside(layer: Layer, chosen: &Path) -> Result<PathBuf> {
+    let exe = program(layer).context("this launcher's mods folder has one place")?;
     let dir = PathBuf::from(chosen.to_string_lossy().trim().trim_matches('"'));
-    ensure!(dir.is_absolute(), "give the whole path of the folder with vodka.exe in it");
-    if has_vodka(&dir) {
+    ensure!(dir.is_absolute(), "give the whole path of the folder with {exe} in it");
+    if has(layer, &dir) {
         return Ok(dir.join("mods"));
     }
-    if let Some(up) = dir.parent().filter(|p| has_vodka(p)) {
-        if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("vodka.exe")) {
+    if let Some(up) = dir.parent().filter(|p| has(layer, p)) {
+        if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case(exe)) {
             return Ok(up.join("mods"));
         }
         if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("mods")) {
             return Ok(dir);
         }
     }
-    bail!("there is no vodka.exe in {}: choose the folder VODKA is in", dir.display())
+    bail!("there is no {exe} in {}: choose the folder {} is in", dir.display(), layer.name())
 }
 
 impl Launcher {
     pub fn open(mods: Option<PathBuf>, layer: Option<Layer>, file: Option<PathBuf>, env: Env) -> Result<Launcher> {
-        let mut l = Launcher { root: None, layer: None, fixed: false, vodka: None, file };
-        // line 1 the launcher, line 2 VODKA's mods folder; a file that says anything else is no pick
+        let mut l = Launcher { root: None, layer: None, fixed: false, vodka: None, darner: None, file };
+        // line 1 the launcher, line 2 VODKA's mods folder, line 3 the one beside darner.exe; a file that says anything else is no pick
         let text = l.file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
         let mut lines = text.lines().map(str::trim);
-        let saved = lines.next().and_then(Layer::from_id);
-        l.vodka = lines.next().map(PathBuf::from).filter(|m| m.is_absolute() && m.parent().is_some_and(has_vodka));
+        let mut saved = lines.next().and_then(Layer::from_id);
+        let mut folder = |layer| lines.next().filter(|m| !m.is_empty()).map(PathBuf::from).map(|m| Some(m).filter(|m| m.is_absolute() && beside(layer, m)));
+        l.vodka = folder(Layer::Vodka).flatten();
+        let own = folder(Layer::Darner);
+        if saved == Some(Layer::Darner) && own == Some(None) {
+            // the folder picked for darner is gone: asked again, so nothing goes into another one unseen
+            saved = None;
+        }
+        l.darner = own.flatten();
         if let Some(m) = mods {
             (l.root, l.fixed) = (Some(m), true);
         } else if let Some(layer) = layer {
             (l.root, l.layer, l.fixed) = (Some(l.root_of(layer, env)?), Some(layer), true);
-        } else if let Some((layer, root)) = saved.and_then(|s| Some((s, l.root_of(s, env).ok()?))).filter(|(_, r)| there(r)) {
+        } else if let Some((layer, root)) = saved.and_then(|s| Some((s, l.root_of(s, env).ok()?))).filter(|(s, r)| found(*s, r, env)) {
             (l.root, l.layer) = (Some(root), Some(layer));
         } else {
             l.root = layer_root(Layer::Victory, env).ok();
@@ -72,35 +92,54 @@ impl Launcher {
         Ok(l)
     }
 
-    /// VODKA's mods folder as picked, while `vodka.exe` is still beside it.
-    fn vodka(&self) -> Option<PathBuf> {
-        self.vodka.clone().filter(|m| m.parent().is_some_and(has_vodka))
+    /// The mods folder that was picked for a launcher.
+    fn picked(&self, layer: Layer) -> Option<&PathBuf> {
+        match layer {
+            Layer::Vodka => self.vodka.as_ref(),
+            Layer::Darner => self.darner.as_ref(),
+            _ => None,
+        }
     }
 
-    /// Whether it is known which launcher this is for. A VODKA folder that went away since it was picked is asked for again.
+    /// The same, while the launcher's program is still beside it.
+    fn own(&self, layer: Layer) -> Option<PathBuf> {
+        self.picked(layer).filter(|m| beside(layer, m)).cloned()
+    }
+
+    /// Whether it is known which launcher this is for. A folder that was picked and went away since is asked for again.
     pub fn chosen(&self) -> bool {
-        self.fixed || (self.layer.is_some() && (self.root != self.vodka || self.vodka().is_some()))
+        self.fixed || self.layer.is_some_and(|l| self.picked(l).is_none() || self.picked(l) != self.root.as_ref() || self.own(l).is_some())
     }
 
     /// The mods folder of a launcher; VODKA's is an error until its folder was picked.
     pub fn root_of(&self, layer: Layer, env: Env) -> Result<PathBuf> {
         match (layer, layer_root(layer, env)) {
-            (Layer::Vodka, Err(e)) => self.vodka().ok_or(e),
+            (Layer::Vodka, Err(e)) => self.own(layer).ok_or(e),
+            (Layer::Darner, root) => self.own(layer).map_or(root, Ok),
             (_, root) => root,
         }
     }
 
-    /// Take the launcher picked in the window and keep it for the next start. `vodka`: VODKA's mods folder, when it was
-    /// asked for. Gives why it could not be kept, if so: it holds until the window closes all the same.
-    pub fn pick(&mut self, layer: Layer, vodka: Option<PathBuf>, env: Env) -> Result<Option<String>> {
+    /// darner's mods folder is its usual one again.
+    pub fn usual(&mut self) {
+        self.darner = None;
+    }
+
+    /// Take the launcher picked in the window and keep it for the next start. `folder`: the mods folder beside VODKA or darner, when
+    /// it was asked for. Gives why it could not be kept, if so: it holds until the window closes all the same.
+    pub fn pick(&mut self, layer: Layer, folder: Option<PathBuf>, env: Env) -> Result<Option<String>> {
         ensure!(!self.fixed, "vicerpf was started with --mods or --layer, so the mods folder stays that one. Start it without them to pick a launcher here");
-        let root = match vodka.filter(|_| layer == Layer::Vodka) {
+        let root = match folder.filter(|_| program(layer).is_some()) {
             Some(m) => {
-                self.vodka = Some(m.clone());
+                *(if layer == Layer::Vodka { &mut self.vodka } else { &mut self.darner }) = Some(m.clone());
                 m
             }
             None => self.root_of(layer, env)?,
         };
+        if layer == Layer::Darner {
+            // one that is gone is not what was picked now
+            self.darner = self.own(layer);
+        }
         (self.root, self.layer) = (Some(root), Some(layer));
         Ok(self.save().err().map(|e| format!("{e:#}")))
     }
@@ -123,8 +162,10 @@ impl Launcher {
 
     fn save(&self) -> Result<()> {
         let f = self.file.as_ref().context("there is no folder to keep it in")?;
-        let vodka = self.vodka.as_ref().map(|v| v.display().to_string()).unwrap_or_default();
-        crate::put_new(f, format!("{}\n{vodka}\n", self.layer.map_or("", Layer::id)).as_bytes(), true)
+        let [vodka, darner] = [&self.vodka, &self.darner].map(|m| m.as_ref().map(|v| format!("{}\n", v.display())).unwrap_or_default());
+        // (an older vicerpf reads the first two lines)
+        let vodka = if vodka.is_empty() { "\n".into() } else { vodka };
+        crate::put_new(f, format!("{}\n{vodka}{darner}", self.layer.map_or("", Layer::id)).as_bytes(), true)
     }
 
     pub fn json(&self, env: Env) -> Value {
@@ -132,16 +173,26 @@ impl Launcher {
             .into_iter()
             .map(|l| {
                 let root = self.root_of(l, env).ok();
-                json!({ "id": l.id(), "name": l.name(), "root": root, "found": root.as_deref().is_some_and(there) })
+                json!({ "id": l.id(), "name": l.name(), "root": root.as_ref().map(crate::shown), "found": root.as_deref().is_some_and(|r| found(l, r, env)) })
             })
             .collect();
-        json!({ "id": self.layer.map(Layer::id), "name": self.layer.map(Layer::name), "root": self.root, "chosen": self.chosen(), "fixed": self.fixed, "choices": choices })
+        let darner = self.layer == Some(Layer::Darner);
+        // `own`: the folder in use is the one picked beside darner.exe
+        let own = darner && self.root.is_some() && self.root == self.darner;
+        let warning = self.root.as_deref().filter(|_| darner).and_then(|r| left_behind(r, env));
+        json!({ "id": self.layer.map(Layer::id), "name": self.layer.map(Layer::name), "root": self.root.as_ref().map(crate::shown), "chosen": self.chosen(), "fixed": self.fixed, "own": own, "warning": warning, "choices": choices })
     }
 }
 
-/// Whether the launcher of a mods folder is there: that folder, or the one it goes in (a launcher that never had a mod has no mods folder yet).
-fn there(root: &Path) -> bool {
-    root.is_dir() || root.parent().is_some_and(Path::is_dir)
+/// Whether a launcher's program is beside this mods folder.
+fn beside(layer: Layer, mods: &Path) -> bool {
+    mods.parent().is_some_and(|d| has(layer, d))
+}
+
+/// Whether the launcher of a mods folder is there: that folder, or the one it goes in (a launcher that never had a mod has no mods
+/// folder yet). darner with its data moved may have neither.
+fn found(layer: Layer, root: &Path, env: Env) -> bool {
+    root.is_dir() || root.parent().is_some_and(Path::is_dir) || (layer == Layer::Darner && env("DARNER_HOME").is_some_and(|h| !h.is_empty() && Path::new(&h).is_dir()))
 }
 
 #[cfg(test)]
@@ -177,7 +228,7 @@ pub(crate) mod tests {
         // VODKA's folder is asked for once, and kept when another launcher is picked after it
         assert!(l.pick(Layer::Vodka, None, &env).is_err());
         assert_eq!(l.layer, Some(Layer::Darner), "a pick that failed changes nothing");
-        let vodka = vodka_mods(&d.join("games").join("vodka")).unwrap();
+        let vodka = mods_beside(Layer::Vodka, &d.join("games").join("vodka")).unwrap();
         l.pick(Layer::Vodka, Some(vodka.clone()), &env).unwrap();
         assert_eq!(open(None, None).root, Some(vodka.clone()));
         l.pick(Layer::Larp, None, &env).unwrap();
@@ -194,13 +245,76 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// The mods folder beside darner.exe is used once it was picked, also at the next start and after another launcher. Without a
+    /// pick, and back from it, it is darner's usual one.
+    #[test]
+    fn the_folder_beside_darner_is_kept() {
+        let (d, env) = world("darner");
+        let file = d.join("vicerpf/gui-launcher.txt");
+        let open = |layer| Launcher::open(None, layer, Some(file.clone()), &env).unwrap();
+        let (apps, usual) = (d.join("apps"), d.join("darner").join("mods"));
+        std::fs::create_dir_all(&apps).unwrap();
+        assert!(mods_beside(Layer::Darner, &apps).unwrap_err().to_string().contains("no darner.exe"));
+        std::fs::write(apps.join("Darner.exe"), "x").unwrap();
+        let own = mods_beside(Layer::Darner, &apps).unwrap();
+        assert_eq!(own, apps.join("mods"));
+        let mut l = open(None);
+        l.pick(Layer::Darner, None, &env).unwrap();
+        assert_eq!((l.root.clone(), l.json(&env)["own"].as_bool()), (Some(usual.clone()), Some(false)), "nobody picked it");
+        l.pick(Layer::Darner, Some(own.clone()), &env).unwrap();
+        for l in [&l, &open(None), &open(Some(Layer::Darner))] {
+            assert_eq!((l.root.clone(), l.chosen(), l.json(&env)["own"].as_bool()), (Some(own.clone()), true, Some(true)));
+        }
+        // with VODKA's kept beside it
+        l.pick(Layer::Vodka, Some(mods_beside(Layer::Vodka, &d.join("games").join("vodka")).unwrap()), &env).unwrap();
+        l = open(None);
+        assert_eq!(l.root, Some(d.join("games").join("vodka").join("mods")));
+        l.pick(Layer::Darner, None, &env).unwrap();
+        assert_eq!(l.root, Some(own.clone()));
+        // it goes away: asked again, while the window is open and at the next start
+        std::fs::rename(&apps, d.join("away")).unwrap();
+        assert!(!l.chosen() && !open(None).chosen());
+        assert_eq!(l.json(&env)["choices"][2]["root"], json!(crate::shown(&usual)));
+        std::fs::rename(d.join("away"), &apps).unwrap();
+        assert!(l.chosen() && open(None).chosen());
+        l.usual();
+        l.pick(Layer::Darner, None, &env).unwrap();
+        for l in [&l, &open(None)] {
+            assert_eq!((l.root.clone(), l.chosen(), l.json(&env)["own"].as_bool()), (Some(usual.clone()), true, Some(false)));
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// darner with its data moved: the mods folder stays the usual one, darner counts as found, and the pick is kept.
+    #[test]
+    fn darner_with_its_data_moved_keeps_its_mods_folder() {
+        let (d, env) = world("moved");
+        std::fs::remove_dir_all(d.join("darner")).unwrap();
+        std::fs::create_dir_all(d.join("home")).unwrap();
+        let set = |k: &str| if k == "DARNER_HOME" { Some(d.join("home").into_os_string()) } else { env(k) };
+        let open = || Launcher::open(None, None, Some(d.join("gui-launcher.txt")), &set).unwrap();
+        let mut l = open();
+        assert_eq!(l.json(&set)["choices"][2]["found"], json!(true));
+        l.pick(Layer::Darner, None, &set).unwrap();
+        for l in [l, open()] {
+            assert_eq!((l.root.clone(), l.chosen()), (Some(d.join("darner").join("mods")), true));
+            assert!(l.json(&set)["warning"].is_null());
+        }
+        // a mod that 0.18.0 put in the other folder
+        std::fs::create_dir_all(d.join("home/mods/vicerpf")).unwrap();
+        std::fs::write(d.join("home/mods/vicerpf/mods.json"), r#"{ "mods": [{ "name": "old one", "build": "1", "files": ["a.rpf/x"] }] }"#).unwrap();
+        assert!(open().json(&set)["warning"].as_str().unwrap().contains("old one"));
+        assert!(Launcher::open(None, Some(Layer::Larp), None, &set).unwrap().json(&set)["warning"].is_null());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// VODKA's folder goes away while the window is open: it is no pick any more, and its folder is asked for again.
     #[test]
     fn a_vodka_folder_that_is_gone_is_asked_for_again() {
         let (d, env) = world("gone");
         let mut l = Launcher::open(None, None, None, &env).unwrap();
         let (v, away) = (d.join("games").join("vodka"), d.join("games").join("away"));
-        l.pick(Layer::Vodka, Some(vodka_mods(&v).unwrap()), &env).unwrap();
+        l.pick(Layer::Vodka, Some(mods_beside(Layer::Vodka, &v).unwrap()), &env).unwrap();
         assert!(l.chosen());
         std::fs::rename(&v, &away).unwrap();
         assert!(!l.chosen());
@@ -258,7 +372,7 @@ pub(crate) mod tests {
         let mut l = Launcher::open(None, None, None, &none).unwrap();
         assert_eq!((l.root.clone(), l.chosen()), (None, false));
         assert!(l.pick(Layer::Larp, None, &none).is_err());
-        l.pick(Layer::Vodka, Some(vodka_mods(&d.join("games").join("vodka")).unwrap()), &none).unwrap();
+        l.pick(Layer::Vodka, Some(mods_beside(Layer::Vodka, &d.join("games").join("vodka")).unwrap()), &none).unwrap();
         assert!(l.chosen());
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -267,13 +381,13 @@ pub(crate) mod tests {
     fn vodkas_folder_is_the_one_with_vodka_exe() {
         let (d, _) = world("vodka");
         let v = d.join("games").join("vodka");
-        assert_eq!(vodka_mods(&v).unwrap(), v.join("mods"));
-        assert_eq!(vodka_mods(&v.join("mods")).unwrap(), v.join("mods"));
-        assert_eq!(vodka_mods(&v.join("vodka.exe")).unwrap(), v.join("mods"));
-        assert_eq!(vodka_mods(Path::new(&format!(" \"{}\" ", v.display()))).unwrap(), v.join("mods"));
-        assert!(vodka_mods(&v.join("other")).is_err());
-        assert!(vodka_mods(&d).unwrap_err().to_string().contains("no vodka.exe"));
-        assert!(vodka_mods(Path::new("vodka")).unwrap_err().to_string().contains("whole path"));
+        assert_eq!(mods_beside(Layer::Vodka, &v).unwrap(), v.join("mods"));
+        assert_eq!(mods_beside(Layer::Vodka, &v.join("mods")).unwrap(), v.join("mods"));
+        assert_eq!(mods_beside(Layer::Vodka, &v.join("vodka.exe")).unwrap(), v.join("mods"));
+        assert_eq!(mods_beside(Layer::Vodka, Path::new(&format!(" \"{}\" ", v.display()))).unwrap(), v.join("mods"));
+        assert!(mods_beside(Layer::Vodka, &v.join("other")).is_err());
+        assert!(mods_beside(Layer::Vodka, &d).unwrap_err().to_string().contains("no vodka.exe"));
+        assert!(mods_beside(Layer::Vodka, Path::new("vodka")).unwrap_err().to_string().contains("whole path"));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

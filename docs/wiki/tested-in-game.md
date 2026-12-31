@@ -4,7 +4,7 @@ What was tried in GTA VI itself, on Xbox build 1.0.2.1. If something isn't liste
 
 ## Every release
 
-Before a release goes out, the finished program does this under larp. Up to 0.16.0 it did it twice, since 0.17.0 once:
+Before a release goes out, the finished program does this under larp. It does it twice. 0.17.0 and 0.17.1 did it once:
 
 1. `mod loader` puts the newest mod loader in an empty mods folder.
 2. `mod install` installs a mod with three changed billboard models from a `.zip`.
@@ -14,6 +14,7 @@ This has passed for every release since 0.5.0:
 
 | Version | Date | Mod loader |
 |---|---|---|
+| 0.18.0 | Dec 31 | v0.2.10 |
 | 0.17.1 | Dec 29 | v0.2.8 |
 | 0.17.0 | Dec 28 | v0.2.8 |
 | 0.16.0 | Dec 26 | v0.2.7 |
@@ -32,6 +33,8 @@ This has passed for every release since 0.5.0:
 | 0.6.0 | Dec 18 | v0.2.1 |
 | 0.5.0 | Dec 18 | v0.2.0 |
 
+For 0.18.0 this was our own build of the released code, on one PC and a copied save. vicerpf made no `levels.rpf` for the mod, and the game read all three models from the small copy. A bad package was refused, and the game closed cleanly both times. An earlier build of the preview window, `vicerpf-app.exe`, also ran once this way. It installed the mod, the game read all three models, and **Uninstall** took it out again. All the game's files were the same as before.
+
 For 0.17.1 this was our own build of the released code, on a copied save. The game also started twice with the add-on car from 0.17.0's test: once moved over from 0.16.0, and once installed into an empty mods folder. Both times the game knew the car by its own key, with its own text and handling, and it drove. A bad package was refused, and the game closed cleanly all three times.
 
 For 0.17.0 this was our own build of the released code. The game also started twice with an add-on car: once with a car that 0.16.0 had installed and 0.17.0 moved over to its new way, and once with the same car installed fresh with 0.17.0. Both times the car's name, texts and handling were right, and it drove. A damaged package was refused.
@@ -42,6 +45,7 @@ For 0.16.0 this was a test build of that version. The game's pause menu and thre
 
 | What | Seen in the game | Launcher | Date |
 |---|---|---|---|
+| [The small install](install-a-mod.md) of 0.18.0, without a new `levels.rpf` | An edited prop, an edited building and an edited car under larp. An edited prop, an edited sign and an edited car under VODKA. | larp, VODKA | Dec 27 to 29 |
 | [The GTA V window](gta5-window.md) | One car, one ped and one map added with it, in one run. The car and the ped stood there whole. The map was a house, and the player stood on both of its floors. It had no lamp in it. | larp | Dec 24 |
 | [Cars from GTA V](gta5-cars.md) | Three add-on cars on the Banshee, driven. Three cars had clear windows, plates on the body and head lamps that light the road. Their tail lamps stayed dark or glowed weakly, and two had a driver's door that didn't open right. | larp | Dec 22 and 23 |
 | [A van and a motorbike from GTA V](gta5-bikes-vans.md) | One of each, driven. An earlier build of the bike stood on its nose the first time it was spawned. One van had no plate and blue streaks in its windows. | larp | Dec 22 and 23 |
@@ -80,6 +84,8 @@ For 0.16.0 this was a test build of that version. The game's pause menu and thre
 - A mod under darner, by us. One person told us their replaced speech plays there.
 - Mods on a PS5.
 - Whether a sound you add plays. Replaced ones do.
+- What's new in 0.18.0: a mod's own pack that goes in with the mod, added files and edited map data with the small install, the make of a car from GTA V, and the edge of a new picture for a leaf or a fence.
+- 0.18.0 under a launcher other than larp, and a start of the game after a car was uninstalled with it.
 - What's new in 0.17.1: a sound fitted into a pack that the game loads whole, a stereo sound packed again, an item that plays from another sound pack, the lower levels of detail of an edited model, the spot on a very large GTA V map, and the switches for `.asi` files and Lua mods.
 - The edits that are new in 0.17.0: audio settings, navmeshes, motion matchers and the two `.zdatb` files.
 - A ped with a picture inside its `.ydd`.

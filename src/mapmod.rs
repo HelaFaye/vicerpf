@@ -94,6 +94,9 @@ const MOST_PIXELS: u64 = 8192 * 8192;
 /// The most things a mod may place, and the most props they may become.
 const MOST_PLACED: usize = 100_000;
 
+/// The most models of a kind that is not converted yet that are named. `--json` has them all.
+const MOST_NAMED: usize = 40;
+
 /// The most collision files a map gets, and the most bytes of collision in them and in its props. An interior that is
 /// placed many times has its own copy at each place.
 const MOST_GROUND: (usize, u64) = (4096, 512 << 20);
@@ -226,15 +229,15 @@ struct Mod {
     lines: HashMap<u32, Vec<u32>>,
     /// the collision that GTA V's `.ytyp` files name for a model of the mod, when no `.ytyp` of the mod has it
     physics: HashMap<u32, u32>,
-    /// models of kinds that are not converted yet: `.ydd` and `.yft`
-    others: HashSet<u32>,
+    /// models of a kind that is not converted yet, `.ydd`, and the file each is in
+    others: HashMap<u32, String>,
     maps: Vec<Map>,
     types: HashMap<u32, Archetype>,
     /// files that do not read, with why
     broken: Vec<(String, String)>,
     /// the collision files that `--skip` leaves out
     skipped: Vec<String>,
-    counts: [usize; 5],
+    counts: [usize; 6],
 }
 
 impl Mod {
@@ -256,6 +259,7 @@ impl Mod {
         }
         let mut m = Mod { skipped, ..Mod::default() };
         let mut packed = 0;
+        let mut breakable = Vec::new();
         for (rel, path) in files {
             let low = rel.to_lowercase();
             let Some((stem, ext)) = low.rsplit('/').next().and_then(|n| n.rsplit_once('.')) else { continue };
@@ -275,8 +279,12 @@ impl Mod {
                     }
                     4
                 }
-                "ydd" | "yft" => {
-                    m.others.insert(hash);
+                "yft" => {
+                    breakable.push((hash, (stem.to_string(), path)));
+                    continue;
+                }
+                "ydd" => {
+                    m.others.entry(hash).or_insert(format!("{stem}.{ext}"));
                     continue;
                 }
                 "ymap" | "ytyp" => {
@@ -296,6 +304,13 @@ impl Mod {
                 _ => continue,
             };
             m.counts[kind] += 1;
+        }
+        // a .ydr of the same name counts before it
+        for (hash, x) in breakable {
+            if let std::collections::btree_map::Entry::Vacant(e) = m.models.entry(hash) {
+                e.insert(x);
+                m.counts[5] += 1;
+            }
         }
         if m.maps.is_empty() {
             let why = match (m.broken.first(), packed) {
@@ -327,7 +342,7 @@ impl Mod {
         // the parts of interiors that are on somewhere
         let on: HashSet<u32> = self.maps.iter().flat_map(|x| &x.entities).filter_map(|e| e.interior.as_ref()).flatten().copied().collect();
         // the models of the mod itself, before any of GTA V's
-        let own: HashSet<u32> = self.models.keys().chain(&self.others).copied().collect();
+        let own: HashSet<u32> = self.models.keys().chain(self.others.keys()).copied().collect();
         let mut seen = HashSet::new();
         while let Some(name) = todo.pop() {
             if !seen.insert(name) {
@@ -355,17 +370,19 @@ impl Mod {
                 todo.extend(i.entities.iter().chain(i.sets.iter().filter(|s| on.contains(&s.0)).flat_map(|s| s.1.iter().map(|x| &x.1))).filter(|e| full(e)).map(|e| e.archetype));
             }
             let (interior, drawables, physics) = a.map_or((false, 0, theirs.1), |a| (a.interior.is_some(), a.drawables, a.physics));
+            // a .ytyp says when a model can break, and then it is the .yft that is shown
+            let kinds = if a.is_some_and(|a| a.asset_kind == 1) { ["yft", "ydr"] } else { ["ydr", "yft"] };
             // without a .ytyp, the .ytd most likely has the model's name
             let textures = a.map_or(name, |a| a.textures);
             let model = self.shows(name);
             // the mod's own model can be in a .ydd
-            let has = self.models.contains_key(&model) || self.others.contains(&model) || drawables != 0 && self.others.contains(&drawables);
+            let has = self.models.contains_key(&model) || self.others.contains_key(&model) || drawables != 0 && self.others.contains_key(&drawables);
             if !interior && !has {
-                if let Some(p) = find(model, "ydr") {
+                if let Some(p) = kinds.into_iter().find_map(|k| find(model, k)) {
                     self.models.insert(model, (low_stem(&p), p.clone()));
                     taken.push(p);
-                } else if stock.has(model, "yft") || drawables != 0 && stock.has(drawables, "ydd") {
-                    self.others.insert(model);
+                } else if let Some(p) = stock.first(drawables, "ydd").filter(|_| drawables != 0) {
+                    self.others.insert(model, p.file_name().map_or(String::new(), |n| n.to_string_lossy().to_lowercase()));
                 }
             }
             if !interior && !self.models.contains_key(&model) {
@@ -481,9 +498,10 @@ fn after(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     place::unit([w * p + x * s + y * r - z * q, w * q - x * r + y * s + z * p, w * r + x * q - y * p + z * s, w * s - x * p - y * q - z * r])
 }
 
-/// All that the mod's maps place, the things in its interiors too, and the interiors.
-fn stands(m: &Mod, left: &mut Left) -> Result<(Vec<Stand>, Vec<Room>, BTreeSet<u32>)> {
-    let (mut out, mut rooms) = (Vec::new(), Vec::new());
+/// All that the mod's maps place, the things in its interiors too, and the interiors. Then GTA V's models that are not in
+/// the mod, and the files of the ones that are not converted yet, with how often each is placed.
+fn stands(m: &Mod, left: &mut Left) -> Result<(Vec<Stand>, Vec<Room>, BTreeSet<u32>, BTreeMap<String, usize>)> {
+    let (mut out, mut rooms, mut later) = (Vec::new(), Vec::new(), BTreeMap::new());
     let mut foreign = BTreeMap::<u32, usize>::new();
     let mut add = |e: &Entity, position: [f32; 3], rotation: [f32; 4], least: f32, left: &mut Left| {
         let mut no = |why: &str| *left.entry(why.to_string()).or_default() += 1;
@@ -496,8 +514,10 @@ fn stands(m: &Mod, left: &mut Left) -> Result<(Vec<Stand>, Vec<Room>, BTreeSet<u
         }
         let model = m.shows(e.archetype);
         if !m.models.contains_key(&model) {
-            if m.others.contains(&model) || archetype.is_some_and(|a| m.others.contains(&a.drawables) || matches!(a.asset_kind, 1 | 3)) {
-                return no("models in a .ydd or a .yft, which this command does not convert yet");
+            let file = m.others.get(&model).or_else(|| m.others.get(&archetype?.drawables));
+            if file.is_some() || archetype.is_some_and(|a| a.asset_kind == 3) {
+                *later.entry(file.cloned().unwrap_or_else(|| format!("0x{model:08X}"))).or_default() += 1;
+                return no("models in a .ydd, which this command does not convert yet");
             }
             return *foreign.entry(e.archetype).or_default() += 1;
         }
@@ -539,7 +559,7 @@ fn stands(m: &Mod, left: &mut Left) -> Result<(Vec<Stand>, Vec<Room>, BTreeSet<u
     if !foreign.is_empty() {
         *left.entry(format!("things of {} models that are GTA V's own and not in the mod", foreign.len())).or_default() += foreign.values().sum::<usize>();
     }
-    Ok((out, rooms, foreign.keys().map(|&a| m.shows(a)).collect()))
+    Ok((out, rooms, foreign.keys().map(|&a| m.shows(a)).collect(), later))
 }
 
 /// The archetypes that the mod's maps place, those of its interiors too.
@@ -555,8 +575,8 @@ fn placed(m: &Mod) -> HashSet<u32> {
 /// The models of the mod that no map of it places.
 fn idle(m: &Mod) -> Vec<&str> {
     let shown: HashSet<u32> = placed(m).iter().map(|&a| m.shows(a)).collect();
-    // hi@x is x once more, for close by
-    let again = |stem: &str| stem.strip_prefix("hi@").is_some_and(|s| m.models.contains_key(&joaat(s)));
+    // hi@x is x once more, for close by, and so is x_hi
+    let again = |stem: &str| stem.strip_prefix("hi@").or_else(|| stem.strip_suffix("_hi")).is_some_and(|s| m.models.contains_key(&joaat(s)));
     m.models.iter().filter(|(h, (stem, _))| !shown.contains(*h) && !again(stem)).map(|(_, x)| x.0.as_str()).collect()
 }
 
@@ -564,9 +584,22 @@ const STOCK: &str = "GTA V's own models that it places, by the joaat of their na
 
 const EXPORT: &str = "Export them from your own GTA V into a folder and give that with --gta5";
 
+/// The files that are not converted yet, the one that is placed most first.
+fn later_note(later: &BTreeMap<String, usize>) -> Option<String> {
+    let mut l: Vec<_> = later.iter().collect();
+    l.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
+    let l: Vec<String> = l.into_iter().map(|(f, n)| format!("{f} ({n})")).collect();
+    (!l.is_empty()).then(|| format!("models in a .ydd that are left out, and how often the maps place each: {}", first(&l, MOST_NAMED)))
+}
+
 /// The first eight of `l`, and how many more there are.
 fn some(l: &[String]) -> String {
-    let more = l.len().saturating_sub(8);
+    first(l, 8)
+}
+
+/// The first `n` of `l`, and how many more there are.
+fn first(l: &[String], n: usize) -> String {
+    let more = l.len().saturating_sub(n);
     format!("{}{}", l[..l.len() - more].join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })
 }
 
@@ -723,7 +756,7 @@ enum Solid<'a> {
     Model,
     /// the `.ybn` that an archetype names: its name and path
     File(&'a str, &'a Path),
-    /// the model file has some, but no archetype names it
+    /// the model file has some, but its archetypes say that the model has none
     Unused,
     None,
 }
@@ -738,13 +771,19 @@ fn solid_of<'a>(m: &'a Mod, types: &[Option<&Archetype>], inside: bool) -> Solid
     let named: HashSet<u32> = types.iter().flatten().map(|a| a.physics).collect();
     match m.collision.iter().find(|(s, _)| named.contains(&joaat(s))) {
         Some((stem, path)) => Solid::File(stem, path),
+        // GTA V's own props name a group there that has no file of its own, as in prop_roadcone for all the cones
+        None if inside && named.iter().any(|n| *n != 0) => Solid::Model,
         None if inside => Solid::Unused,
         None => Solid::None,
     }
 }
 
-/// The same for `model`, which can also have the collision that GTA V has for it.
+/// The same for `model`, which can also have the collision that GTA V has for it. A `.yft` stands on what is inside it,
+/// and its archetypes don't say so.
 fn solid_for<'a>(m: &'a Mod, model: u32, types: &[Option<&Archetype>], inside: bool) -> Solid<'a> {
+    if inside && m.models.get(&model).is_some_and(|x| x.1.extension().is_some_and(|e| e.eq_ignore_ascii_case("yft"))) {
+        return Solid::Model;
+    }
     match solid_of(m, types, inside) {
         Solid::None => match m.collision.iter().find(|(s, _)| m.physics.get(&model) == Some(&joaat(s))) {
             Some((stem, path)) => Solid::File(stem, path),
@@ -969,13 +1008,12 @@ fn prefers(model: u32, archetypes: &[Option<&Archetype>]) -> u32 {
 fn pieces(set: &str, m: &Mod, model: u32, archetypes: &[Option<&Archetype>], donor: &(Vec<u8>, u64), pictures: &mut Pictures, left: &mut Left, notes: &mut Vec<String>) -> Result<(Vec<Piece>, Option<u32>, Vec<Face>)> {
     let (name, path) = &m.models[&model];
     let d = std::fs::read(path)?;
-    let read = ydr::read(&d, name)?;
+    let read = ydr::read_prop(&d, name)?;
     let (v, p) = ytd::blocks(&d)?;
-    let own = ytd::inside(&v, &p).map(|t| t.0).unwrap_or_default();
-    let mut data = v;
-    let virt = data.len();
-    data.extend(p);
-    let shaders = ydr::shaders_of(&R { d: &data, virt }, 0, |_| false, &mut 0)?;
+    let own = read.pictures(&v, &p);
+    if read.apart > 0 {
+        notes.push(format!("{name}: {} of its parts have a model of their own, as a car's wheels do, and those are left out", read.apart));
+    }
     let inside = !read.collision.triangles.is_empty() || !read.collision.left.is_empty();
     let (mut solid, mut lies) = (None, None);
     match solid_for(m, model, archetypes, inside) {
@@ -985,7 +1023,7 @@ fn pieces(set: &str, m: &Mod, model: u32, archetypes: &[Option<&Archetype>], don
             lies = zbn::convert(&d, &bound::IDENTITY).and_then(|x| ground_of(&x.0)).ok().map(|g| (stem, ground_box(&g)));
             solid = Some((d, Some(joaat(stem))));
         }
-        Solid::Unused => notes.push(format!("{name}: it has collision inside, but its .ytyp does not name it, so you walk through it")),
+        Solid::Unused => notes.push(format!("{name}: it has collision inside, but its .ytyp says it has none, so you walk through it")),
         Solid::None => {}
     }
     let textures = prefers(model, archetypes);
@@ -994,7 +1032,7 @@ fn pieces(set: &str, m: &Mod, model: u32, archetypes: &[Option<&Archetype>], don
     let (mut out, mut rest) = (Vec::new(), Vec::new());
     for (i, g) in read.drawable.geometries.iter().enumerate() {
         let mut no = |why: &str| *left.entry(format!("triangles {why}")).or_default() += g.indices.len() / 3;
-        let through = shaders.get(g.shader).map_or(Some(false), shows_through);
+        let through = read.shaders.get(g.shader).and_then(Option::as_ref).map_or(Some(false), shows_through);
         if through == Some(true) {
             no("of glass, decals and other see-through parts");
             rest.extend(faces(g));
@@ -1084,7 +1122,7 @@ fn solids(m: &Mod, rooms: &[Room], used: &HashSet<u32>, spot: Spot, map: Box3, l
     // a building's collision can have a type of its own, without a model and in no map
     let placed = placed(m);
     let mut of_models: HashSet<u32> = m.physics.values().copied().collect();
-    let shows = |a: &Archetype| m.models.contains_key(&a.asset) || [a.asset, a.drawables].iter().any(|h| m.others.contains(h));
+    let shows = |a: &Archetype| m.models.contains_key(&a.asset) || [a.asset, a.drawables].iter().any(|h| m.others.contains_key(h));
     of_models.extend(m.types.values().filter(|a| placed.contains(&a.name) || shows(a)).map(|a| a.physics));
     let (mut out, mut lost) = (Vec::new(), Vec::new());
     for (stem, path) in &m.collision {
@@ -1199,6 +1237,19 @@ fn under_ceilings(geometries: &[Geometry], lights: &[[f32; 3]]) -> Vec<[f32; 3]>
     lights.iter().filter_map(|&p| ceiling(geometries, p)).take(MOST_LAMPS + 1).collect()
 }
 
+/// The pictures these models name, in lower case, and where the lights of each get a lamp.
+fn wanted<'a>(m: &Mod, models: impl Iterator<Item = &'a u32>) -> (BTreeSet<String>, BTreeMap<u32, Vec<[f32; 3]>>) {
+    let (mut wanted, mut lights) = (BTreeSet::new(), BTreeMap::new());
+    for h in models {
+        // one that does not read is reported when its props are made
+        if let Ok(x) = std::fs::read(&m.models[h].1).map_err(anyhow::Error::from).and_then(|d| ydr::read_prop(&d, "")) {
+            lights.insert(*h, under_ceilings(&x.drawable.geometries, &x.lights));
+            wanted.extend(x.maps.into_iter().filter_map(|t| t.0).map(|t| t.to_lowercase()));
+        }
+    }
+    (wanted, lights)
+}
+
 /// Where the mod's own lamps hang, in GTA V: `lights` has the points of each model. Two within 1 m are one.
 fn hung(stands: &[Stand], lights: &BTreeMap<u32, Vec<[f32; 3]>>) -> Vec<[f32; 3]> {
     let mut out: Vec<[f32; 3]> = Vec::new();
@@ -1244,7 +1295,8 @@ pub fn addon(ctx: &Ctx, ask: &Ask) -> Result<Added> {
             notes.push(format!("these files of the --gta5 folder do not read: {}", some(&stock.broken)));
         }
     }
-    let (stands, rooms, missing) = stands(&m, &mut left)?;
+    let (stands, rooms, missing, later) = stands(&m, &mut left)?;
+    notes.extend(later_note(&later));
     let idle: Vec<String> = idle(&m).into_iter().map(String::from).collect();
     let missing: Vec<String> = missing.into_iter().map(|h| format!("0x{h:08X}")).collect();
     let idle_note = (!idle.is_empty()).then(|| {
@@ -1268,14 +1320,7 @@ pub fn addon(ctx: &Ctx, ask: &Ask) -> Result<Added> {
             l.push(s.archetype);
         }
     }
-    let (mut wanted, mut lights) = (BTreeSet::new(), BTreeMap::new());
-    for h in models.keys() {
-        // one that does not read is reported below
-        if let Ok(x) = std::fs::read(&m.models[h].1).map_err(anyhow::Error::from).and_then(|d| ydr::read(&d, "")) {
-            lights.insert(*h, under_ceilings(&x.drawable.geometries, &x.lights));
-            wanted.extend(x.maps.into_iter().filter_map(|t| t.0).map(|t| t.to_lowercase()));
-        }
-    }
+    let (wanted, lights) = wanted(&m, models.keys());
     let mut pictures = Pictures { mods, stored: HashMap::new(), made: HashMap::new(), files: BTreeMap::new(), lacking: BTreeSet::new() };
     for (i, (_, path)) in m.textures.iter().enumerate() {
         let read = std::fs::read(path).map_err(anyhow::Error::from).and_then(|d| ytd::blocks(&d)).and_then(|(v, p)| ytd::dictionary(&v, &p, 0));
@@ -1577,16 +1622,17 @@ pub fn addon(ctx: &Ctx, ask: &Ask) -> Result<Added> {
     if crate::quiet() {
     } else if ctx.json {
         crate::emit(&mut std::io::stdout(), serde_json::json!({
-            "written": out, "name": set, "from": spot.from, "at": spot.at, "turn": spot.turn, "low": b.0, "high": b.1, "props": count, "placed": placed.notes.placed,
+            "written": crate::shown(out), "name": set, "from": spot.from, "at": spot.at, "turn": spot.turn, "low": b.0, "high": b.1, "props": count, "placed": placed.notes.placed,
             "pictures": used, "collision": solid.len(), "solid_props": with, "ground": { "all": ground.0, "kept": ground.1, "from_above": from_above },
-            "floor": floor_sizes(floor.iter().fold([0.0; 3], |a, f| plus(a, f.size))), "refuse": refuse.iter().map(Refuse::json).collect::<Vec<_>>(), "lamps": spots.len(), "lamps_in_rooms": in_rooms, "go": go, "left_out": left, "not_placed": idle, "missing_models": missing, "missing_pictures": lacking, "from_gta5": from_gta5, "notes": &notes,
+            "floor": floor_sizes(floor.iter().fold([0.0; 3], |a, f| plus(a, f.size))), "refuse": refuse.iter().map(Refuse::json).collect::<Vec<_>>(), "lamps": spots.len(), "lamps_in_rooms": in_rooms, "go": go, "left_out": left, "not_placed": idle, "not_converted": later, "missing_models": missing, "missing_pictures": lacking, "from_gta5": from_gta5.iter().map(crate::shown).collect::<Vec<_>>(), "notes": &notes,
         }))?;
     } else {
-        let [models, ground, maps, types, textures] = m.counts;
-        println!("read {}, {}, {}, {}, {}", many(models, ".ydr"), many(ground, ".ybn"), many(maps, ".ymap"), many(types, ".ytyp"), many(textures, ".ytd"));
+        let [models, ground, maps, types, textures, breakable] = m.counts;
+        let and_yft = |n: usize| if n > 0 { format!(", {}", many(n, ".yft")) } else { String::new() };
+        println!("read {}{}, {}, {}, {}, {}", many(models, ".ydr"), and_yft(breakable), many(ground, ".ybn"), many(maps, ".ymap"), many(types, ".ytyp"), many(textures, ".ytd"));
         if ask.gta5.is_some() {
             let of = |ext: &str| from_gta5.iter().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext))).count();
-            println!("used {}, {}, {}, {} of GTA V from the --gta5 folder", many(of("ydr"), ".ydr"), many(of("ybn"), ".ybn"), many(of("ytyp"), ".ytyp"), many(of("ytd"), ".ytd"));
+            println!("used {}{}, {}, {}, {} of GTA V from the --gta5 folder", many(of("ydr"), ".ydr"), and_yft(of("yft")), many(of("ybn"), ".ybn"), many(of("ytyp"), ".ytyp"), many(of("ytd"), ".ytd"));
         }
         println!("{set} is in {}: {}, placed {} times, {}, {}", out.display(), many(count, "new prop"), placed.notes.placed, many(used, "picture"), many(solid.len(), "collision file"));
         if with > 0 {
@@ -1714,7 +1760,7 @@ mod tests {
             entity("prop_of_the_game", [9.0; 3], [0.0, 0.0, 0.0, 1.0], 5),
         ]);
         let mut left = Left::new();
-        let (l, rooms, _) = stands(&m, &mut left).unwrap();
+        let (l, rooms, ..) = stands(&m, &mut left).unwrap();
         assert_eq!(l.iter().map(|s| (s.model, s.archetype)).collect::<Vec<_>>(), [(joaat("wall"), joaat("house")), (joaat("wall"), joaat("wall"))]);
         near(&l[0].rotation, &back(QUARTER)); // outside it stays as the file has it
         near(&[l[0].lod, l[1].lod], &[80.0, 80.0]);
@@ -1751,7 +1797,7 @@ mod tests {
             sets: vec![(joaat("off"), vec![(0, entity("table", [0.0; 3], [0.0, 0.0, 0.0, 1.0], 0)), (0, entity("stock_sofa", [0.0; 3], [0.0, 0.0, 0.0, 1.0], 0))])],
         };
         // the shell replaces a model that only GTA V's own map places
-        let models = ["chair", "table", "wall", "hi@wall", "shell"];
+        let models = ["chair", "table", "wall", "hi@wall", "wall_hi", "shell"];
         let types = || vec![archetype("bar", "bar", Some(inside.clone())), archetype("house", "wall", None)];
         let first = vec![entity("bar", [0.0; 3], [0.0, 0.0, 0.0, 1.0], 0), entity("house", [0.0; 3], [0.0, 0.0, 0.0, 1.0], 0), entity("stock_tree", [0.0; 3], [0.0, 0.0, 0.0, 1.0], 5),
             entity("stock_far", [0.0; 3], [0.0, 0.0, 0.0, 1.0], 1)]; // a stand-in, left out also when the mod has it
@@ -1760,7 +1806,7 @@ mod tests {
         assert_eq!((idle(&m), stands(&m, &mut Left::new()).unwrap().2), (vec!["shell"], stock.clone()));
         // with GTA V's map in the folder it has its place
         m.maps.push(Map { entities: vec![entity("shell", [7.0, 8.0, 9.0], [0.0, 0.0, 0.0, 1.0], 0)], ..Map::default() });
-        let (l, _, missing) = stands(&m, &mut Left::new()).unwrap();
+        let (l, _, missing, _) = stands(&m, &mut Left::new()).unwrap();
         assert!(idle(&m).is_empty() && missing == stock);
         assert!(l.iter().any(|s| s.model == joaat("shell") && s.position == [7.0, 8.0, 9.0]));
         let l: Vec<String> = (0..10).map(|i| i.to_string()).collect();
@@ -1799,18 +1845,19 @@ mod tests {
         let stock = Files::open(&d).unwrap();
         let of = |placed: &[&str]| {
             let mut m = a_mod(&["wall"], Vec::new(), placed.iter().map(|n| entity(n, [0.0; 3], [0.0, 0.0, 0.0, 1.0], 0)).collect());
-            m.others.insert(joaat("vases")); // vases.ydd
+            m.others.insert(joaat("vases"), "vases.ydd".into());
             m
         };
-        let mut m = of(&["wall", "vase", "tree", "car"]);
+        let mut m = of(&["wall", "vase", "tree"]);
         let (taken, unclear) = m.fill(&stock).unwrap();
         assert_eq!(names(&taken), ["wall.ytd", "wall_col.ybn", "walls.ytd"], "only pictures and collision for the mod's own wall");
         assert!(unclear.len() == 1 && unclear[0].matches("big.ytd").count() == 2, "{unclear:?}");
         assert_eq!(m.collision.keys().collect::<Vec<_>>(), ["wall_col"]);
         let mut left = Left::new();
-        let l = stands(&m, &mut left).unwrap().0;
+        let (l, _, _, later) = stands(&m, &mut left).unwrap();
         assert_eq!(l.iter().map(|s| s.model).collect::<Vec<_>>(), [joaat("wall")]);
-        assert_eq!(left.iter().find(|x| x.0.contains(".ydd")).unwrap().1, &2, "the vase and the car: {left:?}");
+        assert_eq!(later, [("vases.ydd".to_string(), 1)].into(), "by the name of its file");
+        assert_eq!(left.iter().find(|x| x.0.contains(".ydd")).unwrap().1, &1, "the vase: {left:?}");
         // the wall has no .ytyp of the mod, so the file inside still counts and its pictures come from its own .ytd first
         let wall: Vec<_> = l.iter().map(|s| m.types.get(&s.archetype)).collect();
         assert_eq!((wall[0].is_none(), solid_for(&m, joaat("wall"), &wall, true)), (true, Solid::Model));
@@ -1845,34 +1892,41 @@ mod tests {
                 vec![("name", V::N(joaat(name))), ("assetName", V::N(joaat(asset))), ("assetType", V::N(kind)), ("lodDist", V::F(vec![50.0])), ("textureDictionary", V::N(joaat("woods"))),
                     ("drawableDictionary", V::N(drawables)), ("physicsDictionary", V::N(joaat(physics)))]
             };
-            let l = vec![made.put("CBaseArchetypeDef", of("bench", asset, 2, 0, "bench_col")), made.put("CBaseArchetypeDef", of("tree", "tree", 3, drawables, "tree")), made.put("CBaseArchetypeDef", of("wall", "other", 2, 0, "wall"))];
+            let l = vec![made.put("CBaseArchetypeDef", of("bench", asset, 2, 0, "bench_col")), made.put("CBaseArchetypeDef", of("tree", "tree", 3, drawables, "tree")), made.put("CBaseArchetypeDef", of("wall", "other", 2, 0, "wall")),
+                made.put("CBaseArchetypeDef", of("cone", "cone", 1, 0, "cone")), made.put("CBaseArchetypeDef", of("post", "post", 2, 0, "post")), made.put("CBaseArchetypeDef", of("gate", "gate", 1, 0, "gate")),
+                made.put("CBaseArchetypeDef", of("cup", "cup", 3, joaat("cups"), ""))];
             let root = made.put("CMapTypes", vec![("name", V::N(5)), ("archetypes", V::P(l))]);
             made.file(root)
         };
         std::fs::write(d.join("props.ytyp"), ytyp("bench_a", 9)).unwrap();
         std::fs::write(d.join("gtxd.meta"), "<a><Item><parent>mapdetail</parent><child>woods</child></Item></a>").unwrap();
         // the wall is the mod's, nothing names the chair, and the lamp is only a file
-        for f in ["Bench_A.ydr", "bench_col.ybn", "woods.ytd", "mapdetail.ytd", "wall.ydr", "chair.ydr", "lamp.ydr", "lamp.ytd", "car.yft", "far.ydr", "off.ydr"] {
+        for f in ["Bench_A.ydr", "bench_col.ybn", "woods.ytd", "mapdetail.ytd", "wall.ydr", "chair.ydr", "lamp.ydr", "lamp.ytd", "car.yft", "far.ydr", "off.ydr", "cone.ydr", "cone.yft", "post.ydr", "post.yft", "cups.ydd"] {
             std::fs::write(d.join(f), f).unwrap();
         }
         let at = |name: &str, level: u32| entity(name, [0.0; 3], [0.0, 0.0, 0.0, 1.0], level);
         let inside = Interior { entities: vec![at("lamp", 0)], rooms: Vec::new(), portals: Vec::new(), flags: 0, zones: 0, sets: vec![(7, vec![(0, at("off", 0))])] };
         let made = || {
             let types = vec![archetype("wall", "wall", None), archetype("bar", "bar", Some(inside.clone()))];
-            a_mod(&["wall"], types, vec![at("wall", 0), at("bench", 0), at("tree", 5), at("bar", 0), at("car", 0), at("far", 1), at("gone", 0)])
+            a_mod(&["wall"], types, vec![at("wall", 0), at("bench", 0), at("tree", 5), at("bar", 0), at("car", 0), at("far", 1), at("gone", 0), at("cone", 0), at("post", 0), at("gate", 0), at("cup", 0)])
         };
         let mut m = made();
         let (taken, unclear) = m.fill(&Files::open(&d).unwrap()).unwrap();
-        assert_eq!(names(&taken), ["bench_a.ydr", "bench_col.ybn", "lamp.ydr", "lamp.ytd", "mapdetail.ytd", "props.ytyp", "woods.ytd"].map(String::from));
+        assert_eq!(names(&taken), ["bench_a.ydr", "bench_col.ybn", "car.yft", "cone.yft", "lamp.ydr", "lamp.ytd", "mapdetail.ytd", "post.ydr", "props.ytyp", "woods.ytd"].map(String::from), "the cone is one that can break");
         assert!(unclear.is_empty());
         assert_eq!(m.models[&joaat("wall")].1, PathBuf::from("wall.ydr"), "the mod's own stays");
         assert_eq!(m.shows(joaat("wall")), joaat("wall"));
         assert_eq!(m.lines[&joaat("woods")], ["woods", "mapdetail"].map(joaat));
         let mut left = Left::new();
-        let (l, _, missing) = stands(&m, &mut left).unwrap();
-        assert_eq!(l.iter().map(|s| s.model).collect::<BTreeSet<_>>(), ["wall", "bench_a", "lamp"].map(joaat).into());
-        assert_eq!(missing, BTreeSet::from([joaat("gone")]));
-        assert_eq!(left.iter().find(|x| x.0.contains(".yft")).unwrap().1, &2, "{left:?}");
+        let (l, _, missing, later) = stands(&m, &mut left).unwrap();
+        assert_eq!(l.iter().map(|s| s.model).collect::<BTreeSet<_>>(), ["wall", "bench_a", "lamp", "car", "cone", "post"].map(joaat).into());
+        assert_eq!(missing, BTreeSet::from([joaat("gone"), joaat("gate")]), "the gate can break, and its file is not there");
+        assert_eq!(left.iter().find(|x| x.0.contains(".ydd")).unwrap().1, &2, "{left:?}");
+        assert_eq!(later, [("cups.ydd".to_string(), 1), (format!("0x{:08X}", joaat("tree")), 1)].into(), "the tree is only in a .ytyp");
+        assert_eq!(later_note(&BTreeMap::new()), None);
+        let many: BTreeMap<String, usize> = (0..42).map(|i| (format!("m{i:02}.ydd"), i)).collect();
+        let note = later_note(&many).unwrap();
+        assert!(note.contains("each: m41.ydd (41), m40.ydd (40), ") && note.ends_with("m02.ydd (2) and 2 more"), "{note}");
         // two that differ stop it, but only when the maps use them
         std::fs::write(d.join("old/chair.ydr"), "another").unwrap();
         assert!(made().fill(&Files::open(&d).unwrap()).is_ok());
@@ -1935,7 +1989,7 @@ mod tests {
         place.interior = Some(vec![joaat("on")]);
         let mut m = a_mod(&["chair", "table"], vec![archetype("bar", "bar", Some(inside))], vec![place]);
         let mut left = Left::new();
-        let (l, rooms, _) = stands(&m, &mut left).unwrap();
+        let (l, rooms, ..) = stands(&m, &mut left).unwrap();
         assert_eq!(l.len(), 2);
         // two metres along x become two along y, and the chair turns with the room
         near(&l[0].position, &[10.0, 22.0, 31.0]);
@@ -2128,13 +2182,23 @@ mod tests {
         assert_eq!(solid_of(&m, &[Some(&bare)], true), Solid::Unused);
         assert_eq!(solid_of(&m, &[Some(&Archetype { asset: 0, ..of("a", 0) })], true), Solid::Unused);
         assert_eq!(solid_of(&m, &[Some(&own), None], false), Solid::None);
+        // GTA V's own props name a group that has no file
+        let group = of("a", joaat("walls"));
+        assert_eq!(solid_of(&m, &[Some(&group)], true), Solid::Model);
+        assert_eq!(solid_of(&m, &[Some(&group), Some(&named)], true), file, "a file that is there comes first");
+        assert_eq!(solid_of(&m, &[Some(&group)], false), Solid::None);
+        // a .yft that can break has its own, whatever its archetype names
+        assert_eq!(solid_for(&m, joaat("wall"), &[Some(&bare)], true), Solid::Unused);
+        m.models.insert(joaat("wall"), ("wall".into(), PathBuf::from("wall.YFT")));
+        assert_eq!(solid_for(&m, joaat("wall"), &[Some(&bare)], true), Solid::Model);
+        assert_eq!(solid_for(&m, joaat("wall"), &[Some(&bare)], false), Solid::None);
         let a = ([0.0; 3], [2.0; 3]);
         assert_eq!([apart(a, ([1.0; 3], [9.0; 3])), apart(a, ([1.0, 1.0, 62.0], [2.0, 2.0, 63.0])), apart(([1.0, 1.0, 62.0], [2.0, 2.0, 63.0]), a)], [0.0, 60.0, 60.0]);
     }
 
     #[test]
     fn what_is_see_through_is_known_by_its_shader() {
-        let of = |name: &str, bucket: u8| shows_through(&ydr::Shader { name: joaat(name), bucket, textures: Vec::new() });
+        let of = |name: &str, bucket: u8| shows_through(&ydr::Shader { name: joaat(name), bucket, textures: Vec::new(), body: false });
         assert_eq!([of("cutout_um", 3), of("trees", 3), of("default", 1)], [None; 3]);
         assert_eq!([of("decal_tnt", 2), of("glass", 0), of("cutout_fence", 3)], [Some(true); 3]);
         assert_eq!([of("default", 0), of("one_nobody_knows", 0)], [Some(false); 2]);
@@ -2156,17 +2220,41 @@ mod tests {
         let e = made.put("CEntityDef", thing(joaat("wall"), [1.0, 2.0, 3.0], u32::MAX));
         let root = made.put("CMapData", vec![("name", V::N(7)), ("parent", V::N(0)), ("entities", V::P(vec![e])), ("carGenerators", V::P(vec![]))]);
         std::fs::write(d.join("stream").join("B.YMAP"), made.file(root)).unwrap();
-        for f in ["Wall.ydr", "stream/wall.ydr", "wall.ybn", "wall.ytd", "old.yft"] {
+        for f in ["Wall.ydr", "stream/wall.ydr", "wall.ybn", "wall.ytd", "old.ydd", "wall.yft", "cone.yft"] {
             std::fs::write(d.join(f), b"").unwrap();
         }
         assert!(Mod::read(&d, &["strea".into()]).is_err());
-        assert_eq!(Mod::read(&d, &["Wall.ydr".into(), "a.ymap".into()]).unwrap().counts, [0, 1, 1, 0, 1]);
+        assert_eq!(Mod::read(&d, &["Wall.ydr".into(), "a.ymap".into()]).unwrap().counts, [0, 1, 1, 0, 1, 2], "the wall and the cone, each a .yft");
         // only collision is kept in mind, by its name
         assert_eq!(Mod::read(&d, &["WALL.ybn".into(), "wall.ytd".into()]).unwrap().skipped, ["wall.ybn"]);
         assert_eq!(Mod::read(&d, &["wall.ytd".into()]).unwrap().skipped, [""; 0]);
         let m = Mod::read(&d, &[]).unwrap();
-        assert_eq!((m.maps.len(), m.models.len(), m.collision.len(), m.textures.len(), m.others.len(), m.broken.len()), (1, 1, 1, 1, 1, 1));
+        assert_eq!((m.maps.len(), m.models.len(), m.collision.len(), m.textures.len(), m.others.len(), m.broken.len()), (1, 2, 1, 1, 1, 1));
+        assert!(m.models[&joaat("wall")].1.to_string_lossy().to_lowercase().ends_with(".ydr"), "a .ydr before the .yft of its name");
         assert_eq!(stands(&m, &mut Left::new()).unwrap().0.len(), 1);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Each part of a `.yft` goes by its own shader, and the parts with a model of their own are counted.
+    #[test]
+    fn a_yft_is_taken_apart_like_a_model() {
+        let d = std::env::temp_dir().join(format!("vicerpf-mapmod-yft-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (path, gate) = (d.join("gate.yft"), joaat("gate"));
+        std::fs::write(&path, crate::yft::tests::see_through_in_part()).unwrap();
+        let mut m = a_mod(&[], Vec::new(), Vec::new());
+        m.models.insert(gate, ("gate".to_string(), path));
+        let (names, lights) = wanted(&m, [gate].iter());
+        assert_eq!((names, lights), (["paint", "tyre"].map(String::from).into(), [(gate, Vec::new())].into()));
+        let mut pictures = Pictures { mods: 0, stored: HashMap::new(), made: HashMap::new(), files: BTreeMap::new(), lacking: BTreeSet::new() };
+        let (mut left, mut notes) = (Left::new(), Vec::new());
+        // no prop of the game to put it in, so the part that is not see-through goes no further than its picture
+        let (made, _, rest) = pieces("set", &m, gate, &[None], &(Vec::new(), 0), &mut pictures, &mut left, &mut notes).unwrap();
+        assert_eq!((made.len(), rest.len()), (0, 2), "{notes:?}");
+        assert_eq!(left, [("triangles of glass, decals and other see-through parts".to_string(), 1)].into());
+        assert_eq!(pictures.lacking, ["paint".to_string()].into());
+        assert!(notes[0].starts_with("gate: 4 of its parts have a model of their own"), "{notes:?}");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

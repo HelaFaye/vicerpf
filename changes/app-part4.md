@@ -1,0 +1,2 @@
+- `vicerpf-app`: Browse has a search box on top of the files. It finds names, a texture's hash and the text inside entries as you type. The textures of one file have a filter, and text you typed stays when you open another entry.
+- `vicerpf-app`: you can save or replace one sound of a pack, in Browse and in the Sound tab. On Windows you can also drop a file on one texture or one sound in Browse to replace it. On Linux and Mac, use its Replace… button for that. Dragging a file out of the window is still only in the window that `vicerpf.exe` opens.

@@ -40,7 +40,7 @@ Turns a GTA V map mod into one more place in GTA VI, as a pack and a package. Si
 vicerpf gta5 addon-map my-map --game "D:\Games\GTA6" --name my_place --at=-2436,-5771,3.2 -o my_place
 ```
 
-**Input:** a folder with the mod's `.ymap`, `.ytyp`, `.ydr`, `.ytd` and `.ybn` files. Folders in it are read too. When two files have the same name, the first one counts. It doesn't look inside an `.rpf` or `.oiv`.
+**Input:** a folder with the mod's `.ymap`, `.ytyp`, `.ydr`, `.yft`, `.ytd` and `.ybn` files. Folders in it are read too. When two files have the same name, the first one counts. It doesn't look inside an `.rpf` or `.oiv`.
 
 | Option | Default | Values |
 |---|---|---|
@@ -92,7 +92,7 @@ In the game the lamps lit the rooms of two houses at night, also after the playe
 
 A map mod often uses models, pictures and collision that are GTA V's own. Export those from your GTA V with a tool such as OpenIV, and give the folder with `--gta5`. [The guide](gta5-maps.md#models-that-are-gta-vs-own) has the steps. Since 0.12.0.
 
-- It reads plain `.ydr`, `.ytyp`, `.ytd` and `.ybn` files, and `gtxd.meta` or `gtxd.ymt`. Folders inside it are read too. It never opens GTA V's own archives.
+- It reads plain `.ydr`, `.yft`, `.ytyp`, `.ytd` and `.ybn` files, and `gtxd.meta` or `gtxd.ymt`. Folders inside it are read too. It never opens GTA V's own archives.
 - Take the `.ytyp` and gtxd files along. A `.ytyp` says which pictures and collision a model has. A gtxd file says where the rest of its pictures are. Without them, more parts are grey.
 - If it can't read a gtxd file, it says so. Export that one as XML. We haven't checked that on a real export.
 - The folder can hold more than the mod needs. Only what the maps use is taken.
@@ -133,7 +133,8 @@ my_place is in my_place: 14 new props, placed 42 times, 11 pictures, 1 collision
 - GTA V blends up to four pictures on its ground. A prop has one, so each triangle gets the one it has most of, and you see hard edges between them.
 - Pictures are read up to 8192x8192 and come out at 2048x2048 at most.
 - Glass, decals, leaves, railings and other see-through parts are left out. So are doors that open, sounds and water, and all lights that don't get [a lamp](#lamps).
-- Models in a `.ydd` or `.yft`, far stand-ins, models that show only at some hours, and parts of an interior that are off at the start are left out.
+- A `.yft` is a prop that can break, such as a barrier. It is placed with its collision, but it stands still and doesn't break. Not tried in the game yet.
+- Models in a `.ydd`, far stand-ins, models that show only at some hours, and parts of an interior that are off at the start are left out. The command names the `.ydd` files.
 - An interior comes as models and collision, not as rooms. It is dark without [lamps](#lamps), also by day.
 - GTA V's own models are left out unless you [export them](#files-from-your-own-gta-v). `--json` lists all their numbers. For a model without a `.ytyp` it looks in the `.ytd` with the model's name first, then in the mod's other ones.
 
@@ -171,7 +172,8 @@ my_place is in my_place: 14 new props, placed 42 times, 11 pictures, 1 collision
 | `reaches 141 m past the models` | You mostly get this with `--whole-ground`. That `.ybn` is most likely GTA V's own ground. Leave it out with `--skip`. |
 | `so that got a plain grey surface` | The mod brings the ground there but not how it looks. See [Ground](#ground). |
 | `2204 of the 4623 square metres you can walk on show nothing` | The mod brings the ground there but no model for it, so you see GTA VI's own ground. Buildings can stand above it. It's most likely with a mod that only changes the buildings. |
-| `it has collision inside, but its .ytyp does not name it, so you walk through it` | The mod didn't turn that model's collision on. |
+| `it has collision inside, but its .ytyp says it has none, so you walk through it` | The mod didn't turn that model's collision on. |
+| `models in a .ydd that are left out, and how often the maps place each` | vicerpf doesn't convert those files yet. It names up to 40, the ones placed most first. `--json` has them all under `not_converted`. |
 | `no map of the mod places` | The model takes the place of one of GTA V's. Export the `.ymap` of GTA V that has it into the mod's folder, not the `--gta5` one. |
 | `so what they are on is plain grey` | Those pictures aren't in the mod. If they're GTA V's own, export the `.ytd` that has them and the gtxd file into the `--gta5` folder. |
 | `the --gta5 folder has pictures that don't agree, so none of them are used` | Two picture files of one name differ. Keep the one your game uses and move the other out. |
@@ -287,12 +289,12 @@ Turns GTA V collision into a GTA VI `.zbn`, or puts it inside a GTA VI model. Si
 vicerpf gta5 collision my-map\garage.ybn --from=828.1439,-1385.7759,25.118801 --at=-2436,-5771,3.2 --turn 90 -o garage.zbn
 ```
 
-**Input:** a `.ybn`, or a `.ydr` with collision inside.
+**Input:** a `.ybn`, or a `.ydr` or `.yft` with collision inside.
 
 | Option | Default | Values |
 |---|---|---|
 | `-o`, `--out <file>` | required | The new `.zbn`. With `--into`, the new `.zdr`. |
-| `--from <x,y,z>` | not moved | The point of the GTA V map that lands on `--at`. Give both or neither. For a `.ydr` it has to be `0,0,0`. |
+| `--from <x,y,z>` | not moved | The point of the GTA V map that lands on `--at`. Give both or neither. For a `.ydr` or a `.yft` it has to be `0,0,0`. |
 | `--at <x,y,z>` | not moved | Where that point goes. |
 | `--turn <degrees>` | 0 | Turns it about that point, anticlockwise seen from above. Needs `--at`. |
 | `--into <file.zdr>` | none | A GTA VI model to put the collision in. Not with `--from`, `--at` or `--turn`. |
@@ -359,7 +361,7 @@ bridge.glb: 6568 triangles, 13880 vertices, 5 geometries, 5 textures
 collision: 5112 triangles (180 of material 1, 4932 of material 56), in bridge_col.glb
 ```
 
-**Limits:** only models that don't move, and only the most detailed level.
+**Limits:** a model with bones stands still, and only the most detailed level is read.
 
 **Errors**
 

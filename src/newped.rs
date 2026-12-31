@@ -1037,7 +1037,7 @@ pub fn copy(ctx: &Ctx, c: &Copy) -> Result<()> {
     Folder { files, pack, peds, kits: &kits, dress, like }.write(ctx, c.game, c.out, &shown)?;
     if crate::quiet() {
     } else if ctx.json {
-        crate::emit(&mut std::io::stdout(), serde_json::json!({ "written": c.out, "name": name, "from": donor, "name64": format!("{:016x}", name64(name)), "joaat": format!("0x{:08X}", joaat(name)), "peds": others + 1, "notes": *c.notes.borrow() }))?;
+        crate::emit(&mut std::io::stdout(), serde_json::json!({ "written": crate::shown(c.out), "name": name, "from": donor, "name64": format!("{:016x}", name64(name)), "joaat": format!("0x{:08X}", joaat(name)), "peds": others + 1, "notes": *c.notes.borrow() }))?;
     } else {
         println!("{name} (0x{:08X}, 0x{:016X}), a copy of {donor}, is in {}{}", joaat(name), name64(name), c.out.display(), match others {
             0 => String::new(),

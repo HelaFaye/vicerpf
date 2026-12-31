@@ -1,0 +1,2 @@
+- With `DARNER_HOME` set, vicerpf now puts darner's mods in `%LOCALAPPDATA%\darner\mods`. darner doesn't load mods from `DARNER_HOME`, unless `darner.exe` is in that folder or one folder down, and then vicerpf still uses it. Mods that 0.18.0 put there stay there: vicerpf names them, so you can install them again (#34).
+- In the window you can also pick the folder with `darner.exe` in it, and vicerpf uses the `mods` folder beside it. We haven't tried that folder in the game yet.

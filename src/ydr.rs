@@ -19,13 +19,17 @@
 //!   matrix each +0x78, count u16 +0xA0. 4 and 8 are meshes laid out as GTA VI's (src/bound.rs), but a primitive's type
 //!   is the low 3 bits of its first byte. A material is a u64 (+0xF0), and its number is the low byte.
 //!
-//! shortcut: static models only, the most detailed level only, and no vertex colours but those that pick the
-//! picture of ground. Weights and bones come with the first model that needs them.
+//! A prop's `.yft` has the same drawable at another place (src/yft.rs), and `read_prop` takes both.
+//!
+//! shortcut: the most detailed level only, no vertex colours but those that pick the picture of ground, and a model with
+//! bones as it stands before anything moves it. Weights and bones come with the first use for them.
 
 use crate::bound::{place, then, IDENTITY};
 use crate::gta5::u32_at;
 use crate::model::{self, Drawable, Geometry};
 use crate::world::R;
+use crate::pso::f16_to_f32;
+use crate::texture::Texture;
 use crate::{yft, ytd};
 use anyhow::{bail, ensure, Context, Result};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -93,6 +97,8 @@ pub(crate) struct Shader {
     pub bucket: u8,
     /// joaat of each texture parameter's name, and the texture it names
     pub textures: Vec<(u32, String)>,
+    /// On a car: it is drawn in the main colour of the body.
+    pub body: bool,
 }
 
 pub struct Model {
@@ -100,6 +106,12 @@ pub struct Model {
     /// Per shader, the names of its diffuse texture and its normal map.
     pub maps: Vec<(Option<String>, Option<String>)>,
     pub collision: Collision,
+    /// The shader of each of `maps`, None for one that is only another picture of ground.
+    pub(crate) shaders: Vec<Option<Shader>>,
+    /// Where the texture dictionaries inside it are.
+    pub(crate) dictionaries: Vec<usize>,
+    /// How many of its parts have a model of their own, as a car's wheels: not converted.
+    pub(crate) apart: usize,
     /// Where its lights are.
     pub lights: Vec<[f32; 3]>,
     /// What the file has that is not converted, with why.
@@ -121,56 +133,52 @@ pub(crate) fn dictionary_of(r: &R, drawable: usize) -> Result<Option<usize>> {
 
 /// The model in the `.ydr` `d`; `name` is what it is called in the glTF.
 pub fn read(d: &[u8], name: &str) -> Result<Model> {
-    let (mut data, p) = ytd::blocks(d)?;
     ensure!(u32_at(d, 4)? == YDR, "not a .ydr of GTA V Legacy (resource version {YDR})");
-    let virt = data.len();
-    data.extend(p);
-    read_blocks(&R { d: &data, virt }, name)
+    read_prop(d, name)
 }
 
-fn read_blocks(r: &R, name: &str) -> Result<Model> {
-    let (maps, layers) = shaders(r)?;
-    let list = r.ptr(0x50)?.context("it has no detailed level")?;
-    let models = r.ptr(list)?.context("its detailed level has no models")?;
-    let (mut geometries, mut seen) = (Vec::new(), Seen::default());
-    for m in 0..r.u16(list + 8)? as usize {
-        let at = r.ptr(models + 8 * m)?.with_context(|| format!("model {m} is missing"))?;
-        let bind = r.u32(at + 0x28)?;
-        ensure!(bind >> 8 & 0xFF == 0 && bind >> 24 == 0, "model {m} moves with bones, and vicerpf converts only static models so far");
-        let count = r.u16(at + 0x10)? as usize;
-        if count == 0 {
-            continue;
-        }
-        let list = r.ptr(at + 8)?.with_context(|| format!("model {m} says it has {count} geometries and has no list of them"))?;
-        let of = r.ptr(at + 0x20)?.with_context(|| format!("model {m} does not say which shaders its {count} geometries have"))?;
-        ensure!(geometries.len() + count <= MOST_GEOMETRIES, "it has more than {MOST_GEOMETRIES} geometries");
-        for g in 0..count {
-            let read = r.ptr(list + 8 * g)?.context("it is missing").and_then(|o| Ok((geometry(r, o, r.u16(of + 2 * g)? as usize, &mut seen)?, o)));
-            let (read, o) = read.with_context(|| format!("model {m}, geometry {g}"))?;
-            let of = layers.get(read.shader).with_context(|| format!("model {m}, geometry {g} has shader {}, of {}", read.shader, layers.len()))?;
-            match of {
-                Some(of) => {
-                    let colours = part(r, o, 5, &mut seen).with_context(|| format!("model {m}, geometry {g}"))?;
-                    geometries.extend(by_layer(read, colours.filter(|c| c.0 == 8 || c.0 == 9).map(|c| c.1), of));
-                }
-                None => geometries.push(read),
-            }
-        }
+/// The model in `d`, a `.ydr` or the `.yft` of a prop.
+pub(crate) fn read_prop(d: &[u8], name: &str) -> Result<Model> {
+    let (mut data, p) = ytd::blocks(d)?;
+    let virt = data.len();
+    data.extend(p);
+    let r = R { d: &data, virt };
+    match u32_at(d, 4)? {
+        YDR => read_blocks(&r, name, &yft::Prop::of_ydr(&r)?),
+        yft::YFT => read_blocks(&r, name, &yft::prop(&r)?),
+        v => bail!("a resource of version {v}, not a .ydr ({YDR}) or a .yft ({}) of GTA V Legacy", yft::YFT),
+    }
+}
+
+fn read_blocks(r: &R, name: &str, of: &yft::Prop) -> Result<Model> {
+    let (mut geometries, mut seen, mut names) = (Vec::new(), Seen::default(), 0);
+    let (mut maps, mut kinds, mut dictionaries, mut moves) = (Vec::new(), Vec::new(), Vec::new(), false);
+    for &drawable in &of.drawables {
+        let first = maps.len();
+        let (its, layers, shaders) = shaders(r, drawable, &mut names)?;
+        moves |= level(r, drawable, first, &layers, &mut geometries, &mut seen)?;
+        kinds.extend(shaders.into_iter().map(Some));
+        maps.extend(its);
+        kinds.resize_with(maps.len(), || None);
+        dictionaries.extend(dictionary_of(r, drawable)?.filter(|d| !dictionaries.contains(d)));
     }
     let mut collision = Collision::default();
-    if let Some(o) = r.ptr(0xC8)? {
+    if let Some(o) = of.collision {
         shape(r, o, &IDENTITY, 0, &mut collision).context("its collision")?;
     }
     let key = |n: &Option<String>| n.as_ref().map(|n| joaat(n) as u64);
     let drawable = Drawable { geometries, diffuse: maps.iter().map(|m| key(&m.0)).collect(), bump: maps.iter().map(|m| key(&m.1)).collect(), bones: Vec::new(), name: name.to_string() };
     let mut left = seen.left();
-    let count = r.u16(0xB8)? as usize;
+    if moves {
+        left.push(("the bones that move its parts".to_string(), "not converted, so it stands still".to_string()));
+    }
+    let count = r.u16(of.lights + 8)? as usize;
     if count > 0 {
         left.push((format!("lights ({count})"), "not converted yet".to_string()));
     }
     // a light that does not read is no reason to lose the model
-    let list = r.ptr(0xB0).ok().flatten().filter(|_| count > 0);
-    let bones = if list.is_some() { yft::skeleton(r, 0).unwrap_or_default() } else { Default::default() };
+    let list = r.ptr(of.lights).ok().flatten().filter(|_| count > 0);
+    let bones = if list.is_some() { yft::skeleton(r, of.drawables[0]).unwrap_or_default() } else { Default::default() };
     let mut lights = Vec::new();
     for at in list.into_iter().flat_map(|o| (0..count).map(move |i| o + LIGHT * i)) {
         let (Ok(p), Ok(tag)) = (r.f3(at + 8), r.u16(at + 0x24)) else { break };
@@ -179,7 +187,64 @@ fn read_blocks(r: &R, name: &str) -> Result<Model> {
             lights.push(p);
         }
     }
-    Ok(Model { drawable, maps, collision, lights, left })
+    Ok(Model { drawable, maps, collision, shaders: kinds, dictionaries, apart: of.apart, lights, left })
+}
+
+impl Model {
+    /// The textures inside it that read. `v` and `p` are the blocks of its file.
+    pub(crate) fn pictures(&self, v: &[u8], p: &[u8]) -> Vec<Texture> {
+        self.dictionaries.iter().filter_map(|&at| ytd::dictionary(v, p, at).ok()).flat_map(|t| t.0).collect()
+    }
+}
+
+/// Adds the geometries of the most detailed level of the drawable at `drawable`, whose first shader is number `first` of
+/// the model. Gives whether any of them moves with bones.
+fn level(r: &R, drawable: usize, first: usize, layers: &[Option<Layers>], geometries: &mut Vec<Geometry>, seen: &mut Seen) -> Result<bool> {
+    let list = r.ptr(drawable + 0x50)?.context("it has no detailed level")?;
+    let models = r.ptr(list)?.context("its detailed level has no models")?;
+    let (mut bones, mut moves) = (None, false);
+    for m in 0..r.u16(list + 8)? as usize {
+        let at = r.ptr(models + 8 * m)?.with_context(|| format!("model {m} is missing"))?;
+        let bind = r.u32(at + 0x28)?;
+        let (weighted, bone) = (bind >> 8 & 0xFF != 0, (bind >> 24) as usize);
+        moves |= weighted || bone > 0;
+        if bones.is_none() {
+            bones = Some(yft::skeleton(r, drawable).context("its bones")?);
+        }
+        // one with weights has its vertices where they stand already
+        let to = match bones.as_ref().map(|b| &b.world).filter(|w| !weighted && !(w.is_empty() && bone == 0)) {
+            Some(world) => Some(world.get(bone).with_context(|| format!("model {m} follows bone {bone}, of {}", world.len()))?).filter(|to| **to != IDENTITY),
+            None => None,
+        };
+        let count = r.u16(at + 0x10)? as usize;
+        if count == 0 {
+            continue;
+        }
+        let list = r.ptr(at + 8)?.with_context(|| format!("model {m} says it has {count} geometries and has no list of them"))?;
+        let of = r.ptr(at + 0x20)?.with_context(|| format!("model {m} does not say which shaders its {count} geometries have"))?;
+        ensure!(geometries.len() + count <= MOST_GEOMETRIES, "it has more than {MOST_GEOMETRIES} geometries");
+        for g in 0..count {
+            let read = r.ptr(list + 8 * g)?.context("it is missing").and_then(|o| {
+                let mut read = geometry(r, o, r.u16(of + 2 * g)? as usize, seen)?;
+                to.map_or(Ok(()), |to| yft::stand(&mut read, to))?;
+                Ok((read, o))
+            });
+            let (mut read, o) = read.with_context(|| format!("model {m}, geometry {g}"))?;
+            let of = layers.get(read.shader).with_context(|| format!("model {m}, geometry {g} has shader {}, of {}", read.shader, layers.len()))?;
+            match of {
+                Some(of) => {
+                    let colours = part(r, o, 5, seen).with_context(|| format!("model {m}, geometry {g}"))?;
+                    let parts = by_layer(read, colours.filter(|c| c.0 == 8 || c.0 == 9).map(|c| c.1), of);
+                    geometries.extend(parts.into_iter().map(|g| Geometry { shader: g.shader + first, ..g }));
+                }
+                None => {
+                    read.shader += first;
+                    geometries.push(read);
+                }
+            }
+        }
+    }
+    Ok(moves)
 }
 
 /// Which map each picture of a shader for ground is, None for one it does not have.
@@ -187,13 +252,13 @@ type Layers = [Option<usize>; 4];
 
 /// Each shader's diffuse texture and normal map, by name, and its layers when it is one for GTA V's ground. Such a
 /// shader has up to four of each instead of one. The first it has takes the shader's place, the others come after the last
-/// shader.
+/// shader. Then the shaders of the drawable at `drawable` themselves.
 #[allow(clippy::type_complexity)]
-fn shaders(r: &R) -> Result<(Vec<(Option<String>, Option<String>)>, Vec<Option<Layers>>)> {
+fn shaders(r: &R, drawable: usize, names: &mut usize) -> Result<(Vec<(Option<String>, Option<String>)>, Vec<Option<Layers>>, Vec<Shader>)> {
     let one = ["DiffuseSampler", "BumpSampler"].map(joaat);
     let layer: [[u32; 2]; 4] = std::array::from_fn(|i| ["TextureSampler", "BumpSampler"].map(|n| joaat(&format!("{n}_layer{i}"))));
     let named = |s: &Shader, map: u32| s.textures.iter().rev().find(|t| t.0 == map).map(|t| t.1.clone());
-    let all = shaders_of(r, 0, |map| one.contains(&map) || layer.as_flattened().contains(&map), &mut 0)?;
+    let all = shaders_of(r, drawable, |map| one.contains(&map) || layer.as_flattened().contains(&map), names)?;
     let mut maps: Vec<_> = all.iter().map(|s| (named(s, one[0]), named(s, one[1]))).collect();
     let mut layers = vec![None; all.len()];
     for (i, s) in all.iter().enumerate().filter(|&(_, s)| named(s, one[0]).is_none()) {
@@ -210,7 +275,7 @@ fn shaders(r: &R) -> Result<(Vec<(Option<String>, Option<String>)>, Vec<Option<L
         }
         layers[i] = maps[i].0.is_some().then_some(of);
     }
-    Ok((maps, layers))
+    Ok((maps, layers, all))
 }
 
 /// Ground of GTA V, one geometry for each of its pictures. The second colour of a corner says how much it has of each:
@@ -254,14 +319,22 @@ fn by_layer(g: Geometry, colours: Option<Vec<&[u8]>>, of: &Layers) -> Vec<Geomet
 pub(crate) fn shaders_of(r: &R, drawable: usize, want: impl Fn(u32) -> bool, used: &mut usize) -> Result<Vec<Shader>> {
     let Some(group) = r.ptr(drawable + 0x10)? else { return Ok(Vec::new()) };
     let Some(list) = r.ptr(group + 0x10)? else { return Ok(Vec::new()) };
+    let colour = joaat("matDiffuseColor");
     let mut one = |i: usize| -> Result<_> {
         let s = r.ptr(list + 8 * i)?.context("it is missing")?;
         let n = r.u8(s + 0x10)? as usize;
-        let mut out = Shader { name: r.u32(s + 8)?, bucket: r.u8(s + 0x11)?, textures: Vec::new() };
+        let mut out = Shader { name: r.u32(s + 8)?, bucket: r.u8(s + 0x11)?, textures: Vec::new(), body: false };
         let Some(at) = r.ptr(s)? else { return Ok(out) };
         let vectors: usize = (0..n).map(|k| r.u8(at + 16 * k).map(usize::from)).sum::<Result<_>>()?;
-        for k in (0..n).filter(|k| r.u8(at + 16 * k).is_ok_and(|t| t == 0)) {
-            let named = r.u32(at + 16 * n + 16 * vectors + 4 * k)?;
+        for k in 0..n {
+            let named = r.u32(at + 16 * n + 16 * vectors + 4 * k);
+            if r.u8(at + 16 * k)? != 0 {
+                // 2 and then the number of one of the car's colours, or a colour of its own. One that can't be read is none
+                let number = |i: usize| r.ptr(at + 16 * k + 8).ok().flatten().and_then(|o| r.u32(o + 4 * i).ok()).map(f32::from_bits);
+                out.body |= named.is_ok_and(|n| n == colour) && number(0) == Some(2.0) && number(1) == Some(1.0);
+                continue;
+            }
+            let named = named?;
             if !want(named) {
                 continue;
             }
@@ -319,16 +392,24 @@ pub(crate) fn geometry(r: &R, o: usize, shader: usize, seen: &mut Seen) -> Resul
     let (vertices, indices) = (r.bytes(data, n * stride)?, r.bytes(numbers, 2 * count)?);
     seen.parts |= flags;
     seen.spend(r, vertices.len() + indices.len())?;
-    let floats = |k: usize, want: u8, what: &str| -> Result<Option<usize>> {
+    // where a part is, and whether it is of the smaller of the types it can be
+    let floats = |k: usize, want: u8, small: Option<u8>, what: &str| -> Result<Option<(usize, bool)>> {
         let Some((at, t)) = parts[k] else { return Ok(None) };
-        ensure!(t == want, "its {what} are of type {t}, and vicerpf reads type {want}");
-        Ok(Some(at))
+        ensure!(t == want || Some(t) == small, "its {what} are of type {t}, and vicerpf reads type {want}{}", small.map_or(String::new(), |s| format!(" or {s}")));
+        Ok(Some((at, t != want)))
     };
     let f = |v: &[u8], at: usize| f32::from_le_bytes(v[at..at + 4].try_into().unwrap());
     let f3 = |at: usize| vertices.chunks_exact(stride).map(|v| [f(v, at), f(v, at + 4), f(v, at + 8)]).collect::<Vec<_>>();
-    let position = floats(0, 6, "positions")?.context("its vertices have no position")?;
-    let normals = floats(3, 6, "normals")?.map(f3).unwrap_or_default();
-    let uvs = floats(6, 5, "texture coordinates")?.map(|at| vertices.chunks_exact(stride).map(|v| [f(v, at), f(v, at + 4)]).collect());
+    let position = floats(0, 6, None, "positions")?.context("its vertices have no position")?.0;
+    // cloth has the small ones: a normal is 3 signed bytes and one that is 0, texture coordinates are half floats
+    let normals = floats(3, 6, Some(10), "normals")?.map(|(at, small)| match small {
+        true => vertices.chunks_exact(stride).map(|v| [0, 1, 2].map(|k| (v[at + k] as i8 as f32 / 127.0).max(-1.0))).collect(),
+        false => f3(at),
+    }).unwrap_or_default();
+    let h = |v: &[u8], at: usize| f16_to_f32(u16::from_le_bytes([v[at], v[at + 1]]));
+    let uvs = floats(6, 5, Some(1), "texture coordinates")?.map(|(at, small)| {
+        vertices.chunks_exact(stride).map(|v| if small { [h(v, at), h(v, at + 2)] } else { [f(v, at), f(v, at + 4)] }).collect()
+    });
     let indices: Vec<u32> = indices.chunks_exact(2).map(|i| u16::from_le_bytes([i[0], i[1]]) as u32).collect();
     ensure!(indices.iter().all(|&i| (i as usize) < n), "a triangle names a vertex past the {n}");
     let positions = f3(position);
@@ -359,6 +440,13 @@ pub(crate) fn second_uvs(r: &R, o: usize, seen: &mut Seen) -> Result<Option<Vec<
     let Some((5, l)) = part(r, o, 7, seen)? else { return Ok(None) };
     let f = |v: &[u8], at: usize| f32::from_le_bytes(v[at..at + 4].try_into().unwrap());
     Ok(Some(l.into_iter().map(|v| [f(v, 0), f(v, 4)]).collect()))
+}
+
+/// The last byte of the first colour of each vertex, None when they have no colour. On a car's lamps it says which lamp
+/// the vertex belongs to.
+pub(crate) fn colour_ends(r: &R, o: usize, seen: &mut Seen) -> Result<Option<Vec<u8>>> {
+    let Some((8..=10, l)) = part(r, o, 4, seen)? else { return Ok(None) };
+    Ok(Some(l.into_iter().map(|v| v[3]).collect()))
 }
 
 impl Collision {
@@ -480,7 +568,7 @@ fn with_textures(m: &Model, name: &str, v: &[u8], p: &[u8]) -> Result<(Vec<u8>, 
     let mut out = Textures { left, ..Default::default() };
     let (mut written, mut failed) = (BTreeSet::new(), BTreeMap::new());
     let of: HashMap<u64, usize> = inside.iter().enumerate().map(|(i, t)| (joaat(&t.name) as u64, i)).collect();
-    let glb = model::glb(name, std::slice::from_ref(&m.drawable), &mut |h| {
+    let glb = model::glb_gta5(name, std::slice::from_ref(&m.drawable), &mut |h| {
         let i = *of.get(&h)?;
         match ytd::as_png(&inside[i]) {
             Ok(png) => {
@@ -553,9 +641,9 @@ pub fn print(ydr: &Path, out: &Path, collision: Option<&Path>, json: bool) -> Re
         *materials.entry(*k).or_default() += 1;
     }
     if json {
-        println!("{}", serde_json::json!({ "file": out, "geometries": geometries, "vertices": vertices, "triangles": triangles, "textures": t.written,
+        println!("{}", serde_json::json!({ "file": crate::shown(out), "geometries": geometries, "vertices": vertices, "triangles": triangles, "textures": t.written,
             "textures_elsewhere": t.away, "geometries_without_texture": t.bare, "left_out": left.iter().map(|(n, why)| serde_json::json!({ "name": n, "why": why })).collect::<Vec<_>>(),
-            "collision": { "file": collision, "triangles": m.collision.triangles.len(), "materials": materials, "not_converted": m.collision.left } }));
+            "collision": { "file": collision.map(crate::shown), "triangles": m.collision.triangles.len(), "materials": materials, "not_converted": m.collision.left } }));
         return Ok(());
     }
     println!("{}: {triangles} triangles, {vertices} vertices, {geometries} geometries, {} textures", out.display(), t.written);
@@ -618,8 +706,8 @@ pub(crate) mod tests {
         put(&mut v, 0x10, &ptr(group));
         for (n, good) in [(20u16, true), (0xFFFF, false)] {
             put(&mut v, group + 0x18, &n.to_le_bytes());
-            match shaders(&R { d: &v, virt: v.len() }) {
-                Ok((all, _)) => assert!(good && all.len() == 20 && all[19] == (Some("a".repeat(255)), None)),
+            match shaders(&R { d: &v, virt: v.len() }, 0, &mut 0) {
+                Ok((all, ..)) => assert!(good && all.len() == 20 && all[19] == (Some("a".repeat(255)), None)),
                 Err(e) => assert!(!good && format!("{e:#}").contains("name the same textures over and over")),
             }
         }
@@ -770,6 +858,28 @@ pub(crate) mod tests {
         assert_eq!(c.left, BTreeMap::from([("box", 1), ("sphere", 1)]));
     }
 
+    /// A model that moves with bones comes out as it stands: one with weights is where the file has it, one that follows a
+    /// bone is where the bone is.
+    #[test]
+    fn a_model_with_bones_stands_still() {
+        let (mut v, p) = made();
+        // a normal that is a little short, as many are in GTA V's files
+        let corner = floats(&[2.0, 3.0, 32.0, 0.0, 0.0, 1.0]);
+        let short = (0..v.len()).find(|&o| v[o..].starts_with(&corner)).unwrap() + 20;
+        put(&mut v, short, &0.998_f32.to_le_bytes());
+        let r = R { d: &v, virt: v.len() };
+        let model = [0x50, 0, 0].iter().fold(0, |o, k| r.ptr(o + k).unwrap().unwrap());
+        let of = |bind: u32| {
+            let mut v = v.clone();
+            put(&mut v, model + 0x28, &bind.to_le_bytes());
+            let m = read(&ytd::resource(YDR, v, p.clone()), "x").unwrap();
+            (m.drawable.geometries[1].positions[2], m.drawable.geometries[1].normals[2], m.left.iter().any(|l| l.0.contains("bones")))
+        };
+        assert_eq!(of(0), ([2.0, 3.0, 32.0], [0.0, 0.0, 0.998], false));
+        assert_eq!(of(0x100), ([2.0, 3.0, 32.0], [0.0, 0.0, 0.998], true));
+        assert_eq!(of(0x0100_0000), ([-2.0, -3.0, 42.0], [0.0, 0.0, 1.0], true));
+    }
+
     /// GTA V's ground has a picture per layer, and a triangle gets the one its corners have most of.
     #[test]
     fn ground_gets_the_picture_it_has_most_of() {
@@ -811,6 +921,13 @@ pub(crate) mod tests {
         assert_eq!(of(&v).iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), ["far_?bump", "odd"]);
         colours(&mut v, [[100, 255]; 4]);
         assert_eq!(of(&v).iter().map(|g| g.0.as_str()).collect::<Vec<_>>(), ["far_away", "Planks"]);
+        // the ground of a second part has that part's own pictures, which come after the first part's
+        let r = R { d: &v, virt: v.len() };
+        let mut twice = yft::Prop::of_ydr(&r).unwrap();
+        twice.drawables = twice.drawables.repeat(2);
+        let m = read_blocks(&r, "x", &twice).unwrap();
+        let l: Vec<usize> = m.drawable.geometries.iter().map(|g| g.shader).collect();
+        assert_eq!((l.len(), l[2], l[3]), (4, l[0] + m.maps.len() / 2, l[1] + m.maps.len() / 2));
     }
 
     /// Every texture is accounted for: written, named with why it was left out, or somewhere else.
@@ -946,9 +1063,9 @@ pub(crate) mod tests {
         let at = |r: &R, path: &[usize]| path.iter().fold(0, |o, &k| r.ptr(o + k).unwrap().unwrap());
         let r = R { d: &v, virt: v.len() };
         let model = at(&r, &[0x50, 0, 0]);
-        let mut skinned = v.clone();
-        skinned[model + 0x29] = 1;
-        says(&skinned, "moves with bones");
+        let mut lost = v.clone();
+        lost[model + 0x2B] = 2;
+        says(&lost, "model 0 follows bone 2, of 2");
         let mut short = v.clone();
         short[at(&r, &[0x50, 0, 0, 8, 0, 0x18]) + 8] = 40;
         says(&short, "their layout says 36");
@@ -974,7 +1091,8 @@ pub(crate) mod tests {
             let mut v = v.clone();
             v[i] ^= 0xFF;
             let whole = [&v[..], &p].concat();
-            if let Ok(m) = read_blocks(&R { d: &whole, virt: v.len() }, "x") {
+            let r = R { d: &whole, virt: v.len() };
+            if let Ok(m) = yft::Prop::of_ydr(&r).and_then(|of| read_blocks(&r, "x", &of)) {
                 let _ = with_textures(&m, "x", &v, &p);
             }
         }

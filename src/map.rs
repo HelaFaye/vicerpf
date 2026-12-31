@@ -1,4 +1,4 @@
-//! The world map: every entity of the game's map files (`.zmap`, PSO resources) as one index, `map.bin` in the
+//! The world map: every entity of the game's map files (`.zmap`, on PS5 `.pmap`, PSO resources) as one index, `map.bin` in the
 //! vicerpf data folder, which `vicerpf map build` writes and the desktop window's map draws.
 //!
 //! An entity is an item of a map file's entity array with a `<position>`; its archetype is the joaat in
@@ -238,23 +238,23 @@ pub fn export(index: &[u8], name: impl Fn(u32) -> Option<String>, out: &mut impl
 }
 
 /// `vicerpf map build <game>`: every map file of the package read once into map.bin (or `out`).
-pub fn build(ctx: &Ctx, exe: &Path, game: &Path, out: Option<&Path>) -> Result<()> {
-    // the fields' names (position among them) come from the executable's strings
-    let names = crate::convert::joaat_names(exe)?;
+pub fn build(ctx: &Ctx, game: &Path, out: Option<&Path>) -> Result<()> {
+    // the name in TAGS, and no other: the executable's strings are not the same in every build (the PS5's has `Position`)
+    let named = |h: u32| (h == vicerpf_core::hash::joaat(TAGS[0])).then(|| TAGS[0].to_string());
+    let ext = ctx.exe.platform.ext("map");
     let mut files = Vec::new();
     let mut failed = 0;
     // four at a time and behind other programs, so a game can run beside it
     let four = rayon::ThreadPoolBuilder::new().num_threads(4).stack_size(8 << 20).start_handler(|_| crate::below_normal()).build()?;
     for a in ctx.archives(game)? {
-        let maps: Vec<_> = a.entries.iter().filter(|e| e.virt > 0 && ctx.name(e).ends_with(".zmap")).collect();
+        let maps: Vec<_> = a.entries.iter().filter(|e| e.virt > 0 && ctx.name(e).ends_with(&ext)).collect();
         if maps.is_empty() {
             continue;
         }
         let read = maps
             .par_iter()
             .map(|e| {
-                let lookup = |h: u32| names.get(&h).cloned();
-                let dict = Dict(&lookup);
+                let dict = Dict(&named);
                 let name = ctx.name(e);
                 let es = a.read(&ctx.exe, e).and_then(|d| crate::pso::items(&d, e.virt, &dict, TAGS)).map(|x| x.unwrap_or_default().iter().filter_map(|i| entity(i.each_ref().map(Option::as_deref))).collect::<Vec<_>>());
                 (format!("{}/{name}", a.label), layer(&name), es)
@@ -305,6 +305,33 @@ mod tests {
         assert_eq!(n, 3);
         assert_eq!(String::from_utf8(csv).unwrap(), "x,y,z,model,model_hash,layer,map_file\n-1485.451,101.749695,1.334652,ss_07_coastal_01_dtl,0xEA2C0718,hd,a.rpf/m_hd.zmap\n1,2,3,,0x00000000,hd,a.rpf/m_hd.zmap\n1,2,3,,0x00000000,slod,b.rpf/m_slod1.zmap\n");
     }
+
+    /// The map of a PS5 folder, whose map files are `.pmap`: an entity's place is found without the executable's strings.
+    #[test]
+    fn a_ps5_folder_gives_its_map() {
+        use vicerpf_core::{exe::Exe, hash, platform::PS5, rpf};
+        let dir = vicerpf_core::temp::folder("ps5-map").unwrap();
+        let mut ctx = Ctx { exe: Exe::with_exts(&["rpf", "pmap"]), ..crate::modpack::tests::ctx() };
+        ctx.exe.platform = &PS5;
+        ctx.names.add("made_hd");
+        // a list of one entity, at 1, 2, 3
+        let entity = [1f32, 2.0, 3.0].iter().flat_map(|f| f.to_le_bytes()).chain(0x1234u32.to_le_bytes()).collect();
+        let list = [1u32, 1, 1, 0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let types: [(u32, u32, &[_]); 2] = [(0xCE50_1483, 16, &[(hash::joaat("position"), 0, 50, 0, 0), (0xA023_A02C, 12, 74, 0, 0)]), (0xC1, 16, &[(0xCCAB_9307, 0, 92, 1, 0), (0x100, 0, 5, 0, 0xCE50_1483)])];
+        let (file, virt) = crate::pso::resource::tests::resource(&types, (0xE1, &[]), &[(0xCE50_1483, entity), (0xC1, list)], 2);
+        let p = dir.join("levels_concat.rpf");
+        let cols = [(rpf::COL_LOC, 24), (rpf::COL_NAME, 8), (rpf::COL_TEXTURES, 8), (rpf::COL_LOC_RSC, 20), (rpf::COL_CHUNKS, 8)];
+        vicerpf_core::write::resource_archive(&p, &cols, hash::name64("made_hd"), 1, virt as u32, &file);
+        let mut b = std::fs::read(&p).unwrap();
+        b[0x19] = PS5.letter;
+        std::fs::write(&p, b).unwrap();
+        let out = dir.join("map.bin");
+        build(&ctx, &dir, Some(&out)).unwrap();
+        let (files, es) = decode(&std::fs::read(out).unwrap()).unwrap();
+        assert_eq!(files, ["levels_concat.rpf/made_hd.pmap"]);
+        assert_eq!(es, [(Entity { pos: [1.0, 2.0, 3.0], archetype: 0x1234 }, 0, 0)]);
+    }
+
     /// An entity found by its place and archetype is moved, copied (a new ID, its archetype's name64 kept, no extensions, n one more)
     /// or marked for deletion; another place is refused.
     #[test]

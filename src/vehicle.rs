@@ -996,7 +996,7 @@ mod tests {
             let mut inverse_bind = [0.0; 16];
             (inverse_bind[0], inverse_bind[5], inverse_bind[10]) = (1.0, 1.0, 1.0);
             (inverse_bind[12], inverse_bind[13], inverse_bind[14]) = (-at[0], -at[1], -at[2]);
-            Bone { name: String::new(), hash, parent: None, translation: at, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3], inverse_bind }
+            Bone { name: String::new(), hash, parent: None, on: 0, translation: at, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3], inverse_bind }
         };
         let mut rim = [Drawable { geometries: vec![geometry(vec![[-0.25, 0.0, 0.5], [0.25, 0.5, 0.0], [0.0, 0.0, -0.5]], Vec::new(), Vec::new())], diffuse: vec![Some(7)], bump: Vec::new(), bones: Vec::new(), name: String::new() }];
         rim[0].geometries[0].normals = vec![[1.0, 0.0, 0.0], [0.6, 0.8, 0.0], [0.0, 0.0, 1.0]];

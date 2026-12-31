@@ -574,7 +574,7 @@ fn json<W: Write>(w: &mut W, f: &Path, file: &File, name: &dyn Fn(u32) -> String
         "parent": e.parent, "lod": e.lod, "child_lod": e.child_lod, "level": e.level, "children": e.children, "extensions": e.extensions, "interior": e.interior.as_ref().map(|s| s.iter().map(|&h| name(h)).collect::<Vec<_>>()) });
     match file {
         File::Map(m) => {
-            let head = serde_json::json!({ "file": f, "kind": "map", "name": (m.name != 0).then(|| name(m.name)), "parent": (m.parent != 0).then(|| name(m.parent)), "other": m.other });
+            let head = serde_json::json!({ "file": crate::shown(f), "kind": "map", "name": (m.name != 0).then(|| name(m.name)), "parent": (m.parent != 0).then(|| name(m.parent)), "other": m.other });
             object(w, head, &mut [("entities", &mut |w| array(w, &m.entities, |w, e| Ok(write!(w, "{}", entity(e))?)))])?;
         }
         File::Types(t) => {
@@ -593,7 +593,7 @@ fn json<W: Write>(w: &mut W, f: &Path, file: &File, name: &dyn Fn(u32) -> String
                     ])
                 })])
             };
-            object(w, serde_json::json!({ "file": f, "kind": "types", "name": name(t.name) }), &mut [("archetypes", &mut |w| array(w, &t.archetypes, one))])?;
+            object(w, serde_json::json!({ "file": crate::shown(f), "kind": "types", "name": name(t.name) }), &mut [("archetypes", &mut |w| array(w, &t.archetypes, one))])?;
         }
     }
     writeln!(w)?;

@@ -22,6 +22,7 @@ mod map;
 mod model;
 mod names;
 mod player;
+mod search;
 mod sound;
 mod tools;
 mod weekone;
@@ -74,7 +75,7 @@ struct App {
     tools: tools::ToolsView,
     world: world::WorldView,
     /// an entry another tab asked Browse to show
-    goto: Option<String>,
+    goto: Option<search::Goto>,
     /// where the settings are kept (None: nowhere)
     settings: Option<PathBuf>,
     /// the tab picked last is not the Player tab: the next start opens on Browse
@@ -120,7 +121,7 @@ impl App {
                 Ok("tools") => Tab::Tools,
                 Ok("world") => Tab::World,
                 _ => Tab::Browse,
-            }, texts: Texts::default(), langs: Vec::new(), lang: "en".into(), browse: Default::default(), sound: Default::default(), map: Default::default(), changes: Default::default(), tools: Default::default(), world: Default::default(), goto: std::env::var("VICERPF_APP_OPEN").ok(), settings: None, files: false, saved: false, drawn: None, names: Default::default(), closing: None, unfinished: Vec::new(), ended: false };
+            }, texts: Texts::default(), langs: Vec::new(), lang: "en".into(), browse: Default::default(), sound: Default::default(), map: Default::default(), changes: Default::default(), tools: Default::default(), world: Default::default(), goto: std::env::var("VICERPF_APP_OPEN").ok().map(Into::into), settings: None, files: false, saved: false, drawn: None, names: Default::default(), closing: None, unfinished: Vec::new(), ended: false };
         if let Some(g) = game {
             app.backend = Some(Backend::start(&g));
         }
@@ -314,7 +315,8 @@ impl App {
         let idle = self.browse.idle(ui.ctx(), b, &self.texts);
         if self.names.ui(ui, b, &self.texts, self.browse.typed(), idle) {
             // new names are in, and with them other paths: what was read with the old ones is read again
-            (self.browse, self.sound, self.map, self.world) = Default::default();
+            (self.sound, self.map, self.world) = Default::default();
+            self.browse.names_shown();
             self.changes.names_shown();
             self.tools.names_shown();
         }
@@ -330,10 +332,10 @@ impl App {
         }
         let (gone, left) = self.changes.removed();
         for f in gone {
-            self.browse.removed(b, &self.texts, &f, left);
+            self.browse.removed(b, &f, left);
         }
         if let Some(p) = self.goto.take() {
-            self.browse.select(b, p);
+            self.browse.open(b, p);
             self.tab = Tab::Browse;
         }
         if self.names.showing() {
@@ -342,8 +344,14 @@ impl App {
         }
         egui::CentralPanel::default().show(ui, |ui| match self.tab {
             Tab::Player => self.changes.player_ui(ui, b, &self.texts),
-            Tab::Browse => self.browse.ui(ui, b, &self.texts),
-            Tab::Sound => self.sound.ui(ui, b, &self.texts),
+            Tab::Browse => {
+                if self.browse.ui(ui, b, &self.texts) {
+                    // the job and its log are shown there
+                    self.tools.build_index(b);
+                    self.tab = Tab::Tools;
+                }
+            }
+            Tab::Sound => self.sound.ui(ui, b, &self.texts, &mut self.browse.staged),
             Tab::Map => self.map.ui(ui, b, &self.texts),
             Tab::Changes => self.changes.ui(ui, b, &self.texts, &mut self.goto),
             Tab::Tools => self.tools.ui(ui, b, &self.texts, &mut self.goto),

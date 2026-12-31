@@ -103,11 +103,13 @@ pub fn all(root: &Path) -> Result<Vec<(Value, bool)>> {
 /// not what was so before.
 pub(crate) fn turn_off(ctx: &Ctx, game: &Path, root: &Path, name: &str, pack: Option<(&Path, &str)>) -> Result<Vec<String>> {
     let (mut notes, mut before) = (Vec::new(), Vec::new());
+    let (mut end, mut called) = (String::new(), String::new());
     let after = change(game, root, |st| {
         before = known(ctx, game, st);
         let Some(i) = st.position(name) else {
-            let (m, _) = st.off_one(name).with_context(|| format!("{name} is not installed"))?;
-            println!("{} is off already", State::name(&m));
+            let (m, _) = st.off_one(name).ok_or_else(|| not_installed(name))?;
+            end = format!("{} is off already", State::name(&m));
+            called = State::name(&m).to_string();
             return Ok(());
         };
         let all = st.every();
@@ -115,7 +117,7 @@ pub(crate) fn turn_off(ctx: &Ctx, game: &Path, root: &Path, name: &str, pack: Op
         let m = st.mods.remove(i);
         let name = State::name(&m).to_string();
         if let Some(why) = broken(st) {
-            bail!("{name} stays on: {why}");
+            return Err(crate::said::stays(&format!("{name} stays on"), &why));
         }
         // its files under a second name first: a stop from here on leaves it as it was, until the list is saved
         let (from, to) = (st.package(&name), st.off_dir(&name));
@@ -135,9 +137,11 @@ pub(crate) fn turn_off(ctx: &Ctx, game: &Path, root: &Path, name: &str, pack: Op
         patiently(|| std::fs::rename(&staging, &to)).with_context(|| format!("moving the mod's files to {}", to.display()))?;
         // its package, no longer listed, goes with what the change kept aside
         keep(st, moved, &mut notes)?;
-        println!("{name} is off");
+        end = format!("{name} is off");
+        called = name;
         Ok(())
     })?;
+    crate::said::done(json!({ "done": "off", "name": called }), &end);
     add_notes(&mut notes, after);
     notes.retain(|n| !before.contains(n));
     Ok(notes)
@@ -149,10 +153,11 @@ pub(crate) fn turn_on(ctx: &Ctx, game: &Path, root: &Path, name: &str) -> Result
     not_ps5(game)?;
     let st = State::load(root)?;
     if let Some(i) = st.position(name) {
-        println!("{} is on already", State::name(&st.mods[i]));
+        let name = State::name(&st.mods[i]);
+        crate::said::done(json!({ "done": "on", "name": name, "version": st.mods[i]["version"], "order": i + 1, "of": st.mods.len() }), &format!("{name} is on already"));
         return Ok(Vec::new());
     }
-    let (m, _) = st.off_one(name).with_context(|| format!("{name} is not installed"))?;
+    let (m, _) = st.off_one(name).ok_or_else(|| not_installed(name))?;
     Ok(install_folder(ctx, game, root, &st.off_dir(State::name(&m)), As { on: true, ..As::default() })?.notes)
 }
 
@@ -172,7 +177,7 @@ pub(super) fn remove(game: &Path, root: &Path, name: &str) -> Result<bool> {
     }
     patiently(|| std::fs::rename(&dir, &gone)).with_context(|| format!("removing {}: close the program that has it open", dir.display())).map_err(in_use)?;
     st.tidy_off(&mut Vec::new());
-    println!("uninstalled {name}");
+    uninstalled(name);
     Ok(true)
 }
 

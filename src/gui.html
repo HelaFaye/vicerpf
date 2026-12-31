@@ -76,6 +76,7 @@
   #changes h4 { margin: 14px 0 0; }
   #modsroot, #launcher { word-break: break-all; }
   #launcher { margin: 8px 0; }
+  #launcher-warning { color: #e6b446; margin-top: 6px; }
   #launcher.ask { border: 1px solid var(--accent2); border-radius: 8px; padding: 10px; }
   #changes li .go { margin-left: auto; flex: none; }
   #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #252a35; border: 1px solid var(--line);
@@ -429,7 +430,7 @@ const loader = () => api('/api/loader').then(r => r.json()).then(l => {
   if (l.old) el.append(' Warning: ' + l.old);
 });
 // asked before anything is put into the mods folder: whether the launcher it belongs to is known
-let launcher = null, launcherPick = false, launcherWait = null, launcherPicking = false, launcherPath = null;
+let launcher = null, launcherPick = false, launcherWait = null, launcherPicking = false, launcherPath = null, launcherPathFor = 'vodka';
 // the mods folder this page shows: sent with a change, so it is refused when the launcher was changed somewhere else
 let modsShown = null;
 const refused = e => { if (e.message.includes('launcher was changed')) { loadLauncher().catch(() => {}).then(loader); installed(); } };
@@ -460,6 +461,13 @@ function showLauncher() {
   if (!asking) {
     el.append(l.fixed ? `Launcher: ${l.name || 'the folder given with --mods'}. Set when vicerpf was started.` : `Launcher: ${l.name} `);
     if (!l.fixed) { const b = button('Change', 'Pick another launcher', () => { launcherPick = true; showLauncher(); }); b.id = 'launcher-change'; el.append(b); }
+    if (!l.fixed && l.id === 'darner') {
+      const c = l.choices.find(c => c.id === 'darner');
+      const b = l.own ? button('Usual folder', "Use darner's usual mods folder again", () => pickLauncher(c, '', 'usual'))
+        : button('Another folder...', "Use the mods folder next to darner.exe. We haven't tried it in the game yet.", () => pickLauncher(c, '', 'ask'));
+      b.id = 'launcher-folder'; b.disabled = launcherPicking; el.append(' ', b);
+    }
+    if (l.warning) { const w = document.createElement('div'); w.id = 'launcher-warning'; w.append('Warning: ' + l.warning); el.append(w); }
     return;
   }
   const say = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; e.className = cls || ''; el.append(e); };
@@ -476,8 +484,8 @@ function showLauncher() {
   if (launcherPath !== null) {
     const row = document.createElement('div'); row.className = 'bar';
     const box = document.createElement('input'); box.id = 'vodka-folder'; box.value = launcherPath; box.style.flex = '1';
-    box.placeholder = box.title = 'The folder VODKA is in (the one with vodka.exe)';
-    const use = button('Use this folder', '', () => { if (box.value.trim()) pickLauncher(l.choices.find(c => c.id === 'vodka'), box.value.trim()); }); use.id = 'vodka-use';
+    box.placeholder = box.title = launcherPathFor === 'darner' ? 'The folder darner is in (the one with darner.exe)' : 'The folder VODKA is in (the one with vodka.exe)';
+    const use = button('Use this folder', '', () => { if (box.value.trim()) pickLauncher(l.choices.find(c => c.id === launcherPathFor), box.value.trim()); }); use.id = 'vodka-use';
     box.oninput = () => launcherPath = box.value;
     box.onkeydown = e => { if (e.key === 'Enter') use.onclick(); };
     row.append(box, use); el.append(row); if (!launcherPicking) box.focus();
@@ -485,15 +493,16 @@ function showLauncher() {
   // one pick at a time: the folder dialog can be open for a while
   if (launcherPicking) el.querySelectorAll('button, input').forEach(b => b.disabled = true);
 }
-async function pickLauncher(c, typed = '') {
+async function pickLauncher(c, typed = '', folder = '') {
   if (launcherPicking) return;
   // VODKA is wherever it was unpacked: the system's folder dialog (on Windows, from the server), or a path typed into the page. Picked again, it asks again
-  const ask = c.id === 'vodka' && (!c.root || launcher.id === 'vodka');
+  // darner has a usual place, so it only asks with its own button (`folder`)
+  const ask = folder === 'ask' || (c.id === 'vodka' && (!c.root || launcher.id === 'vodka'));
   const types = !navigator.platform.startsWith('Win');
-  if (ask && types && !typed) { launcherPath ??= ''; return showLauncher(); }
+  if (ask && types && !typed) { launcherPath ??= ''; launcherPathFor = c.id; launcherPick = true; return showLauncher(); }
   launcherPicking = true; showLauncher();
   try {
-    const l = await (await api(`/api/launcher?id=${c.id}` + (ask ? '&ask=1' : '') + (typed ? '&folder=' + enc(typed) : ''), { method: 'POST' })).json();
+    const l = await (await api(`/api/launcher?id=${c.id}` + (ask ? '&ask=1' : folder === 'usual' ? '&usual=1' : '') + (typed ? '&folder=' + enc(typed) : ''), { method: 'POST' })).json();
     launcherPicking = false;
     if (l.cancelled) return showLauncher();
     launcher = l; modsShown = l.root;
@@ -505,12 +514,14 @@ async function pickLauncher(c, typed = '') {
     toast('Not changed: ' + e.message, 9000);
     await loadLauncher().catch(showLauncher);
     // the folder picked before is gone, so the path is asked for
-    if (c.id === 'vodka' && types && !launcher.choices.find(x => x.id === 'vodka').root) { launcherPath ??= ''; showLauncher(); }
+    if ((c.id === 'vodka' || c.id === 'darner') && types && !launcher.choices.find(x => x.id === c.id).root) { launcherPath ??= ''; launcherPathFor = c.id; showLauncher(); }
   }
 }
 // the installed mods, each with an Uninstall (the manager's `mod list` and `mod uninstall`)
 const installed = () => api('/api/mods').then(r => r.json()).then(l => {
   modsShown = l.root;
+  // it names mods that may be installed again by now
+  if (launcher?.warning) loadLauncher().catch(() => {});
   // no folder is the player's before the pick: only named when mods are in it already
   $('#modsroot').textContent = l.mods.length || launcher?.chosen ? 'In ' + l.root : '';
   const ul = $('#mods'); ul.innerHTML = '';
@@ -1138,7 +1149,7 @@ async function showPreview(path, info, pane) {
   } else hex(path);
 }
 
-// ---- model viewer: the glTF binary convert writes, drawn with WebGL2 (every mesh, its base-colour texture, lit by its faces) ----
+// ---- model viewer: the glTF binary convert writes, drawn with WebGL2 (every mesh, its base-colour texture and its normal map) ----
 const M4 = {
   mul: (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; },
   id: () => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
@@ -1157,6 +1168,23 @@ const M4 = {
   },
   apply: (m, p) => [0, 1, 2].map(i => m[i] * p[0] + m[4 + i] * p[1] + m[8 + i] * p[2] + m[12 + i]),
 };
+
+// which way the right of a picture runs on the model at each vertex, and 1 or -1 (mirrored) for the side its top is on: x, y, z and side
+// for each, from the places `pos`, the coordinates `uv` and the triangles `idx`
+function rightward(pos, uv, idx) {
+  const out = new Float32Array(pos.length / 3 * 4), way = [0, 0, 0];
+  for (let t = 0; t + 2 < idx.length; t += 3) {
+    const a = idx[t], b = idx[t + 1], c = idx[t + 2], v1 = uv[2 * b + 1] - uv[2 * a + 1], v2 = uv[2 * c + 1] - uv[2 * a + 1];
+    const side = Math.sign((uv[2 * b] - uv[2 * a]) * v2 - (uv[2 * c] - uv[2 * a]) * v1);
+    for (let k = 0; k < 3; k++) way[k] = ((pos[3 * b + k] - pos[3 * a + k]) * v2 - (pos[3 * c + k] - pos[3 * a + k]) * v1) * side;
+    const long = Math.sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+    // v runs down the picture: its top is to the left of its right where the triangle's corners go round the other way in it
+    if (long > 0) for (let i = 0; i < 3; i++) { const v = 4 * idx[t + i]; for (let k = 0; k < 3; k++) out[v + k] += way[k] / long; out[v + 3] -= side; }
+  }
+  for (let v = 3; v < out.length; v += 4) out[v] = out[v] < 0 ? -1 : 1;
+  return out;
+}
+
 async function viewModel(canvas, buf) {
   const dv = new DataView(buf);
   if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('not a glTF binary');
@@ -1182,24 +1210,33 @@ async function viewModel(canvas, buf) {
     return out;
   };
   const vs = `#version 300 es
-    in vec3 p; in vec2 t; uniform mat4 mvp, model; out vec3 w; out vec2 uv;
-    void main() { w = (model * vec4(p, 1.0)).xyz; uv = t; gl_Position = mvp * vec4(p, 1.0); }`;
+    in vec3 p, n; in vec2 t; in vec4 r; uniform mat4 mvp, model; out vec3 w, out_of; out vec4 right; out vec2 uv;
+    void main() { w = (model * vec4(p, 1.0)).xyz; out_of = mat3(model) * n; right = vec4(mat3(model) * r.xyz, r.w); uv = t; gl_Position = mvp * vec4(p, 1.0); }`;
   const fs = `#version 300 es
-    precision highp float; in vec3 w; in vec2 uv; uniform sampler2D tex; uniform vec4 col; uniform bool hasTex; out vec4 o;
+    precision highp float; in vec3 w, out_of; in vec4 right; in vec2 uv; uniform sampler2D tex, bump; uniform vec4 col; uniform vec3 sun; uniform bool hasTex, hasBump; out vec4 o;
     void main() {
-      vec3 n = normalize(cross(dFdx(w), dFdy(w)));
+      // the triangle's own direction, which is towards the eye; the model's, where it has one, is smooth from a triangle to the next
+      vec3 face = normalize(cross(dFdx(w), dFdy(w))), n = dot(out_of, out_of) > 0.0 ? normalize(out_of) : face;
+      float seen = dot(n, face);
+      if (hasBump) {
+        // the normal map's folds and seams: its red goes to its right, its green up
+        vec3 x = right.xyz - n * dot(n, right.xyz), m = texture(bump, uv).xyz * 2.0 - 1.0;
+        if (dot(x, x) > 0.0) { x = normalize(x); n = normalize(x * m.x + cross(n, x) * right.w * m.y + n * m.z); }
+      }
+      if (seen < -0.5) n = -n; // seen from behind; at a hem the two are only at an angle
       vec4 c = col * (hasTex ? texture(tex, uv) : vec4(1.0));
       if (c.a < 0.3) discard;
-      float l = 0.35 + 0.65 * abs(dot(n, normalize(vec3(0.4, 0.8, 0.5))));
+      float l = 0.25 + 0.75 * pow(0.5 + 0.5 * dot(n, sun), 1.5);
       o = vec4(c.rgb * l, 1.0);
     }`;
   const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
   const prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(prog);
   const U = n => gl.getUniformLocation(prog, n);
-  // the base-colour images, decoded by the browser from the PNGs in the file
-  const images = await Promise.all((json.images || []).map(im => {
+  // the images, decoded by the browser from the PNGs in the file: base colours, and normal maps, whose values are kept as they are
+  const bumps = new Set((json.materials || []).filter(m => m.normalTexture).map(m => json.textures[m.normalTexture.index].source));
+  const images = await Promise.all((json.images || []).map((im, i) => {
     const v = json.bufferViews[im.bufferView];
-    return createImageBitmap(new Blob([bin.subarray(v.byteOffset || 0, (v.byteOffset || 0) + v.byteLength)], { type: im.mimeType })).then(b => {
+    return createImageBitmap(new Blob([bin.subarray(v.byteOffset || 0, (v.byteOffset || 0) + v.byteLength)], { type: im.mimeType }), bumps.has(i) ? { premultiplyAlpha: 'none', colorSpaceConversion: 'none' } : {}).then(b => {
       const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, b); gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
@@ -1217,11 +1254,14 @@ async function viewModel(canvas, buf) {
       const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
       const attr = (name, data, n) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); const l = gl.getAttribLocation(prog, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, 0, 0); };
       attr('p', pos, 3); attr('t', uv, 2);
+      if (pr.attributes.NORMAL !== undefined) attr('n', read(pr.attributes.NORMAL), 3);
       const idx = pr.indices !== undefined ? read(pr.indices, true) : Uint32Array.from({ length: pos.length / 3 }, (_, i) => i);
       const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
       const mat = pr.material !== undefined ? json.materials[pr.material] : {}, pbr = mat.pbrMetallicRoughness || {};
       const ti = pbr.baseColorTexture ? json.textures[pbr.baseColorTexture.index].source : undefined;
-      draws.push({ vao, n: idx.length, m, tex: ti !== undefined ? images[ti] : null, col: pbr.baseColorFactor || [0.8, 0.8, 0.82, 1] });
+      const bump = mat.normalTexture && pr.attributes.TEXCOORD_0 !== undefined && pr.attributes.NORMAL !== undefined ? images[json.textures[mat.normalTexture.index].source] : null;
+      if (bump) attr('r', rightward(pos, uv, idx), 4);
+      draws.push({ vao, n: idx.length, m, tex: ti !== undefined ? images[ti] : null, bump, col: pbr.baseColorFactor || [0.8, 0.8, 0.82, 1] });
     }
     for (const c of nd.children || []) visit(c, m);
   };
@@ -1237,10 +1277,15 @@ async function viewModel(canvas, buf) {
     const eye = [centre[0] + dist * Math.cos(pitch) * Math.sin(yaw), centre[1] + dist * Math.sin(pitch), centre[2] + dist * Math.cos(pitch) * Math.cos(yaw)];
     const vp = M4.mul(M4.persp(0.8, w / h, radius / 100, radius * 50), M4.look(eye, centre, [0, 1, 0]));
     gl.useProgram(prog);
+    // the light is above the eye, a little to its right
+    const sun = [Math.cos(pitch) * Math.sin(yaw) + 0.5 * Math.cos(yaw), Math.sin(pitch) + 0.7, Math.cos(pitch) * Math.cos(yaw) - 0.5 * Math.sin(yaw)], far = Math.hypot(...sun);
+    gl.uniform3fv(U('sun'), sun.map(c => c / far));
     for (const d of draws) {
       gl.uniformMatrix4fv(U('mvp'), false, M4.mul(vp, d.m)); gl.uniformMatrix4fv(U('model'), false, d.m);
       gl.uniform4fv(U('col'), d.col); gl.uniform1i(U('hasTex'), d.tex ? 1 : 0);
       if (d.tex) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, d.tex); gl.uniform1i(U('tex'), 0); }
+      gl.uniform1i(U('bump'), 2); gl.uniform1i(U('hasBump'), d.bump ? 1 : 0);
+      if (d.bump) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, d.bump); gl.activeTexture(gl.TEXTURE0); }
       gl.bindVertexArray(d.vao); gl.drawElements(gl.TRIANGLES, d.n, gl.UNSIGNED_INT, 0);
     }
   };

@@ -3,7 +3,7 @@
 //! has to go. `carwheels.rs` moves it.
 
 use crate::carbody::{cross, dot, long, sub, unit};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(crate) type Triangle = [[f64; 3]; 3];
 
@@ -26,6 +26,21 @@ const ASKEW: f64 = 15.0;
 /// How far a plate can go on a car without one of its own at that end, and on one with it, in metres.
 const NEAR: f64 = 0.6;
 const FAR: f64 = 1.5;
+/// On a bike without a plate, one that goes further in than this from the donor's place would sit in the rear wheel: it
+/// goes under the tail. That is looked for this far up from there, in metres.
+const TUCKED: f64 = 0.1;
+const TAIL: f64 = 0.45;
+/// Half the width and half the height of the strips the tail is looked for in, and what counts as its end, in metres.
+const STRIP: [f64; 2] = [0.1, 0.005];
+const TIP: f64 = 0.04;
+/// How far in from the tail's end and how far under it a lamp is still a tail lamp, which the plate must not cover.
+const LAMP: [f64; 2] = [0.25, 0.15];
+
+/// A part no larger than this that has a plate's place in it is a plate or a plate holder. As it lies in the car: its width,
+/// how far it reaches along the car, and its height, in metres.
+const HOLDER: [f64; 3] = [0.65, 0.4, 0.4];
+/// How far outside such a part the middle of the plate can be, in metres.
+const BESIDE: f64 = 0.05;
 
 /// A bone the game hangs a plate on: its place, and its axes along the plate, out of it and up.
 #[derive(Clone, Copy, Debug)]
@@ -42,9 +57,14 @@ impl Hook {
 
     /// How far out each of `triangles` comes in front of a plate at `middle`, for those that are behind or in front of it.
     fn depths<'a>(&'a self, middle: [f64; 3], triangles: &'a [Triangle]) -> impl Iterator<Item = f64> + 'a {
+        self.within(middle, HALF, triangles)
+    }
+
+    /// `depths` for a plate of another size, given as half its width and half its height.
+    fn within<'a>(&'a self, middle: [f64; 3], size: [f64; 2], triangles: &'a [Triangle]) -> impl Iterator<Item = f64> + 'a {
         triangles.iter().filter_map(move |t| {
             let mut points = t.map(|p| self.see(middle, p)).to_vec();
-            for (axis, half) in [(0, HALF[0]), (2, HALF[1])] {
+            for (axis, half) in [(0, size[0]), (2, size[1])] {
                 for way in [1.0, -1.0] {
                     points = clip(&points, |p| half - way * p[axis]);
                 }
@@ -140,8 +160,34 @@ fn middle(piece: &[Triangle], way: f64, hook: &Hook) -> Option<[f64; 3]> {
     (at[1] * way > 0.0 && long(sub(at, hook.at)) < FAR).then_some(at)
 }
 
+/// The place right under the tail of a bike and its lamps, and how far out its tip is from there. None when it has no tail
+/// there.
+fn tail(body: &[Triangle], lamps: &[Triangle], hook: &Hook) -> Option<([f64; 3], f64)> {
+    let up = |by: f64| -> [f64; 3] { std::array::from_fn(|k| hook.at[k] + by * hook.axes[2][k]) };
+    let strips: Vec<_> = (0..(TAIL / (2.0 * STRIP[1])) as usize)
+        .map(|i| i as f64 * 2.0 * STRIP[1])
+        .filter_map(|by| Some((by, hook.within(up(by), STRIP, body).filter(|d| d.abs() < NEAR).reduce(f64::max)?)))
+        .collect();
+    let tip = strips.iter().map(|s| s.1).reduce(f64::max)?;
+    let low = strips.iter().find(|s| s.1 > tip - TIP)?.0;
+    let low = low - STRIP[1];
+    // the lowest point of the tail lamps, seen from right behind
+    let lamp = lamps.iter().flat_map(|t| {
+        let mut points = t.map(|p| hook.see(hook.at, p)).to_vec();
+        for side in [1.0, -1.0] {
+            points = clip(&points, |p| HALF[0] - side * p[0]);
+        }
+        points = clip(&points, |p| p[1] - (tip - LAMP[0]));
+        clip(&points, |p| p[2] - (low - LAMP[1]))
+    });
+    let lamp = lamp.map(|p| (0..3).map(|k| p[k] * hook.axes[k][2]).sum::<f64>()).reduce(f64::min);
+    // the plate's upper edge stays under that, and it can lean
+    let clear = lamp.map_or(low, |z| (z - (tip + GAP) * hook.axes[1][2]) / hook.axes[2][2]);
+    Some((up(low.min(clear) - GAP - HALF[1]), tip))
+}
+
 /// How far the plate on `hook` has to go at the end that looks `way`. None when the car has nothing there.
-fn step(plates: &[Vec<Triangle>], body: &[Triangle], way: f64, hook: &Hook) -> Option<[f64; 3]> {
+fn step(plates: &[Vec<Triangle>], body: &[Triangle], way: f64, hook: &Hook, bike: Option<&[Triangle]>) -> Option<[f64; 3]> {
     let own = plates.iter().filter_map(|p| Some((middle(p, way, hook)?, p))).max_by(|a, b| (a.0[1] * way).total_cmp(&(b.0[1] * way)));
     let (at, depth) = match own {
         Some((at, piece)) => {
@@ -149,22 +195,49 @@ fn step(plates: &[Vec<Triangle>], body: &[Triangle], way: f64, hook: &Hook) -> O
             (at, hook.depths(at, body).filter(|d| *d < face + OVER).fold(face, f64::max))
         }
         // the donor's place, on the outside of the body
-        None => (hook.at, hook.depths(hook.at, body).filter(|d| d.abs() < NEAR).reduce(f64::max)?),
+        None => {
+            let there = hook.depths(hook.at, body).filter(|d| d.abs() < NEAR).reduce(f64::max).map(|d| (hook.at, d));
+            let tucked = |t: &([f64; 3], f64)| there.is_none_or(|(_, d)| d < -TUCKED && t.1 > d);
+            bike.and_then(|lamps| tail(body, lamps, hook)).filter(tucked).or(there)?
+        }
     };
     Some(std::array::from_fn(|k| at[k] + (depth + GAP) * hook.axes[1][k] - hook.at[k]))
 }
 
 /// How far each of the donor's plates has to go, in the order of `ENDS`. `plates` are the triangles of the car's own ones,
 /// and `body` is all that is drawn of it, both in the donor's place. None is for an end without a bone for a plate, and
-/// for one where the car has nothing to put it on.
-pub(crate) fn steps(plates: &[Triangle], body: &[Triangle], hooks: &[Option<Hook>; 2]) -> [Option<[f64; 3]>; 2] {
+/// for one where the car has nothing to put it on. A bike comes with the triangles of its lamps.
+pub(crate) fn steps(plates: &[Triangle], body: &[Triangle], hooks: &[Option<Hook>; 2], bike: Option<&[Triangle]>) -> [Option<[f64; 3]>; 2] {
     let plates = pieces(plates);
-    std::array::from_fn(|i| step(&plates, body, WAYS[i], hooks[i].as_ref()?))
+    std::array::from_fn(|i| step(&plates, body, WAYS[i], hooks[i].as_ref()?, bike))
+}
+
+/// The extra parts that are number plates or plate holders, without the ones the game's plates go on. GTA V only shows one of
+/// them at each end. `plates` are the car's own plates by the extra part they are on, and `parts` is all of each extra part.
+pub(crate) fn spare<'a>(plates: &BTreeMap<Option<&'a str>, Vec<Triangle>>, parts: &BTreeMap<&'a str, Vec<Triangle>>, hooks: &[Option<Hook>; 2]) -> BTreeSet<&'a str> {
+    let all: Vec<(Option<&str>, Vec<Triangle>)> = plates.iter().flat_map(|(&on, p)| pieces(p).into_iter().map(move |p| (on, p))).collect();
+    let taken = [0, 1].map(|i| {
+        let ends = all.iter().filter_map(|(on, p)| Some((*on, middle(p, WAYS[i], hooks[i].as_ref()?)?[1] * WAYS[i])));
+        ends.max_by(|a, b| a.1.total_cmp(&b.1)).and_then(|e| e.0)
+    });
+    let around = |t: &[Triangle]| -> [(f64, f64); 3] {
+        std::array::from_fn(|k| t.iter().flatten().fold((f64::MAX, f64::MIN), |(low, high), p| (low.min(p[k]), high.max(p[k]))))
+    };
+    let places: Vec<[f64; 3]> = all.iter().filter(|p| p.0.is_some()).map(|p| around(&p.1).map(|(low, high)| (low + high) / 2.0)).collect();
+    let holds = |t: &[Triangle]| {
+        let size = around(t);
+        (0..3).all(|k| size[k].1 - size[k].0 <= HOLDER[k]) && places.iter().any(|p| (0..3).all(|k| (size[k].0 - BESIDE..=size[k].1 + BESIDE).contains(&p[k])))
+    };
+    parts.iter().filter(|(name, t)| !taken.contains(&Some(**name)) && holds(t)).map(|(name, _)| *name).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn steps(plates: &[Triangle], body: &[Triangle], hooks: &[Option<Hook>; 2]) -> [Option<[f64; 3]>; 2] {
+        super::steps(plates, body, hooks, None)
+    }
 
     /// A rectangle in front of or behind the car, its lower edge at `low` and its upper one at `high`, each as y and z.
     fn sheet(x: [f64; 2], low: [f64; 2], high: [f64; 2]) -> [Triangle; 2] {
@@ -200,6 +273,31 @@ mod tests {
         // of two plates at one end the outer one counts
         plates.extend(sheet([-0.16, 0.16], [-2.3, 0.2], [-2.3, 0.36]));
         close(steps(&plates, &[], &hooks)[0], [0.0, 0.1 - GAP, 0.18]);
+    }
+
+    #[test]
+    fn only_the_holder_with_the_plate_on_it_stays() {
+        let hooks = [Some(hook(-2.4, 0.1, 0.0)), Some(hook(2.25, -0.1, 0.0))];
+        let flat = |x: [f64; 2], y: f64, z: [f64; 2]| sheet(x, [y, z[0]], [y, z[1]]).to_vec();
+        // two at the back, the outer one counts. At the front one is on the side and looks away too far for the game's plate
+        let (inner, outer) = (flat([-0.15, 0.15], -2.2, [0.0, 0.15]), flat([-0.15, 0.15], -2.25, [0.05, 0.2]));
+        let turned: Vec<Triangle> = flat([-0.76, -0.47], 0.0, [0.03, 0.19]).iter().map(|t| t.map(|[x, _, z]| [x, 2.4 + 0.48 * x, z])).collect();
+        let plates: BTreeMap<_, _> = [(Some("extra_1"), inner.clone()), (Some("extra_2"), outer.clone()), (Some("extra_3"), turned.clone())].into();
+        let mut held = turned.clone();
+        held.extend(flat([-0.77, -0.45], 2.02, [0.01, 0.21]));
+        let parts: BTreeMap<_, _> = [
+            ("extra_1", inner), ("extra_2", outer.clone()), ("extra_3", held),
+            // a wider holder without a plate for each of them
+            ("extra_4", flat([-0.84, -0.36], 2.1, [0.04, 0.18])), ("extra_5", flat([-0.26, 0.26], -2.22, [0.06, 0.17])),
+            // a badge, and a bumper
+            ("extra_6", flat([-0.49, -0.3], -2.16, [0.28, 0.33])), ("extra_7", flat([-0.9, 0.9], -2.2, [-0.2, 0.3])),
+        ].into();
+        assert!(spare(&plates, &parts, &hooks).into_iter().eq(["extra_1", "extra_3", "extra_4", "extra_5"]));
+        // a stock car without a place for plates has the game's on none of them
+        assert!(spare(&plates, &parts, &[None; 2]).contains("extra_2"));
+        // the car's plate is not on an extra part, so nothing says what these are
+        assert!(spare(&[(None, outer)].into(), &parts, &hooks).is_empty());
+        assert!(spare(&BTreeMap::new(), &[("extra_1", Vec::new())].into(), &hooks).is_empty());
     }
 
     #[test]
@@ -247,6 +345,42 @@ mod tests {
         for plates in [turned, badge, bumper] {
             close(front(&plates, &body), [0.0, -0.2 + GAP, 0.0]);
         }
+    }
+
+    /// The rear wheel is not in `body`, so what is behind the donor's place on a bike can be deep in it.
+    #[test]
+    fn a_bike_without_a_plate_gets_it_under_its_tail() {
+        let hooks = [Some(hook(-0.9, 0.1, 0.0)), None];
+        let rear = |body: &[Triangle], bike: bool| super::steps(&[], body, &hooks, bike.then_some(&[]))[0];
+        // a sheet in front of the wheel, and a tail above it that ends at 0.35
+        let frame = sheet([-0.1, 0.1], [-0.6, -0.3], [-0.6, 0.3]).to_vec();
+        let mut body = frame.clone();
+        body.extend(sheet([-0.1, 0.1], [-0.85, 0.35], [-0.8, 0.45]));
+        let by = rear(&body, true).unwrap();
+        // just under the tail and as far out as its tip
+        assert!((0.35 - 0.1 - HALF[1] - 0.02..=0.35 - 0.1 - HALF[1]).contains(&by[2]), "{by:?}");
+        assert!((0.05 - 2.0 * GAP..0.06).contains(&by[1]), "{by:?}");
+        // a tail lamp further in stays free, and lamps lower down, further in or on the side don't matter
+        let lit = |lamps: &[Triangle], hook: Hook| super::steps(&[], &body, &[Some(hook), None], Some(lamps))[0].unwrap();
+        let lamp = sheet([-0.03, 0.03], [-0.72, 0.27], [-0.75, 0.35]);
+        close(Some(lit(&lamp, hooks[0].unwrap())), [0.0, by[1], 0.27 - 0.1 - HALF[1] - GAP]);
+        let mut others = sheet([-0.03, 0.03], [-0.8, -0.1], [-0.8, 0.0]).to_vec();
+        others.extend(sheet([-0.03, 0.03], [0.7, 0.27], [0.7, 0.3]));
+        others.extend(sheet([0.2, 0.3], [-0.75, 0.27], [-0.75, 0.3]));
+        close(Some(lit(&others, hooks[0].unwrap())), by);
+        // the upper edge of a leaning one is under the lamp too
+        let lean = hook(-0.9, 0.1, 20.0);
+        let new = lit(&lamp, lean);
+        let edge = lean.at[2] + new[2] + HALF[1] * lean.axes[2][2];
+        assert!((0.26..0.27).contains(&edge), "{edge}");
+        // a car keeps the height of its donor's, and so does a bike with its body right there or nothing further out
+        close(rear(&body, false), [0.0, 0.3 - GAP, 0.0]);
+        close(rear(&frame, true), [0.0, 0.3 - GAP, 0.0]);
+        body.extend(sheet([-0.1, 0.1], [-0.82, 0.0], [-0.82, 0.2]));
+        close(rear(&body, true), [0.0, 0.08 - GAP, 0.0]);
+        // a tail is enough, and without anything the plate stays
+        assert!(rear(&sheet([-0.1, 0.1], [-0.85, 0.35], [-0.8, 0.45]), true).is_some());
+        assert_eq!(rear(&[], true), None);
     }
 
     #[test]

@@ -80,9 +80,9 @@ impl Files {
         Ok(Some(first))
     }
 
-    /// Whether there is a file of this kind with that name.
-    pub fn has(&self, name: u32, kind: &'static str) -> bool {
-        self.found.contains_key(&(name, kind))
+    /// The first file of this kind with that name, for one that is only named and not read.
+    pub fn first(&self, name: u32, kind: &'static str) -> Option<&Path> {
+        self.found.get(&(name, kind))?.first().map(PathBuf::as_path)
     }
 
     /// The archetype with that name and the `.ytyp` it is from. It has to be the same in each `.ytyp` that has it.
@@ -154,7 +154,7 @@ mod tests {
         assert!(f.broken.len() == 1 && f.broken[0].contains("bad.ytyp"), "{:?}", f.broken);
         assert_eq!(f.line(joaat("bench")), ["bench", "wood", "all"].map(joaat), "each one once, also when they go round");
         assert_eq!(f.line(5), [5]);
-        assert!(f.has(joaat("two"), "ytd") && !f.has(joaat("two"), "ydr"));
+        assert!(f.first(joaat("two"), "ytd").is_some() && f.first(joaat("two"), "ydr").is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

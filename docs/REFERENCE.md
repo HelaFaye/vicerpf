@@ -202,7 +202,8 @@ The window asks once which launcher you play with: VIctory, larp, darner or VODK
 at the latest before Build and install, Live or the mod loader's buttons put anything into a mods folder. Those wait
 until you pick. Until then the list under Installed mods is of VIctory's folder. If there are mods in it already, the
 order buttons, Uninstall and Redeploy work on that folder. If there are none, and no archive is left from an earlier change, Redeploy does nothing. The pick is kept in `gui-launcher.txt` beside the name list, and Change under Installed mods
-changes it. For VODKA it asks for the folder with `vodka.exe` in it, and uses `mods` beside that file, or `LARP_MODS_DIR` when that is set. On Windows it
+changes it. For VODKA it asks for the folder with `vodka.exe` in it, and uses `mods` beside that file, or `LARP_MODS_DIR` when that is set. For darner, 0.19.0 and newer have
+**Another folder...**: pick the folder with `darner.exe` in it, and they use `mods` beside that file. **Usual folder** goes back. We haven't tried that folder in the game yet. On Windows it
 asks with the system's folder dialog. On Linux and macOS you type the path. When the launcher's folder is gone at the
 next start, the window asks again. It does not change while Redeploy or Live runs. If you change it in
 another tab, a page that still shows the old folder does nothing there and loads the list again. With `--mods` or `--layer` it does
@@ -243,14 +244,16 @@ loader is refused). `vicerpf mod loader [--mods <folder>]` does the same from a 
 downloads (`--yes` doesn't ask), and `--from <file>` takes a loader you have, and refuses any other file. From 0.4.0 the release zips do not
 carry the loader; it is built and released, with its proof of origin, in its own repository.
 
-**Native app (a preview, since next).** `vicerpf-app [<game folder>]` (app/, on egui) is a second window, in the same zip. The WebView
+**Native app (a preview, since 0.18.0).** `vicerpf-app [<game folder>]` (app/, on egui) is a second window, in the same zip. The WebView
 window above stays the one that `vicerpf gui` and a double click on `vicerpf.exe` open, and `vicerpf-app.exe` opens this one. It can do
 most of what the other window can. What it can't do yet:
 
-- the search box on top of the files (it's under **Tools**), and finding a texture by its hash
-- a filter for the textures of one dictionary or store
-- dropping a file on one texture or one sound, saving a sound, and replacing one sound (textures have a **Replace…** button)
 - dragging a file out of the window (use **Extract**)
+- on Linux and Mac, dropping a file on one texture or one sound: there it counts for the whole entry (use that one's **Replace…**)
+
+These are there since 0.19.0, 0.18.0 doesn't have them: the search box over the tree (search is under **Tools** there), the filter
+for the textures of one entry, finding a texture by its hash, saving or replacing one sound, and dropping a file on one texture or
+one sound. The window that `vicerpf gui` opens has them in 0.18.0 too.
 
 Keep both files from one zip in one folder. The app starts only the `vicerpf` beside it, and only when it's the same version. If it isn't,
 the app says so and changes nothing. It starts `vicerpf gui <game folder>
@@ -258,6 +261,8 @@ the app says so and changes nothing. It starts `vicerpf gui <game folder>
 draws. If you close the app while the installed mods change, the window says so and goes when that is done. After 5 seconds you can
 close it again: then vicerpf finishes on its own (see `--stop-on-stdin-close` above).
 It needs a working graphics driver. Without one it says so and names the other window, which works without.
+It was tried on Windows x64 only. On Linux and Mac nobody has opened it yet: its automatic tests pass on Linux and on Macs with an
+Apple chip, and for Intel Macs and Windows on ARM it was only built. On Linux it plays sound through ALSA (`libasound.so.2`).
 
 **First run.** Started with no folder, it asks for the game folder (**Browse…** picks it) and keeps it for the next
 start (`app.json` in the vicerpf data folder). With no name list yet, it offers to build one in the background: from
@@ -265,12 +270,17 @@ the game's files only, or with ViceViewerVI's public list added, which is a down
 when that button is clicked. You can go on working meanwhile. When names are ready, **Show them** at the top reads them into the open window,
 and each tab starts from the new paths. On Windows neither the app nor its backend opens a console window.
 
-- **Browse**: the package as a tree and each entry's preview, as in the window above: texture dictionaries and
-  stores as a grid (PNG, Replace…, an Exposure slider for HDR formats), text tables as an editable list (Add a
+- **Browse**: a search box over the package as a tree. It finds entries as you type: by name, by a texture's hash (8 or
+  more of its hex digits, with or without `0x`), or by the text inside them, which needs the search index (**Build the search index** starts that job). A hit opens the entry, a texture's hit opens
+  its store with only that texture, and an empty box shows the tree again. Then each entry's preview, as in the window above: texture dictionaries and
+  stores as a grid (a filter by name, in a store by hash too, PNG, Replace…, an Exposure slider for HDR formats), text tables as an editable list (Add a
   label…, Stage edits), PSIN, PSO and RBF0 entries as XML in an editor (Stage edits, Back to the game's; the XML is
   the staged whole file's when there is one, as a build puts the edit into that file), models in
   3D (drag to turn, wheel to zoom, Export glTF; the picador in about 0.9 s), Hex, Extract, Extract with RSC8 header (a resource), Extract as XML or JSON,
-  Replace… (or drop a file on the window), Used by, and a plugin's output.
+  Replace…, Used by, and a plugin's output. A sound pack is a list of its sounds, each with a button that saves it (**WAV**, **XMA** or **Ogg Opus**, the
+  file `convert` writes) and, for PCM and Ogg Opus, Replace…. A file dropped on the window replaces the entry. On Windows, dropped on one
+  texture or sound, it replaces that one, which has a frame while the file is over it. Tab puts two spaces into the XML editor. Text you typed and did not stage stays when you open
+  another entry. The tree marks its entry with a `*` until you stage it.
 - **Changes**: the staged files, the mod's name, version, author and description, Check, Build and install, Live,
   the installed mods with their load order and Uninstall, Redeploy all, and the mod loader (Download or Choose).
   **Install a mod...** installs downloaded .zip mods, and so does dropping them anywhere on the window, one after another.
@@ -281,7 +291,7 @@ and each tab starts from the new paths. On Windows neither the app nor its backe
   list, the search, reference and map indexes, compare with another build, each with its log and Stop. A job that failed says so, with its exit code.
 - **Sound**: find a sound pack, see its name (a radio song's artist and title when `credits.tsv` in the vicerpf data
   folder lists it) or why it has none (594 of the 3,008 music packs are known only by their hash), each stream's
-  waveform over its spectrogram, play one, or **Play the layers together**: a music pack's channels are its layers
+  waveform over its spectrogram, play one, save or replace one (the same buttons as in Browse), or **Play the layers together**: a music pack's channels are its layers
   (the pause music's 8 stems, for one), started on one clock, each with a box that mutes it. The backend decodes
   (`/api/pcm`).
 - **Map**: every entity of the game's map files, 2,628,003 in 157,050 map files of 1.0.2.1, each a point at its
@@ -296,6 +306,7 @@ and each tab starts from the new paths. On Windows neither the app nor its backe
   wgpu from one buffer. Here (RTX 5060 Ti) the map opens 0.23 s after the backend is ready, and 100 frames of
   panning take 3.1 ms a frame on average (6 ms at most; `VICERPF_APP_MAPTIME=<file>` measures it). It reads
   `map.bin`, which **Build the map index** or `vicerpf map build <game folder>` writes once (1 min 43 s here, 69 MB).
+  The PS5 build 01.002.001 gives the same count, 2,628,003 entities in 157,050 map files (a run by the author of #30, not by us).
   Models are not drawn, only their places. Under a clicked entity, **New place** and **Move here**, **Copy here**
   or **Delete** edit its map file: the edit goes into that file's XML in Changes (the one already there, else the
   file's own), and Changes builds it into a mod. A copy gets an ID of its own, keeps its model's name64
@@ -315,9 +326,9 @@ and each tab starts from the new paths. On Windows neither the app nor its backe
   colour, range), water (the sea, where the ground is below 0 m; not rivers or canals) and height map, each in 3D
   with Export glTF. `convert` writes collision (.zbn) as glTF, navmeshes (.znv) as glTF and JSON and height maps (.zhdat and the three `*heightmap*.dat`) as PNG.
   The formats are in FORMAT.md, "World data on a tile".
-- **Languages**: the list at the top right: English, and machine-made German, Spanish, French, Japanese, Korean,
-  Polish, Portuguese (Brazil), Russian, Turkish and Chinese (simplified and traditional), each marked
-  "machine-made". The game's data (names, tables, XML) is never translated. A language is a JSON file:
+- **Languages**: the list at the top right: English, Turkish (read and corrected by a Turkish speaker),
+  and machine-made German, Spanish, French, Japanese, Korean, Polish, Portuguese (Brazil), Russian and Chinese
+  (simplified and traditional), each marked "machine-made". The game's data (names, tables, XML) is never translated. A language is a JSON file:
   `{"name": "Deutsch", "machine": true, "texts": {"<English text>": "<translation>"}}`, where `{n}` and the like
   stay as they are. A file in `lang\` in the vicerpf data folder (`%LOCALAPPDATA%\vicerpf\lang\<code>.json`) adds
   a language, or takes the place of a built-in one of the same code, with no rebuild. The built-in files are in
@@ -586,13 +597,14 @@ What it writes depends on what the entry holds:
   entry, every UV set it has (up to eight, `TEXCOORD_0` and on), and a material for each shader a primitive uses, with its diffuse texture and its
   normal map (BumpTex), taken from the texture stores beside the executable (`data/ttdb`) and embedded as PNG. Of
   the normal maps models name, 47,488 are BC1 and 1,937 BC7, which hold z in blue; the 1,818 BC5 ones hold x and
-  y only, and get z = sqrt(1 - x^2 - y^2) for glTF. Green is as the game stores it (not checked against glTF's
-  +Y). Specular maps are not written: their channels are not glTF's metallic and roughness. A texture the stores lack
+  y only, and get z = sqrt(1 - x^2 - y^2) for glTF. The game's green points down the picture and glTF's up, so it is
+  turned over. Don't put a normal map out of a `.glb` back in the game: its green is the wrong way up there. Take the one
+  from the texture export (above). Specular maps are not written: their channels are not glTF's metallic and roughness. A texture the stores lack
   under the hash the model names is looked up in the game's duplicates tables
   (`ttdb/globalduplicates.ztdup` of textures.rpf and the packs), which give the hash it is stored
   under. A flags archive: 402 models
   in 5 s; a map archive: 1,514 in 200 s, no failures. Normals are written (the
-  game's own, smooth where it is smooth); no lower levels of detail yet.
+  game's own, smooth where it is smooth, and the window's 3D view lights a model by them and its normal maps); no lower levels of detail yet.
   Vehicle paint is not a texture: of the 115,309 materials of the 38,335 vehicle models, 94,641
   (82%) name no texture as their diffuse map, and the paint shaders hold no colour of their own
   (measured on five vehicles). The colour is in the vehicle's metadata, `<vehicle>/vehicleinfo.zmt`
@@ -662,15 +674,11 @@ What it writes depends on what the entry holds:
   body's vertices are 0.09 from their bones on the male skeleton, 0.52 on the child's). Five parts
   of a cutscene ped (body, jacket, two heads, eyes): 1.5 s, a file of 1.9 MB, an armature of 604
   bones, and turning the upper arm bone turns the sleeve and the arm in it. Bones a part holds
-  itself and the skeleton lacks are given in the frame of one of the skeleton's bones that the part
-  does not name. The face rig (43 bones in the eyes and in one kind of head) has two top bones; the
-  one the game's fragments hold, under their head bone, is hung on the head bone with its 17 bones,
-  the eyeballs among them: turning the head turns the eyes with it (434 of 434 eye vertices). The
-  others stay where the part puts them, at the top of the armature: the rig's other top bone with
-  its 26 bones (60 of the 302 vertices of one kind of head follow them), and the garment bones of
-  clothes. Such a part stands right but does not follow the body's bones when you pose them (the player's T-shirt,
-  trousers and boots follow garment bones only); `convert` prints how many bones a file has that
-  the skeleton lacks, the parts it took and the stand-ins it left out. A pattern `<archive>/<pattern>` (`/` or `\`) takes parts of another archive,
+  itself and the skeleton lacks (the face rig, the garment bones of clothes) are hung on the bone of
+  the skeleton that the part names for them, so turning the head turns the eyes with it (434 of 434
+  eye vertices) and a T-shirt and trousers, which follow garment bones only, go with the body.
+  `convert` prints how many bones a file has that name no bone of the skeleton, which stay where the
+  part puts them, the parts it took and the stand-ins it left out. A pattern `<archive>/<pattern>` (`/` or `\`) takes parts of another archive,
   and a pattern that matches no model is an error, so no part goes missing unsaid: a ped is spread
   over several (arms and hands, legs and feet, heads and garments each have archives of their own).
   Which parts make a ped is not listed in one place: the game's kits list, per slot, the parts a ped
@@ -720,7 +728,12 @@ What it writes depends on what the entry holds:
   the clip's facing and root motion and would turn the skeleton away from its parts), so the ped animates in
   place. A clip can hold two animations that move the same bone (about a third of the `.zcd` do). The second one
   becomes a glTF animation of its own, `2#<clip>`. The format is in FORMAT.md, "Clips". The clip goes into the
-  models that this run writes. To add one to a model you converted before, run it again with `--overwrite`.
+  models that this run writes. In a `.zcd` with one clip all channels end with the clip. To add one to a model you converted before, run it again with `--overwrite`.
+  Most `.zcd` files hold several clips, and each plays a piece of the file's long animations. The entry gives you the whole animations, and a note
+  lists the clips. Put a clip's name after the file, `--clip anim.rpf/.../walks.zcd/idle_a`, and you get only what that clip shows: it starts at 0, all its
+  parts are in step, and the animation has the clip's name. In a `mega_` file two dictionaries can have a clip of the same name: put the dictionary
+  before it, `mega_x.zcd/<dictionary>/idle_a`. Such a `.glb` is for a new clip (`new_<name>.glb`, below). `mod pack` refuses it as `<entry>.glb` of a file with
+  several clips, because it would go over the whole animations.
 
   ```
   vicerpf convert ... --skeleton $m/metaped_fragments.rpf/ambient_femalebody.zft \
@@ -918,15 +931,47 @@ UTF-8. A refusal names the file and says what to give instead.
 - `<entry>.glb`, an animation clip (`.zcd`) or dictionary (`.zad`, not tried in the game yet): the glTF
   animation named after the clip (as `convert --clip` adds it to a ped's glb), and `2#<clip>` and so on if it
   has them, edited. Each bone's rotation and translation channel sets that bone's track, sampled at the
-  track's frames, and tracks with no channel keep their values. The clip keeps its bones,
-  frames and length; a sequence whose values did not change keeps its bytes, so a glb you did not edit gives
+  track's frames, and tracks with no channel keep their values. The clip keeps its bones. If your animation is shorter or
+  longer than the clip, the clip gets its length when it can (next paragraph). A sequence whose values did not change keeps its bytes, so a glb you did not edit gives
   the clip's own bytes. A changed sequence is written again whole with static and 16-bit channels, also the
   tracks in it you did not touch (a camera's too): those keep their values to about 0.0001 (less exact
-  when a track moves more than 13 units: to a 130,000th of how far it moves), and a rotation
-  close to half a turn to about half a degree. It goes at the end of the clip, so the clip grows (a female
+  when a track moves more than 13 units: to a 130,000th of how far it moves), and a rotation to less than a tenth of
+  a degree. It goes at the end of the clip, so the clip grows (a female
   walk with one arm turned: 128 KiB to 320 KiB, a whole 64 KiB block, as the page map has no slot for a
-  second). Bake cubic splines to linear keys first. A changed clip plays in the
+  second). No sequence is over 96 KiB, the most the game's own have, so when a changed one gets larger, all
+  sequences of that part of the clip are written again in smaller ones, also those you did not change. Bake cubic splines to linear keys first. A changed clip plays in the
   game (the twenty-ninth to thirty-third launches in [TEST-LOG.md](TEST-LOG.md)); a picture check of the pose is not done yet.
+  A new length can be given to a `.zcd` with one clip in it that plays its animations whole, from start to end: 602 of the 2,937 in
+  the two archives it was tried on, and 240 of those got one at half and at twice their length. The last key of your animation is the clip's end, and `mod pack` says in a note how long
+  the clip was and is. Each part of the clip keeps its own frames a second. One of few frames a second can end a little after the clip.
+  It keeps its own speed up to its last whole frame before the clip's end, as in the game's own clips. What is not in the glb
+  (the ped's own movement, the step phase) and the clip's events are spread over the new time, so at half the length the ped goes the same
+  way in half the time. A difference of up to a 24th of a second is no new length, as Blender saves whole
+  frames, and an animation of a 24th of a second or less gives none: the clip keeps its length and holds the last pose, and `mod pack` says so.
+  In a `.glb` that vicerpf 0.18.0 or older made, the slow parts end late. Convert the clip again before you change its length, or
+  the late end becomes the clip's. If your last key lies after the clip's end, but not after the end of its slowest part, it's a new length only when a bone moves
+  on there. If nothing does, the clip keeps its length and `mod pack` says so. If the glb has several animations for the clip and one ends
+  before the others, its bones wait in their last pose, and `mod pack` tells you which one. A glb in which nothing moves is a pose, and the clip holds it for its own length. In all other clips and in dictionaries
+  the length stays: keys after the end are left out, the last pose is held to the end, and `mod pack` says why in a warning. The
+  motions (`.zpm`) and matchers (`.zmmd`) that use a walk have its length too, and those are not changed. A clip of a new length was
+  not tried in the game yet.
+  Up to 0.18.0 an edited clip could have the ped's own movement (its root motion) read from the wrong place. To repair one,
+  put your `.glb` on the game's own clip again and take the old edited clip out of the mod. With the old one as the base
+  the fault stays, and nothing tells you. The fix was not tried in the game yet.
+  Up to 0.18.0 a bone, or the ped itself, could also snap for one frame where it turns past half a turn. Putting your `.glb` on
+  the game's own clip again repairs that too. This was not tried in the game yet either.
+- `<entry>/new_<name>.glb`, a clip added to a `.zcd`: `anim.rpf/.../walks.zcd/new_strut.glb` adds the clip `strut` to `walks`. The glb is one that
+  `convert --clip` wrote, edited, with one animation or one named `strut`. vicerpf copies the clip of the file that is most like it and
+  puts your animation in the copy: the clip that has the name of your glTF animation, else one that plays what `convert` gave that name, else the one that
+  moves the most of the same bones. Of two alike it takes the one nearest to your animation's length. A note says which one it took. The new clip plays your animation from its start to its
+  end and is as long as it. What a glTF doesn't have, like the ped's own movement and the events, comes from the clip it is a copy of, over the new time.
+  Most of the game's clips play only a piece of a long animation. `convert --clip <file>/<clip>` gives you that piece alone. Without the clip's name you get
+  the whole animations of the file, one take for all its clips, and the fingers can be at another time than the body there. If you
+  leave that as long as it was, the new clip plays all of it. `mod pack` usually warns you then, but not always. The file's own clips don't change. One folder can have several new clips, also beside an `<entry>.glb`.
+  When two mods add a clip of the same name to a file, the later one's is used, and a note says so.
+  A name has letters, digits, `_`, `@`, `-` and `^`, up to 100 of them, and can't be one the dictionary has. Nothing plays the new
+  clip by itself: a script or a mod has to ask for the dictionary and the clip's name, and the note has both. The dictionary is the file's name, but a file that
+  starts with `mega_` holds several, and there it is the one of the clip that yours is a copy of. A `.zad` takes no new clips. This was not tried in the game yet.
 - `<entry>.swf`, a menu (`.gfx`): the movie, edited in a Flash tool, saved uncompressed or with zlib. An unedited one gives
   back the entry's own bytes. The tool has to keep tags it does not know: the game's menus have two kinds of their own
   (1000 and 1009, which names a picture), and a movie that lost all of one kind is refused. Not tried with a Flash
@@ -1231,6 +1276,9 @@ has a texture on 11 of its 37 materials, not on all 37, and the command says so.
 kind by the prefix of its name: 330 in 1.0.2.1, 122 mammals (crm_), 77 birds (crb_), 57 fish (crf_), 31 reptiles
 (crr_), 22 human bodies (ambient_), 7 amphibians (cra_), 6 crustaceans (crc_), 6 animals of the older naming
 (a_c_) and 2 insects or spiders (cri_). `--glb <folder>` converts each one there, for `tools/render_glb.py`.
+
+`catalog weapons`, `catalog items` and `catalog peds` read the PS5 build 01.002.001 too, with the same counts (a run by the
+author of #29 with a name list from `vicerpf names build`, not by us).
 
 `vicerpf catalog props <game folder>` lists every prop model, the `.zft` fragments and `.zdr` drawables of the
 archives under levels.rpf's `levels/americas/props/<category>/`, each with its category (the folder), its archive and
@@ -1650,6 +1698,34 @@ It doesn't read encrypted archives. Take the files out with the tool you use for
 are in. An archive inside a mod that can't be read is left out with a warning, and the rest of the mod is read. If the
 rest has no model or texture, the command stops with that error.
 
+`vicerpf gta5 convert <mod> --game <game folder> -o <new folder>` takes a mod as you downloaded it and makes everything in it
+that can come over: cars, vans, motorbikes, peds, a map or handling. It works like the window's button, but it installs
+nothing. You get the folders and put them in the game yourself.
+
+```
+vicerpf gta5 convert "C:\Downloads\my car.rar" --game "C:\Games\GTA6" -o converted
+vicerpf mod install "C:\Games\GTA6" converted\my_car
+```
+
+- It takes a `.zip`, `.rar`, `.7z`, `.oiv`, a `.rpf` that isn't encrypted, or a folder. To read a `.rar` or `.7z` it needs
+  the `tar` that Windows 11 has. If that can't read it, unpack it yourself and give the folder. When a car's files are
+  loose, give the folder they are in.
+- Each car, map and handling gets a folder of its own in the `-o` folder, and all peds go in `gta5_peds`, because the game takes
+  one mod with peds. After each one it prints what was left out and the command that puts it in the game.
+- A name that the game or your mods folder has already gets a number behind it, like `my_car_2`. `--mods` says which mods
+  folder that is.
+- `--pick my_car` makes only that one. Give it once for each one you want. A name the mod doesn't have stops it, and the
+  error lists the ones it has.
+- For one thing alone, `--name` gives it a name, and `--to` says which car or ped of the game it's built on. Handling goes
+  on the car of the same name or a car like it, and `--to` picks another one. A car also takes `--shown`, the name players
+  see, and `--colour`.
+- A map goes on an open lawn at -2426.2, -5771.2, 3.12. `--at x,y,z` puts it in another place, `--turn` turns it and
+  `--no-lamps` leaves out the lamps. If you could fall through it, the command says so after it's made.
+- If one of them can't be made, its folder goes and the others stay. The command ends with an error then.
+- `--json` prints one object a line: what each converter says, then one with `made` and `failed`.
+
+The commands below do one kind each and have more options. The map one also takes files of your own GTA V.
+
 `vicerpf gta5 handling handling.meta --game <game folder> -o <mod folder>` converts every car of a GTA V handling.meta
 that GTA VI has too. With `--to banshee` in place of `--game` it puts one car's handling on the GTA VI car you name.
 Both write a patch of `data.rpf/data/vehiclehandling.zmt` into the mod folder.
@@ -1735,9 +1811,10 @@ Both:
 textures and normal maps that are inside the `.ydr` come with it as PNGs. `--collision bridge-collision.glb` also writes
 the collision that is inside it. It does not write over a file. Only tested offline.
 
-- Static models only: a prop or a piece of a building. One that moves with bones stops with an error.
-- Only the most detailed level is read. Each geometry keeps its shader's diffuse texture and normal map, the first set of
-  texture coordinates and its normals. Vertex colours, tangents, the other sets and lights are left out, and listed when
+- A prop or a piece of a building. One that moves with bones comes out as it stands, without the bones, and the command
+  says so.
+- Only the most detailed level is read. Each geometry keeps its shader's diffuse texture and normal map (its green as it is:
+  whether GTA V's points down like GTA VI's was not checked), the first set of texture coordinates and its normals. Vertex colours, tangents, the other sets and lights are left out, and listed when
   the model has them.
 - Every other texture inside is listed with why it was left out: a specular map, one in a format that isn't converted, or
   one of more pixels than 8192 x 8192. `vicerpf gta5 textures` takes the same `.ydr` and converts the specular maps too.
@@ -1787,7 +1864,8 @@ a file. `--hi car_hi.yft` adds the car's more detailed model.
   folder, like `stream`, `mod check` gives errors.
 - A body in place of the stock car has not been tried in the game yet. The bodies driven there were on new cars, next
   to the stock ones.
-- `mod pack` writes the whole 76 GB `levels.rpf` again for it. With `--loose` it writes only the three files, but the car
+- `mod install` writes a copy of the one archive the car is in (see "Archives in levels.rpf" under Mods). `mod pack` writes the
+  whole 76 GB `levels.rpf` again for it. With `--loose` it writes only the three files, but the car
   may be black that way. A converted prop was.
 - The donor is `banshee`, `zion2`, `feroci` or `boxville`. Without `--donor` a car with rear doors goes on the feroci, the
   only one of these with rear doors that open. Any other car goes on the banshee or the zion2, whichever has the closer
@@ -1798,14 +1876,17 @@ a file. `--hi car_hi.yft` adds the car's more detailed model.
   the game with a test loader. When a car's wheelbase is closer to the boxville's, the command says so.
 - `--donor stanier` still works, but it isn't right yet. On a test car in the game the windows couldn't be
   seen. The wheels move more in a crash than the stock car's. How its trim and rims look has not been checked yet.
-- The tail lamps of a converted car stay dark or glow weakly at night. Its turn signals, brake lights and reverse lights
-  haven't been tested.
+- The tail lamps of a converted car stay dark or glow weakly at night. On a two-door car in the game the tail and brake
+  lamps stayed dark, only the red light on the road came on when it braked. We don't know yet why. Turn signals can be
+  weak or dark too. Reverse lights haven't been tested.
 - A motorbike goes on the `double`. It has to have two wheels, on the bones `wheel_lf` and `wheel_lr`. The handlebars and
   fork follow the donor's steering, and the swingarm follows the donor's. The parts the shop sells for the double are in
   other files, and this command does not change them. The collision and the rider's place stay the double's too, and the
   handlebars and swingarm can sit a few cm off. All of the bike's extras show at once, and its badges and decals are
   missing. Two bikes made this way have been driven in the game. An earlier build of one stood on its nose
   the first time it was spawned, and that is not fixed yet.
+- From far away only the tail lamp of a bike is a lamp, as on the stock `double`. Its other lamps look like glass there.
+  The lamps can have 1,000 vertices there. What the tail lamp doesn't use of them goes to the glass.
 - `--name` gives the files a new name, for a car added next to the donor. That car needs metadata of its own, and this
   command does not write it.
 - The car is sized by its wheelbase. The donor's wheels then go where the car has its own, with the radius and width of the
@@ -1814,26 +1895,57 @@ a file. `--hi car_hi.yft` adds the car's more detailed model.
   and wheel parts, and a wheel part can set the tyre's size too.
 - The wheels move in the donor's crash cage too. Without that they jump to the donor's places at the first hit. When the
   cage ends before a wheel's new place, it says how far the wheel can jump at most.
+- Each vertex of the body gets its own place in the donor's crash cage, in the cells of the part it is on. Where a part
+  is more than 5 cm outside those cells, it goes with its bone there and can't bend. So does a part that can't bend on the
+  donor, or that the donor doesn't have. In the game two four-door cars stayed whole after a hard hit. One made without
+  this had torn doors, a torn bonnet and a torn boot.
 - This works on all five car donors. The bones of the suspension that belongs to one wheel move with it, and so
   does their collision. The donor's visible suspension is folded away with its body. An axle that two wheels share, like both
   of the boxville's and the stanier's at the back, stays where the donor has it. The banshee's, the
   feroci's and the stanier's moved wheels have been driven in the game. The zion2's and the boxville's have not been tried
   yet.
 - A bike's wheels are not moved. When a car's can't be moved they stay where the donor has them too. It says why, and
-  how far off each one is. It always says how far off each hinge is.
+  how far off each one is.
+- The doors, the bonnet and the boot open around the car's own hinges. Each hinge is a bone. It moves with the collision
+  that is on it, and what hangs on it, such as a mirror, stays in place and turns around the new hinge. Nothing you see
+  moves until it opens. The donor says which way each one opens, so when the car has a hinge at the other end, the donor's
+  stays. The banshee's bonnet is one: its hinge is at the front. It says why for each one that stays, and how far off it
+  is. What turns on a bike stays the donor's. In the game the doors, the bonnet and the boot of two four-door cars opened
+  and looked right.
+- The game has the light of a lamp at the lamp's bone, so these bones go to the middle of the car's own lamps. When a lamp
+  has two pieces that don't touch, the bone goes on the larger one. A lamp of the donor that the car has none for goes on
+  the closest lamp on its side: a brake or reverse light on a tail lamp, a front turn signal on a head lamp. One in the
+  middle stays where the donor has it, and it names those. In the game the lights were at the lamps on two four-door
+  cars, but beside or below them on two two-door cars.
+- The donor's near files list how large each lamp is, and the car's own lamps have other sizes. So each lamp gets its own
+  size there, and so does what the lamps have on the body or the boot. One the car has no lamp for keeps the donor's. It
+  names lamps that aren't in the list, which can stay dark. When the list can't be changed, it says why. In the game the
+  head lamps of two cars and a van lit up with it. The tail and brake lamps of one car stayed dark with and without it.
 - The paint, trim, glass and lamps go into geometries of the donor that have the same job. The donor's other geometries
-  are folded away. Its materials and the look of its wheels stay. So do its bones and collision, except those that move
-  with the wheels and the number plates.
+  don't draw. Each keeps one flat triangle. One that can't be written that way keeps all its vertices, folded flat. The
+  line `only folded flat` says how many did. Three cars and a van made this way looked whole in
+  the game. The donor's materials and the look of its wheels stay. So do its bones and collision, except those that move with the wheels, the hinges, the lamps and
+  the number plates.
 - The number plates are the game's own. The game hangs them on two of the donor's bones, `plate_r` and `plate_f`, so these
   go where the car has its own plates. The small box each plate has in the collision goes with it, and so do the lamps of
-  the rear one. At an end where the car has no plate, it goes straight in or out until it is on the body. A plate keeps
-  the size and the lean it has on the donor. It hangs on the same part as on the donor, so a rear plate on a car's boot
-  stays behind when the boot opens. A bike has a rear one only. When the plates can't be moved, it says why. This has not
-  been tried in the game yet.
+  the rear one. At an end where the car has no plate, it goes straight in or out until it is on the body. On a bike that
+  place can be inside the rear wheel, and then the plate goes under the tail and its lamp. A plate keeps the size and the
+  lean it has on the donor. It hangs on the same part as on the donor, so a rear plate on a car's boot stays behind when
+  the boot opens. A bike has a rear one only. When the plates can't be moved, it says why. All six we tried in the
+  game had one at the back: four cars, a van and a bike.
+- A new car has one layout, the donor's first one. When that has no number plate and another layout of the donor does, the
+  new car gets that one's plate and frame. 25 of the game's cars need this, the feroci and the boxville among them. It
+  goes for `vicerpf car copy` too. In the game it worked for cars from `gta5 addon` on the feroci and the boxville. With
+  `car copy` it has not been tried yet.
 - All paint counts as one plain panel, so the car has one colour. It was even on the three cars driven in the game. The
   donor's zones for stripes and other markings don't fit another body. A second colour the car had in GTA V is lost.
+- Parts with a trim material that GTA V draws in the main colour of the body go to the paint. On the premier
+  these are the edges of the doors and the frame around them. When the paint of a level then has more triangles than
+  fit, they stay with the trim. In the game two four-door cars had these edges in the colour of the body.
 - The trim, the glass and the lamps each take one spot of the donor's textures, so they have no pictures of their own.
   For glass and lamps it is the spot that covers the most of the donor's. Badges, decals and dials are left out.
+  In the second texture set, each lamp takes the spot of the donor's lamp on the same bone. Before this the tail lamps of
+  some cars were dim in the game. The new spot has not been tried there yet.
   The solid middle some rear lamps have goes with the trim, so it has the trim's colour and doesn't light up.
 - Each piece of trim that hangs together gets one panel number of the donor's trim, and never one the donor's paint
   uses more. With mixed numbers, seats and plate holders got patches in the colour of the body. The far file only
@@ -1843,17 +1955,23 @@ a file. `--hi car_hi.yft` adds the car's more detailed model.
 - Some cars draw their windows with a trim material in the lower levels. Those panes go to the glass too.
 - Parts under a wheel's bone, like a brake caliper, are left out too. It counts them as wheels.
 - GTA V picks which extra parts (`extra_1` and so on) a car has. Here all of them are always there, and it names them.
+  Only number plates and plate holders among them that don't get the game's plate are left out, and it names those too.
+  This has not been tried in the game yet.
 - A level whose paint is missing or can't be written, for example with more than 65,000 triangles or vertices, is left
   out, and the next one is used. It says which. When the paint of no level fits, the most detailed one is made with fewer
   triangles.
 - Trim, glass and lamps that don't fit are made with fewer triangles too. It says from how many to how many. That part
   gets a little rougher. What still doesn't fit is left out, and it says how much.
+- On a car, the paint, trim, glass and lamps of one level get at most 206,000 triangles together. What is over that comes
+  off the trim first and then the paint, and neither loses more than half this way. This is not what
+  keeps the doors whole in a crash, the places in the crash cage do that.
 - A car with only one level uses it in every file where it fits.
 - The far file gets at most about 14,000 vertices: 12,000 for the paint, the trim and the wheels, and 1,000 each for the
   glass and the lamps. The 160 largest far files of stock cars have up to 14,828. What is over that is made with fewer
   triangles, so small parts look rough from far away. The command says how many are left. A part that fits is not
   changed, and neither are models you give `gta5 addon` with `--body`. Two cars looked right in the game from 80 m, but they are small in those pictures.
-- `--json` gives the same: the fit, every geometry written, what is left out and what will look wrong.
+- `--json` gives the same: the fit, every geometry written, what is left out, what will look wrong and what is only
+  folded flat.
 
 `vicerpf gta5 prop bridge.ydr --game <game folder> --into levels.rpf/<path>/<prop>.zdr -o <mod folder>` puts the shape
 of a static GTA V model in the place of a GTA VI prop. Every copy of that prop on the map gets the new shape. Tried in
@@ -1885,8 +2003,9 @@ list from its row in the archive, and a loose model has no row.
 - Triangles without an area are left out. The command lists them, and also the diffuse textures, normal maps, collision,
   lights, vertex colours and other texture coordinates it left out. It does not list other textures (such as specular
   maps), bones or the lower levels of the `.ydr`. Those are left out too.
-- Pack it with `vicerpf mod pack <game folder> mymod -o <folder>`. For a prop in `levels.rpf` that writes the whole 76 GB
-  archive again. With `--loose` it writes only `stream/<prop>.zdr`, which the mod loader reads, but expect the prop to be
+- Install it with `vicerpf mod install`. For a prop in `levels.rpf` that writes a copy of the one archive the prop is in
+  (see "Archives in levels.rpf" under Mods). `vicerpf mod pack <game folder> mymod -o <folder>` writes the whole 76 GB archive
+  again. With `--loose` it writes only `stream/<prop>.zdr`, which the mod loader reads, but expect the prop to be
   black that way.
 
 `vicerpf gta5 addon-ped <ped mod> --game <game folder> -o my_peds` turns a GTA V add-on ped into one more ped of
@@ -1951,8 +2070,8 @@ and a bridge made in the same steps by hand did the same.
 vicerpf gta5 addon-map "C:\Mods\my place" --game "C:\Games\GTA6" --name my_place --at=-2436,-5771,3.2 -o my_place
 ```
 
-1. Take the mod's `.ymap`, `.ytyp`, `.ydr`, `.ytd` and `.ybn` files out of its `.rpf` into one folder. Folders inside it
-   are read too.
+1. Take the mod's `.ymap`, `.ytyp`, `.ydr`, `.yft`, `.ytd` and `.ybn` files out of its `.rpf` into one folder. Folders
+   inside it are read too.
 2. Pick a spot with room for it, and run the command. `--at` is where it goes, and `--turn` turns it, in degrees. The
    point of the GTA V map that lands there is the middle of the map at its lowest height, or the one you give with
    `--from`.
@@ -1967,14 +2086,19 @@ vicerpf gta5 addon-map "C:\Mods\my place" --game "C:\Games\GTA6" --name my_place
 - GTA V blends up to four pictures on its ground. A prop has one, so each triangle gets the one it has most of, and you
   see hard edges between them. `gta5 model` does the same.
 - Models that are GTA V's own are left out. Many maps are built from those, so a mod can lose most of itself. Models in a
-  `.ydd` or a `.yft` are not converted yet.
+  `.ydd` are not converted yet. The command names those files and says how often the maps place each, up to 40 of them.
+  `--json` has them all under `not_converted`. A model that only a `.ytyp` has is there as its number, `0x` and 8 digits.
 - To have those too, export them from your own GTA V with a tool such as OpenIV, and give the folder with `--gta5`. It
-  reads plain `.ydr`, `.ytyp`, `.ytd` and `.ybn` files and GTA V's gtxd files, in folders inside it too, and never GTA
+  reads plain `.ydr`, `.yft`, `.ytyp`, `.ytd` and `.ybn` files and GTA V's gtxd files, in folders inside it too, and never GTA
   V's own archives. The `.ytyp` files say which pictures and collision a model has, and the gtxd files say where the rest
   of its pictures are, so take those along. A gtxd file is named `gtxd.meta` or `gtxd.ymt`, also with something in front
   or `.xml` behind. When the command can't read one it says so, and then export it as XML. That is not checked on a real
   export yet. The folder can hold more than the mod needs, because only what the maps use is taken. Keep it outside the
   mod's folder: with one inside the other, or one folder for both, the command stops.
+- A `.yft` is a prop that can break, such as a barrier or a parasol. It is placed with its cloth and the collision inside
+  it, but it stands still and doesn't break. When the mod has a `.ydr` and a `.yft` of the same name, the `.ydr` is used.
+  A part that has a model of its own, as a car's wheels do, is left out and counted. Tested offline only, not tried in
+  the game yet.
 - What the mod has itself always comes first. What you leave out with `--skip` counts as not there, so when the maps
   still use it, GTA V's own file of that name comes in its place.
 - When the folder has two files of one name that differ, and the maps need that one, the command stops and names both. It
@@ -2120,7 +2244,7 @@ from a `.ybn`. The other ways in are only tested offline.
   length, for example 1 cm over 4 km. One that lies along an axis keeps its sides.
 - `--from x,y,z --at x,y,z` moves the whole file: the first point lands on the second. `--turn` turns it about that
   point, in degrees, anticlockwise seen from above. Give a `.ybn` of the map the spot `gta5 place` prints, so both land
-  in one place. The collision inside a `.ydr` is around the model's own zero point, so there `--from` has to be 0,0,0,
+  in one place. The collision inside a `.ydr` or a `.yft` is around the model's own zero point, so there `--from` has to be 0,0,0,
   and with `--into` it takes no spot at all.
 - `--into prop.zdr -o new.zdr` puts the collision inside a GTA VI model instead, which is where a placed prop has it.
   Get the `.zdr` with `vicerpf cat --loose`, or give a sized resource file. The same kind of file comes out. The model
@@ -2603,6 +2727,9 @@ leaves the folder, that is a link, or that has a name Windows can't hold (`What 
 for another game version is only a warning in `mod check`, so it still exits 0. When the mod is in a folder below the
 one you gave, a warning says which.
 
+With `--json`, `mod check` also lists every archive and file that `mod install` would change in the mods folder, before
+anything is written. [LAUNCHERS.md](LAUNCHERS.md) has the fields.
+
 The manifest can be saved as UTF-8, with or without a byte order mark, or as UTF-16. Anything else you give it (a
 `.rar`, a web page, a download that stopped early, a mod for ViceHook) is refused with one line that says what it is
 and what to do.
@@ -2611,8 +2738,12 @@ VIctory's mods folder is `mods` in the folder `VICTORY_HOME` names when that is 
 rule, for its data on another drive), else `%LOCALAPPDATA%\victory\mods`. Every `mod` command takes it.
 The window uses the launcher picked in it instead (see [Desktop app](#desktop-app)). `--mods` goes first, then `--layer`.
  `--layer` takes another layer's, by the rules ViceHook's installer uses: `larp`
-`%LOCALAPPDATA%\larp\mods`, `darner` `DARNER_HOME\mods` else `%LOCALAPPDATA%\darner\mods`, `vodka`
-`LARP_MODS_DIR` (VODKA's other folder is beside `vodka.exe`: give it with `--mods`. `vicerpf gui --layer vodka` also uses the VODKA folder you picked in the window earlier). `--mods` names any folder. The load order is kept there, in `vicerpf\mods.json`: a new
+`%LOCALAPPDATA%\larp\mods`, `darner` `%LOCALAPPDATA%\darner\mods`, also when `DARNER_HOME` is set (0.18.0 and older use `DARNER_HOME\mods` then, which
+darner doesn't load mods from: give them `--mods "%LOCALAPPDATA%\darner\mods"`. 0.19.0 and newer print a warning that names the mods still
+in the old folder. They don't move or delete them, and `--mods` with the old folder lists them or takes them out. If `darner.exe` is in the `DARNER_HOME` folder or in a
+folder right in it, it stays `DARNER_HOME\mods`: by its code, darner loads mods from there too), `vodka`
+`LARP_MODS_DIR` (VODKA's other folder is beside `vodka.exe`: give it with `--mods`. `vicerpf gui --layer vodka` and `vicerpf gui --layer darner` also use the folder you picked in the window earlier, the other commands don't). `--mods` names any folder. Since 0.19.0, a `--mods` with the name of a set variable left in it,
+like `%LOCALAPPDATA%\larp\mods`, is refused: PowerShell doesn't fill it in, and a folder with that name would be made. Write `$env:LOCALAPPDATA` there. The load order is kept there, in `vicerpf\mods.json`: a new
 mod goes to the place its manifest asks for, else last; an upgrade keeps its place; `mod order` moves it.
 The files of a mod are the ones its manifest lists (a file in the folder it does not list is left out, and
 `check`, `pack` and `install` say so); a file in no folder named as an archive or texture store of the
@@ -2674,6 +2805,37 @@ dropped. The conflict report says which. Two `.xml` files for one entry are an e
 `.glb` or `.swf` files, two `.json` files for one animation network or frame filter file, two
 `.opus` or `.wav` files for one sound in one mod's folder (an old and a new `NNN_hash` name of one stream) and a
 whole file for an archive together with files that go inside it. Uninstalling the last mod leaves nothing behind.
+
+**Archives in levels.rpf.** `levels.rpf` is 76 GB and holds 2,050 smaller archives with the map's props, buildings and cars. For a mod that changes files
+in one of them, `mod install` doesn't rebuild `levels.rpf`:
+
+- It puts a copy of that one archive, with the mods' changes in it, in `script.rpf` as `vicerpf/addon/<its name>.rpf`. Half
+  of these archives are under 11 MB. The biggest is 1.3 GB.
+- Then it changes the one line in a list of `common.rpf` that names the game's own archive, so the game opens the copy.
+  `levels.rpf` stays as it is.
+- Two mods that change the same archive share one copy. When you uninstall one, the copy is built again with only the
+  other's changes. When no mod changes it any more, the copy goes away.
+
+Some changes still go into a copy of the whole `levels.rpf`, and `mod install` says so when that happens. That needs 76 GB of
+free disk. It happens for:
+
+- the 21 archives that no list in `common.rpf` names, and the 28 files that lie in `levels.rpf` itself
+- an archive whose line a mod or a game update has changed, or that is named more than once
+- a mod that replaces, removes or renames a whole archive, or names it by its hash
+- two archives with the same file name in different folders
+
+The other archives of the same mods still get their small copies.
+
+`mod pack` always writes the whole `levels.rpf`, and so does `mod live --out` into a folder that is no mods folder. Mods that an
+older vicerpf installed move to the small way at the next `mod install`, `mod uninstall` or `mod redeploy`. The 76 GB copy
+is removed from the mods folder then, unless a mod still needs it. Don't use an older vicerpf on that mods folder
+afterwards. If you did, run `mod redeploy` with this version.
+
+`mod live` can write a saved file into a copy while the game runs. If you save the list in `common.rpf` that names the
+copy, it asks you to start `mod live` again.
+
+Tried in the game with larp: one prop, one building and one car. With VODKA: one prop, one sign and one car. Those were edited models. Added files
+and edited map data in a copy were not tried.
 
 Windows does not let vicerpf delete an archive that the game has open. The archive then stays, and the game still reads
 it. The command warns you and names the file, and `mod list` names it until it is gone. Close the game and run
@@ -2926,8 +3088,7 @@ Both as of 2026-12-17.
   hex, its element type is not read; a comment token and an element with words other than 0 after its
   name are refused (none in the game's files).
 - A ped's parts are joined to
-  the ped's skeleton only with `--join` and `--skeleton`, which you name; of the bones a part holds
-  itself only the face rig is hung on the ped's bones (on the head), not garment bones. A joined
+  the ped's skeleton only with `--join` and `--skeleton`, which you name. A joined
   ped's colours are stand-ins: clothes come out in their texture set's base colour, not in the
   colours the game composes for them, and skin in one of the tones a kit lists, by file order where
   the part's normal map does not pick one, so head, hands and feet can differ. A head that no kit

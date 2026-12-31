@@ -375,9 +375,9 @@ mod tests {
     #[test]
     fn hits_with_the_old_names_go() {
         let mut w = Win::new(list("ok", None, false, None));
-        const HIT: &str = "/0x1234abcd";
+        const HIT: &str = "0x1234abcd";
         w.app.tab = crate::Tab::Tools;
-        w.click("Search entries");
+        w.click("Search entries, or a texture's hash");
         w.frame(vec![egui::Event::Text("abc".into())]);
         w.click("Search");
         w.shows(HIT);

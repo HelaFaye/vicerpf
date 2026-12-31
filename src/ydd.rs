@@ -1468,7 +1468,7 @@ mod tests {
         assert!(pedmod::find(&peds, Some("anna")).is_err());
 
         // the command itself: this game folder has no ped to build on and the mod no textures, so none is made
-        let ctx = crate::Ctx { exe: vicerpf_core::exe::Exe::empty(), names: Default::default(), failed: Default::default(), json: false, plugins: Vec::new(), overwrite: Default::default() };
+        let ctx = crate::Ctx { exe: vicerpf_core::exe::Exe::empty(), names: Default::default(), failed: Default::default(), json: false, plugins: Vec::new(), overwrite: Default::default(), models: Default::default() };
         let error = |ped| format!("{:#}", addon(&ctx, &ask(ped, &game, &out)).unwrap_err());
         assert!(error(&peds).starts_with("4 of the 4 peds of "), "{}", error(&peds));
         assert!(!out.exists(), "nothing is written for a ped that fails");

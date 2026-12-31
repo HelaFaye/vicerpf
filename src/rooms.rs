@@ -325,6 +325,8 @@ impl Rooms<'_> {
             let z = lowest.entry([c[0], c[1]]).or_insert(c[2]);
             *z = (*z).min(c[2]);
         }
+        // a map of signs and lights only has no room. The lowest 5 m of it come first there
+        let ground = if self.rooms.is_empty() { self.walk.keys().map(|c| c[2]).min() } else { None };
         let open = |c: &Cell| self.walk[c].is_none() && top[&[c[0], c[1]]] <= c[2] + 1;
         let goal = match self.rooms.first() {
             Some(r) => middle(r.iter()),
@@ -347,18 +349,21 @@ impl Rooms<'_> {
         spots.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let bad = |c: &Cell| {
             let around = || (-3..=2).flat_map(move |x| (-3..=2).map(move |y| [c[0] + x, c[1] + y, c[2]]));
-            let roof = lowest.get(&[c[0], c[1]]).is_some_and(|z| *z < c[2] - 6);
+            let roof = match ground {
+                Some(z) => (c[2] - z) / 20,
+                None => i32::from(lowest.get(&[c[0], c[1]]).is_some_and(|z| *z < c[2] - 6)),
+            };
             let unseen = [[0, 0], [-1, 0], [0, -1], [-1, -1]].iter().any(|[x, y]| !(-1..=1).any(|k| flat.contains(&[c[0] + x, c[1] + y, c[2] + k])));
-            [roof, unseen, around().any(|n| (1..BODY.end).any(|k| walls.contains(&up(n, k)))), around().any(|n| self.level(n).is_none())]
+            (roof, [unseen, around().any(|n| (1..BODY.end).any(|k| walls.contains(&up(n, k)))), around().any(|n| self.level(n).is_none())])
         };
-        let mut best: Option<([bool; 4], [f32; 3])> = None;
+        let mut best: Option<((i32, [bool; 3]), [f32; 3])> = None;
         for (_, c, z) in &spots {
             let bad = bad(c);
             if best.as_ref().is_none_or(|b| bad < b.0) {
                 // + 0.0 so that it never says -0
                 best = Some((bad, [c[0] as f32 * COLUMN, c[1] as f32 * COLUMN, (z + 1.0).ceil() + 0.0]));
             }
-            if bad == [false; 4] {
+            if bad == (0, [false; 3]) {
                 break;
             }
         }
@@ -495,6 +500,18 @@ mod tests {
         assert!((18.0..=22.0).contains(&x) && z == 1.0, "{x} {z}");
         // nothing to stand on
         assert_eq!(shape().rooms().go(), None);
+    }
+
+    /// A map with no floor of its own, only things that stand about: the low one is taken, and not the mast.
+    #[test]
+    fn a_map_without_rooms_is_seen_from_its_low_things() {
+        let mut s = shape();
+        floor(&mut s, [0.0, 0.0], [4.0, 4.0], 1.0);
+        // the high one is in the middle of the map
+        floor(&mut s, [5.0, 0.0], [16.0, 10.0], 12.0);
+        assert!(s.rooms().rooms.is_empty());
+        let [x, _, z] = s.rooms().go().unwrap();
+        assert!((0.0..=4.0).contains(&x) && z == 2.0, "{x} {z}");
     }
 
     /// A roof is over the whole metre in the middle of a floor, so the next open one is taken, a little above the floor.

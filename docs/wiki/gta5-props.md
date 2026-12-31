@@ -15,7 +15,8 @@ Every copy of that prop on the map gets the new shape, so pick one you can spare
 - Pick a prop that stands still and is about the same size. A converted prop takes over the replaced prop's place, so one that replaced a fan turned in our test.
 - The converted prop keeps the draw distance of the prop it replaces. A bridge that replaced a phone box was half see-through at 75 m and gone at 110 m.
 - The new shape shows the old prop's textures. You also still bump into the old shape, because its collision stays.
-- Look at the archive the prop is in, too. Installing the mod makes a copy of that whole archive. `levels.rpf` is 76 GB. The one in the example below is 811 MB.
+- Look at the archive the prop is in, too. For a prop in `levels.rpf`, `mod install` copies only the small archive in it that holds the prop. For any other one it copies the whole archive. The one in the example below is 811 MB.
+- From further away the game shows the lower levels, and those keep the old shape.
 
 `vicerpf find` lists props by name, with their path:
 

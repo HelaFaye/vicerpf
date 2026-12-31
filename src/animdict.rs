@@ -147,7 +147,7 @@ pub(crate) mod tests {
         let rows: Vec<Vec<f32>> = (0..5).map(|f| vec![0.0, 0.0, 0.0, 1.0, f as f32 * 0.5, nan, nan, nan]).collect();
         let mut hdr = vec![0u8; 0x20];
         hdr[0x1E] = 11;
-        let seq = write_sequence(&hdr, &[], &tracks, &rows).unwrap();
+        let seq = write_sequence(&hdr, &tracks, &rows).unwrap();
         let mut d = vec![0u8; 0x300];
         let mut put = |o: usize, b: &[u8]| d[o..o + b.len()].copy_from_slice(b);
         let name = "cin@made_up_t01";
@@ -286,7 +286,7 @@ pub(crate) mod tests {
                 serde_json::from_str::<serde_json::Value>(&json)?;
                 bump(format!("{ext}: bytes in"), data.len());
                 bump(format!("{ext}: bytes of JSON"), json.len());
-                ensure!(crate::clip::replace(&data, e.virt as usize, &found)? == data, "put back unchanged, the bytes differ");
+                ensure!(crate::clip::replace(&data, e.virt as usize, &found, None)? == data, "put back unchanged, the bytes differ");
                 Ok(())
             };
             match check() {

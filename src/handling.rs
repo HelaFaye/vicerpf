@@ -506,7 +506,7 @@ fn report(c: &Converted, meta: &Path, file: &Path, as_json: bool) -> (String, Re
 fn json(c: &Converted, file: Option<&Path>) -> serde_json::Value {
     use serde_json::json;
     json!({
-        "file": file,
+        "file": file.map(crate::shown),
         "matched": c.matched.iter().map(|m| json!({
             "from": m.from, "to": m.to, "guess": m.guess, "kind_unknown": m.unmarked,
             "fields": m.set.iter().map(|(f, v)| json!({ "field": f, "value": v })).collect::<Vec<_>>(),

@@ -1,0 +1,1 @@
+- With `--json`, a folder or file whose name is not Unicode text crashed the command after its work was done, so it printed no result. The name is now printed with a stand-in for the odd letter, as it is without `--json`.

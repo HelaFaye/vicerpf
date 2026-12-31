@@ -565,7 +565,7 @@ pub fn print_handling(meta: &Path, car: Option<&str>, to: &str, out: &Path, json
     ensure!(!file.exists(), "{} is there already: give another folder", file.display());
     crate::put_new(&file, serde_json::to_string_pretty(&h.patch)?.as_bytes(), false)?;
     if json {
-        println!("{}", serde_json::json!({ "file": file, "from": h.car, "to": to, "set": h.done.iter().map(|(f, v)| serde_json::json!({ "field": f, "value": v })).collect::<Vec<_>>(), "left_out": h.left.iter().map(|(f, why)| serde_json::json!({ "field": f, "why": why })).collect::<Vec<_>>() }));
+        println!("{}", serde_json::json!({ "file": crate::shown(&file), "from": h.car, "to": to, "set": h.done.iter().map(|(f, v)| serde_json::json!({ "field": f, "value": v })).collect::<Vec<_>>(), "left_out": h.left.iter().map(|(f, why)| serde_json::json!({ "field": f, "why": why })).collect::<Vec<_>>() }));
         return Ok(());
     }
     println!("{}: {}'s handling for GTA VI's {to}, {} fields", file.display(), h.car, h.done.len());

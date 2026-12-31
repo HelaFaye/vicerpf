@@ -56,7 +56,7 @@ pub struct Mesh {
 
 /// A mesh that draws nothing, for a geometry that is to be empty: one triangle without area at `position`.
 pub fn blank(bone: u32, position: [f64; 3]) -> Mesh {
-    let vertex = carwrite::Vertex { position, normal: [0.0, 0.0, 1.0], tangent: [1.0, 0.0, 0.0, 1.0], uv: [None; 4], colours: [None; 2], bone: None };
+    let vertex = carwrite::Vertex { position, normal: [0.0, 0.0, 1.0], tangent: [1.0, 0.0, 0.0, 1.0], uv: [None; 4], colours: [None; 2], like: None, bone: None };
     Mesh { shape: carwrite::Mesh { vertices: vec![vertex; 3], triangles: vec![[0, 1, 2]] }, bones: vec![vec![(bone, 1.0)]; 3] }
 }
 
@@ -616,7 +616,7 @@ pub(crate) mod tests {
         for i in 0..=n {
             for j in 0..=n {
                 let (x, y) = (i as f64 / n as f64, j as f64 / n as f64 * 0.5);
-                mesh.shape.vertices.push(carwrite::Vertex { position: [x, y, z + 0.1 * x], normal: [0.0, 0.6, 0.8], tangent: [1.0, 0.0, 0.0, if j % 2 == 0 { 1.0 } else { -1.0 }], uv: [Some([x, y]), None, None, None], colours: [None; 2], bone: None });
+                mesh.shape.vertices.push(carwrite::Vertex { position: [x, y, z + 0.1 * x], normal: [0.0, 0.6, 0.8], tangent: [1.0, 0.0, 0.0, if j % 2 == 0 { 1.0 } else { -1.0 }], uv: [Some([x, y]), None, None, None], colours: [None; 2], like: None, bone: None });
                 mesh.bones.push(bones[mesh.bones.len() % bones.len()].clone());
             }
         }
@@ -974,7 +974,7 @@ pub(crate) mod tests {
                 let mut mesh = Mesh::default();
                 for v in 0..read.positions.len() {
                     let uv = read.uvs.as_ref().map(|u| u[v].map(|c| c as f64));
-                    mesh.shape.vertices.push(carwrite::Vertex { position: read.positions[v].map(|c| c as f64), normal: read.normals[v].map(|c| c as f64), tangent: [1.0, 0.0, 0.0, 1.0], uv: [uv, None, None, None], colours: [None; 2], bone: None });
+                    mesh.shape.vertices.push(carwrite::Vertex { position: read.positions[v].map(|c| c as f64), normal: read.normals[v].map(|c| c as f64), tangent: [1.0, 0.0, 0.0, 1.0], uv: [uv, None, None, None], colours: [None; 2], like: None, bone: None });
                     let bones = read.joints[v].iter().zip(read.weights[v]).filter(|w| w.1 != 0).map(|(&j, w)| Ok((r.u32(list + 4 * j as usize)?, w as f64))).collect::<Result<_>>()?;
                     mesh.bones.push(bones);
                 }

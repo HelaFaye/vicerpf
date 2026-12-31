@@ -108,6 +108,10 @@ pub(crate) struct LauncherInfo {
     pub chosen: bool,
     /// set when vicerpf was started: not changed here
     fixed: bool,
+    /// the folder is the one picked beside darner.exe
+    own: bool,
+    /// what there is to say of its folder
+    warning: Option<String>,
     choices: Vec<Choice>,
 }
 
@@ -266,7 +270,7 @@ fn parse_loader(v: &Value) -> LoaderInfo {
 /// /api/launcher: the launcher, and the ones to pick from.
 fn parse_launcher(v: &Value) -> LauncherInfo {
     let choices = v["choices"].as_array().into_iter().flatten().map(|c| Choice { id: text(c, "id"), name: text(c, "name"), root: c["root"].as_str().map(String::from), found: c["found"].as_bool().unwrap_or(false) }).collect();
-    LauncherInfo { id: text(v, "id"), name: text(v, "name"), root: text(v, "root"), chosen: v["chosen"].as_bool().unwrap_or(false), fixed: v["fixed"].as_bool().unwrap_or(false), choices }
+    LauncherInfo { id: text(v, "id"), name: text(v, "name"), root: text(v, "root"), chosen: v["chosen"].as_bool().unwrap_or(false), fixed: v["fixed"].as_bool().unwrap_or(false), own: v["own"].as_bool().unwrap_or(false), warning: v["warning"].as_str().map(String::from), choices }
 }
 
 /// The entry a staged file belongs to, as Browse names it: a text edit is `entry.xml`, a texture `entry/name.png`.
@@ -562,6 +566,21 @@ impl ChangesView {
             let Some(folder) = folder else { return };
             q += &format!("&folder={}", enc(&folder.to_string_lossy()));
         }
+        self.send_pick(ctx, b, t, q);
+    }
+
+    /// darner's mods folder: the one beside darner.exe, which is asked for, or its usual one again.
+    fn pick_darners(&mut self, ctx: &egui::Context, b: &Backend, t: &Texts, usual: bool) {
+        let more = if usual {
+            "&usual=1".to_string()
+        } else {
+            let Some(folder) = (self.pick_folder)(t.t("Choose the folder darner is in (the one with darner.exe)")) else { return };
+            format!("&folder={}", enc(&folder.to_string_lossy()))
+        };
+        self.send_pick(ctx, b, t, format!("/api/launcher?id=darner{more}"));
+    }
+
+    fn send_pick(&mut self, ctx: &egui::Context, b: &Backend, t: &Texts, q: String) {
         let (into, unsaved, bad) = (t.t("Mods go into {folder}.").to_string(), t.t("It could not be saved, so vicerpf asks again next time: {why}").to_string(), t.t("Not changed:").to_string());
         self.work(ctx, b, move |api, tx| {
             match api.post(&q, &[]) {
@@ -794,8 +813,8 @@ impl ChangesView {
         }
     }
 
-    /// `goto`: set it to an entry's path to show that entry in Browse.
-    pub fn ui(&mut self, ui: &mut egui::Ui, b: &Backend, t: &Texts, goto: &mut Option<String>) {
+    /// `goto`: set it to show an entry in Browse.
+    pub fn ui(&mut self, ui: &mut egui::Ui, b: &Backend, t: &Texts, goto: &mut Option<crate::search::Goto>) {
         let ctx = ui.ctx().clone();
         self.shown(&ctx, b, t);
         // the running job's log, once a second
@@ -842,7 +861,7 @@ impl ChangesView {
                         unstage = Some(f.clone());
                     }
                     if ui.link(f).on_hover_text(t.t("Show this entry in Browse")).clicked() {
-                        *goto = Some(entry_of(f));
+                        *goto = Some(entry_of(f).into());
                     }
                 });
             }
@@ -959,6 +978,7 @@ impl ChangesView {
         let Some(l) = self.launcher.clone() else { return };
         let idle = self.busy == 0;
         if l.chosen && !self.asking && self.waiting.is_none() {
+            let mut darners = None;
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("{} {}", t.t("Launcher:"), l.name).trim_end());
                 if !player {
@@ -967,7 +987,19 @@ impl ChangesView {
                 if !l.fixed && ui.add_enabled(idle, egui::Button::new(t.t("Change"))).on_hover_text(t.t("Pick another launcher")).clicked() {
                     self.asking = true;
                 }
+                if !l.fixed && l.id == "darner" {
+                    let (label, hint) = if l.own { ("Usual folder", "Use darner's usual mods folder again") } else { ("Another folder...", "Use the mods folder next to darner.exe. We haven't tried it in the game yet.") };
+                    if ui.add_enabled(idle, egui::Button::new(t.t(label))).on_hover_text(t.t(hint)).clicked() {
+                        darners = Some(l.own);
+                    }
+                }
             });
+            if let Some(w) = &l.warning {
+                ui.colored_label(How::Warned.color(), w);
+            }
+            if let Some(usual) = darners {
+                self.pick_darners(ctx, b, t, usual);
+            }
             return;
         }
         let mut picked = None;
@@ -1250,6 +1282,12 @@ mod tests {
                                 f.launcher = match q {
                                     "victory" => launcher(Some(q), VICTORY),
                                     "larp" => launcher(Some(q), LARP),
+                                    _ if q.starts_with("darner") => {
+                                        let own = q.contains("&folder=");
+                                        let mut l = launcher(Some("darner"), if own { "E:/d/mods" } else { "C:/darner/mods" });
+                                        l["own"] = own.into();
+                                        l
+                                    }
                                     _ => launcher(Some("vodka"), "C:/v/mods"),
                                 };
                                 body = f.launcher.to_string();
@@ -1495,6 +1533,36 @@ mod tests {
                 assert!(shown.iter().any(|t| t.contains(CHANGED)) && shown.iter().any(|t| t == shows), "{what}: {shown:?}");
             }
         }
+    }
+
+    /// darner goes to its usual folder without a question. The one beside darner.exe has its own button, which then leads back.
+    /// What the server says of the folder is shown.
+    #[test]
+    fn darners_other_folder_is_picked_with_its_button() {
+        let mut tab = Tab::new(launcher(Some("larp"), LARP));
+        assert!(!tab.settle().iter().any(|t| t == "Another folder..." || t == "Usual folder"));
+        tab.click("Change");
+        tab.click("darner");
+        assert_eq!(tab.posts(), ["/api/launcher?id=darner"]);
+        tab.view.pick_folder = Box::new(|_| None);
+        tab.click("Another folder...");
+        assert_eq!(tab.posts(), [""; 0]);
+        tab.view.pick_folder = Box::new(|title| {
+            assert_eq!(title, "Choose the folder darner is in (the one with darner.exe)");
+            Some("E:/d \u{fc}".into())
+        });
+        let shown = tab.click("Another folder...");
+        assert_eq!(tab.posts(), [format!("/api/launcher?id=darner&folder={}", enc("E:/d \u{fc}"))]);
+        assert!(shown.iter().any(|t| t == "E:/d/mods") && !shown.iter().any(|t| t == "Another folder..."), "{shown:?}");
+        let shown = tab.click("Usual folder");
+        assert_eq!(tab.posts(), ["/api/launcher?id=darner&usual=1"]);
+        assert!(shown.iter().any(|t| t == "C:/darner/mods") && !shown.iter().any(|t| t.contains("mods are in")), "{shown:?}");
+        let mut old = launcher(Some("darner"), "C:/darner/mods");
+        old["warning"] = "your mods are in E:/d/mods".into();
+        assert!(Tab::new(old.clone()).settle().iter().any(|t| t == "your mods are in E:/d/mods"));
+        old["fixed"] = true.into();
+        let shown = Tab::new(old).settle();
+        assert!(shown.iter().any(|t| t == "your mods are in E:/d/mods") && !shown.iter().any(|t| t == "Another folder..."), "{shown:?}");
     }
 
     /// VODKA's folder is asked for here. With none chosen nothing is sent, and what waits goes on waiting.

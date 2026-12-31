@@ -18,6 +18,11 @@ use std::sync::atomic::AtomicU64;
 use std::sync::MutexGuard;
 use vicerpf_core::names::Names;
 
+/// The command that does the same into a folder.
+#[path = "gta5convert.rs"]
+mod convert;
+pub(crate) use convert::{run as convert, Convert};
+
 /// The converted map's pack in the mods folder. There is room for one.
 const PACK: &str = crate::mapmod::IN_MODS;
 const PEDS: &str = "gta5_peds";
@@ -478,17 +483,45 @@ fn files<const N: usize>(dir: &Path, want: [&String; N]) -> Result<[Vec<u8>; N]>
 /// The folder a map's files are put into, beside the one that has the mod's name. A name has no dot, so no mod can have this one.
 const MAP_FILES: &str = "map.in";
 
-/// Converts `w` with the commands' code. `dir` is the set's folder, `root` the mods folder, `peds` where the peds are kept.
+/// The GTA VI cars that the handling of `car` in the mod's file `meta` can go on, the best one first.
+fn takers(ctx: &Ctx, game: &Path, dir: &Path, meta: &String, car: &str) -> Result<Vec<String>> {
+    let [b] = files(dir, [meta])?;
+    handling::takers(&gta5::text_of(&b, Path::new(meta))?, &game_handling(ctx, game)?, car)
+}
+
+/// Converts `w` for the window. `dir` is the set's folder, `root` the mods folder, `peds` where the peds are kept.
 fn make(ctx: &Ctx, game: &Path, dir: &Path, root: &Path, w: &Want, peds: &Path) -> Result<Made> {
     let work = (0..).map(|n| dir.join("work").join(n.to_string())).find(|p| !p.exists()).unwrap();
     std::fs::create_dir_all(&work).with_context(|| format!("making {}", work.display()))?;
+    let done = |(made, why): (Made, Option<anyhow::Error>)| why.map_or(Ok(made), Err);
+    if !matches!(w.item.from, Source::Ped { .. }) {
+        return done(one(ctx, game, dir, Some(root), w, &work, &work.join(&w.name))?);
+    }
+    // on the drive of the kept ones, so that it can take their place at once
+    let kept = kept_peds(peds, root);
+    let new = kept.with_file_name(format!("new-{}", std::process::id()));
+    if new.exists() {
+        std::fs::remove_dir_all(&new).with_context(|| format!("removing {}", new.display()))?;
+    }
+    std::fs::create_dir_all(&new).with_context(|| format!("making {}", new.display()))?;
+    let gone = Gone(new.clone());
+    let copy = new.join(PEDS);
+    if kept.exists() {
+        copy_dir(&kept, &copy)?;
+    }
+    let made = done(one(ctx, game, dir, Some(root), w, &work, &copy)?)?;
+    Ok(Made { _gone: Some(gone), ..made })
+}
+
+/// Converts `w` with the commands' code into the folder `out`. `dir` has the mod's files in `in`, `root` is a mods folder to keep
+/// clear of, and `work` a folder for this one alone. The error beside it is why a map that was made should not be used.
+fn one(ctx: &Ctx, game: &Path, dir: &Path, root: Option<&Path>, w: &Want, work: &Path, out: &Path) -> Result<(Made, Option<anyhow::Error>)> {
     let write = |name: &str, b: &[u8]| -> Result<PathBuf> {
-        let p = under(&work, name)?;
+        let p = under(work, name)?;
         std::fs::write(&p, b).with_context(|| format!("writing {}", p.display()))?;
         Ok(p)
     };
-    let out = work.join(&w.name);
-    let plain = |out: PathBuf| Made { dir: out.clone(), package: out, pack: None, name: w.name.clone(), came: None, go: None, lacks: Lacks::default(), _gone: None };
+    let plain = || Made { dir: out.into(), package: out.into(), pack: None, name: w.name.clone(), came: None, go: None, lacks: Lacks::default(), _gone: None };
     match &w.item.from {
         Source::Vehicle { meta, handling, yft, hi, model } => {
             let [y] = files(dir, [yft])?;
@@ -499,8 +532,8 @@ fn make(ctx: &Ctx, game: &Path, dir: &Path, root: &Path, w: &Want, peds: &Path) 
                     write(&name, &b)?;
                 }
             }
-            let came = addon::run(ctx, game, &addon::Ask { dir: &work, to: &w.base, body: None, car: Some(model), name: Some(&w.name), shown: Some(&w.shown), colour: w.colour, installed: Some(root), out: &out })?;
-            Ok(Made { came, ..plain(out) })
+            let came = addon::run(ctx, game, &addon::Ask { dir: work, ours: true, to: &w.base, body: None, car: Some(model), name: Some(&w.name), shown: Some(&w.shown), colour: w.colour, installed: root, out })?;
+            Ok((Made { came, ..plain() }, None))
         }
         Source::Handling { meta, car } => {
             let [b] = files(dir, [meta])?;
@@ -511,9 +544,9 @@ fn make(ctx: &Ctx, game: &Path, dir: &Path, root: &Path, w: &Want, peds: &Path) 
                 pairs.push(format!("{car}={}", w.base));
             }
             let meta = write("handling.meta", text.as_bytes())?;
-            handling::print(ctx, game, &meta, &out, car.is_some(), &pairs)?;
-            mods::init(&out, &w.name, "1.0.0", "", &format!("The handling of {}, from a GTA V mod", w.item.title), &mods::game_build(game)?)?;
-            Ok(plain(out))
+            handling::print(ctx, game, &meta, out, car.is_some(), &pairs)?;
+            mods::init(out, &w.name, "1.0.0", "", &format!("The handling of {}, from a GTA V mod", w.item.title), &mods::game_build(game)?)?;
+            Ok((plain(), None))
         }
         Source::Map { files: all } => {
             let from = work.join(MAP_FILES);
@@ -521,31 +554,20 @@ fn make(ctx: &Ctx, game: &Path, dir: &Path, root: &Path, w: &Want, peds: &Path) 
                 let p = under(&from, path.rsplit(['/', '\\']).next().unwrap_or(path))?;
                 std::fs::write(&p, b).with_context(|| format!("writing {}", p.display()))?;
             }
-            let mapmod::Added { refuse, go, lacks } = mapmod::addon(ctx, &mapmod::Ask { folder: &from, game, gta5: None, name: &w.name, at: w.at, from: None, turn: w.turn, skip: &[], lamps: &[], no_lamps: !w.lamps, whole_ground: false, out: &out })?;
+            let mapmod::Added { refuse, go, lacks } = mapmod::addon(ctx, &mapmod::Ask { folder: &from, game, gta5: None, name: &w.name, at: w.at, from: None, turn: w.turn, skip: &[], lamps: &[], no_lamps: !w.lamps, whole_ground: false, out })?;
             // GTA V's ground under the map would lie over the whole place
             let far = refuse.iter().find(|r| r.why == mapmod::Why::TooFar);
-            if let Some(r) = far.or(refuse.first()) {
-                let why = if far.is_some() { say::GROUND_FAR } else { say::FALL_THROUGH };
-                return Err(fail(why, Some(r.text.clone())));
-            }
-            Ok(Made { package: out.join("package"), pack: Some(out.join("own").join(PACK)), dir: out, name: w.name.clone(), came: None, go, lacks, _gone: None })
+            let why = far.or(refuse.first()).map(|r| fail(if far.is_some() { say::GROUND_FAR } else { say::FALL_THROUGH }, Some(r.text.clone())));
+            Ok((Made { package: out.join("package"), pack: Some(out.join("own").join(PACK)), go, lacks, ..plain() }, why))
         }
         Source::Ped { at } => {
-            // on the drive of the kept ones, so that it can take their place at once
-            let kept = kept_peds(peds, root);
-            let new = kept.with_file_name(format!("new-{}", std::process::id()));
-            if new.exists() {
-                std::fs::remove_dir_all(&new).with_context(|| format!("removing {}", new.display()))?;
-            }
-            std::fs::create_dir_all(&new).with_context(|| format!("making {}", new.display()))?;
-            let gone = Gone(new.clone());
-            let copy = new.join(PEDS);
-            if kept.exists() {
-                copy_dir(&kept, &copy)?;
-            }
-            let to = if w.base == say::WOMAN { "a_f_y_aa_genpop_casual_mixed_mid_00" } else { "cs_ricardo_diaz" };
-            ydd::addon(ctx, &ydd::Addon { install: None, ped: &dir.join("in"), pick: Some(at), all: false, to: Some(to), name: Some(&w.name), wear: &[], yft: None, ytd: None, game, out: &copy })?;
-            Ok(Made { package: copy.join("package"), dir: copy, pack: None, name: w.name.clone(), came: None, go: None, lacks: Lacks::default(), _gone: Some(gone) })
+            let to = match w.base.as_str() {
+                say::WOMAN => "a_f_y_aa_genpop_casual_mixed_mid_00",
+                say::MAN => "cs_ricardo_diaz",
+                ped => ped,
+            };
+            ydd::addon(ctx, &ydd::Addon { install: None, ped: &dir.join("in"), pick: Some(at), all: false, to: Some(to), name: Some(&w.name), wear: &[], yft: None, ytd: None, game, out })?;
+            Ok((Made { package: out.join("package"), ..plain() }, None))
         }
     }
 }
@@ -647,10 +669,7 @@ impl App<'_> {
     fn g5_shown(&self, set: &Set, n: usize, item: &mut Item) -> Value {
         let mut takers = Vec::new();
         if let Source::Handling { meta, car: Some(car) } = &item.from {
-            let all = safe(|| {
-                let [b] = files(&set.dir, [meta])?;
-                handling::takers(&gta5::text_of(&b, Path::new(meta))?, &game_handling(self.ctx(), &self.game)?, car)
-            });
+            let all = safe(|| self::takers(self.ctx(), &self.game, &set.dir, meta, car));
             // a game that can't be read says why when it is added
             takers = all.unwrap_or_default();
             item.base = takers.first().cloned().unwrap_or_else(|| "banshee".into());
@@ -769,7 +788,7 @@ impl App<'_> {
             let _ = std::fs::remove_dir_all(set.dir.join(d));
         }
         let menu = [root.join("ViceMenu.asi"), root.join("plugins").join("ViceMenu.asi")].iter().any(|p| p.is_file());
-        Ok(json!({ "at": "done", "added": added, "menu": menu, "kept": kept, "title": null, "why": null, "details": null, "note": null, "undo": false, "replace": false }))
+        Ok(json!({ "at": "done", "added": added, "menu": menu, "kept": kept.iter().map(|k| k.as_ref().map(crate::shown)).collect::<Vec<_>>(), "title": null, "why": null, "details": null, "note": null, "undo": false, "replace": false }))
     }
 
     /// The mod loader in the mods folder, new enough for what is converted.
@@ -818,7 +837,7 @@ impl App<'_> {
             names = load()?;
             ensure!(names.len() > 0, "the names of the game's files could not be made: {}", held(&job.log).last().map_or("", String::as_str));
         }
-        Ok(Some(Ctx { exe: self.ctx().exe.clone(), names, failed: Default::default(), json: false, plugins: Vec::new(), overwrite: Default::default() }))
+        Ok(Some(Ctx { exe: self.ctx().exe.clone(), names, failed: Default::default(), json: false, plugins: Vec::new(), overwrite: Default::default(), models: Default::default() }))
     }
 
     /// Converts, checks and installs one thing. Gives its line for the last screen and the folder with what was made.

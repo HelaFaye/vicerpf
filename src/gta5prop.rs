@@ -56,7 +56,7 @@ pub(crate) fn join(geometries: &[Geometry]) -> Result<(Mesh, usize, usize)> {
             let [x, y, z] = unit(along);
             // GTA VI's ordinary side is the one where V runs against normal x tangent
             let side = if dot(cross(normal, along), v) > 0.0 { -1.0 } else { 1.0 };
-            out.vertices.push(Vertex { position: at(i as u32), normal, tangent: [x, y, z, side], uv: [uv(i), None, None, None], colours: [None; 2], bone: None });
+            out.vertices.push(Vertex { position: at(i as u32), normal, tangent: [x, y, z, side], uv: [uv(i), None, None, None], colours: [None; 2], like: None, bone: None });
         }
     }
     Ok((out, flat_ones, turned))
@@ -254,7 +254,7 @@ pub fn print(ctx: &Ctx, ydr: &Path, game: &Path, into: &str, out: &Path) -> Resu
     ydr::write_new(&[(&to, file)])?;
     let (triangles, left) = (mesh.triangles.len(), left_out(&m, flat_ones));
     if ctx.json {
-        println!("{}", serde_json::json!({ "out": out, "into": into, "triangles": triangles, "vertices": mesh.vertices.len(), "levels": levels, "parts": m.drawable.geometries.len(), "turned_normals": turned,
+        println!("{}", serde_json::json!({ "out": crate::shown(out), "into": into, "triangles": triangles, "vertices": mesh.vertices.len(), "levels": levels, "parts": m.drawable.geometries.len(), "turned_normals": turned,
             "left_out": left.iter().map(|(n, why)| serde_json::json!({ "name": n, "why": why })).collect::<Vec<_>>() }));
         return Ok(());
     }
@@ -465,7 +465,7 @@ mod tests {
             drawable: model::Drawable { geometries: Vec::new(), diffuse: Vec::new(), bump: Vec::new(), bones: Vec::new(), name: String::new() },
             maps: vec![(name("wood"), name("wood_n")), (name("Wood"), None), (None, None)],
             collision: ydr::Collision::default(),
-            lights: Vec::new(),
+            shaders: Vec::new(), dictionaries: Vec::new(), apart: 0, lights: Vec::new(),
             left: vec![(name("tangents").unwrap(), name("not converted yet").unwrap())],
         };
         m.collision.triangles.push(([0, 1, 2], 0));

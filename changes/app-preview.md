@@ -1,4 +1,6 @@
 - New: a preview of vicerpf's native window, `vicerpf-app.exe`, in the same zip. Keep it beside `vicerpf.exe` and double-click it.
+  - It was tried on Windows x64 only. The Linux and Mac downloads have it too, as `vicerpf-app`, but nobody has opened it there yet.
+    Its automatic tests pass on Linux and on Macs with an Apple chip. For Intel Macs and Windows on ARM it was only built.
   - The Player tab has every mod of your launcher in one list, archive mods, .asi files and Lua mods, each with a switch. "Install a
     mod..." takes a .zip, and so does dropping one anywhere on the window. "Add a GTA V mod..." is there too.
   - It asks which launcher you play with before it changes a mods folder, and offers the mod loader when it's missing.
@@ -7,7 +9,6 @@
   - Not in it yet: the search box on top of the files (search is under Tools), a filter for textures, finding a texture by its hash,
     dropping a file on one texture or sound, and saving or replacing one sound. `vicerpf.exe` still opens the window you know, and
     that one has all of it.
-  - Installing, undo and uninstalling were tested on a copy of the game, all files were the same afterwards. A mod that was installed
-    from this window was not tried in the game itself yet.
+  - Installing, undo and uninstalling were tested on a copy of the game, all files were the same afterwards.
 - The zips have LICENSES.md now, with the licenses of the libraries in both programs.
 - A GTA V mod with a boat, a plane, a truck or a golf cart now says which vehicles can be converted.

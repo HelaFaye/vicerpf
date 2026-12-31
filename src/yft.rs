@@ -1,8 +1,9 @@
 //! GTA V's cars (`.yft`) to glTF binary: `vicerpf gta5 car`. Code of our own.
 //!
 //! A `.yft` is an `RSC7` resource of version 162, in the two blocks of a `.ytd` (src/ytd.rs). At 0:
-//! - +0x30 the car's drawable, +0xF0 its physics (levels +0x10, +0x18, +0x20; cars fill only the first), u16 +0x118 the
-//!   count of its lights, +0x120 how its windows break.
+//! - +0x30 the car's drawable, +0xF0 its physics (levels +0x10, +0x18, +0x20; cars fill only the first), +0x110 its
+//!   lights and u16 +0x118 their count, +0x120 how its windows break. +0xF8 is a second drawable with what is cloth, such
+//!   as the top of a parasol, with its own shaders and bones.
 //! - a drawable is the one of a `.ydr` (src/ydr.rs), with its skeleton at +0x18, its level lists at +0x50, +0x58, +0x60
 //!   and +0x68 (the most detailed first) and how far each is seen as 4 floats at +0x70.
 //! - the skeleton: bones +0x20, their count u16 +0x5E. A bone is 0x50 bytes: rotation x y z w +0x00, position +0x10,
@@ -13,6 +14,7 @@
 //! - a physics level: children +0xD0, their count u8 +0x11E. A child: the tag of its bone u16 +0x12, drawable +0xA0, its
 //!   damaged one +0xA8. Only the wheels have a model there, centred on the bone. Most cars have only the left front
 //!   wheel's, and the game uses it for the others. A wheel's outer face is at -x, so a right one is turned half around.
+//!   The level's collision is +0xE8, a list with a shape for each child, null for cloth, all in the model's space.
 //!
 //! shortcut: the wheels are the only children converted.
 
@@ -193,6 +195,42 @@ fn physics(r: &R) -> Result<Option<usize>> {
     r.ptr(0xF0)?.map_or(Ok(None), |p| r.ptr(p + 0x10))
 }
 
+/// Where the pieces of a `.ydr`, or of the `.yft` of a prop, are.
+pub(crate) struct Prop {
+    /// Its model, then its cloth.
+    pub(crate) drawables: Vec<usize>,
+    pub(crate) collision: Option<usize>,
+    /// The pointer to its lights, with their count behind it.
+    pub(crate) lights: usize,
+    /// How many of its parts have a model of their own.
+    pub(crate) apart: usize,
+}
+
+impl Prop {
+    pub(crate) fn of_ydr(r: &R) -> Result<Prop> {
+        Ok(Prop { drawables: vec![0], collision: r.ptr(0xC8)?, lights: 0xB0, apart: 0 })
+    }
+}
+
+/// Where the pieces of a `.yft` are.
+pub(crate) fn prop(r: &R) -> Result<Prop> {
+    let mut drawables = vec![r.ptr(0x30)?.context("it has no model")?];
+    drawables.extend(r.ptr(0xF8)?);
+    let mut apart = 0;
+    if let Some(level) = physics(r)? {
+        for part in children(r, level)? {
+            let Some(models) = r.ptr(part + 0xA0)?.map_or(Ok(None), |d| r.ptr(d + 0x50))? else { continue };
+            apart += (r.u16(models + 8)? > 0) as usize;
+        }
+    }
+    Ok(Prop { drawables, collision: solid(r)?, lights: 0x110, apart })
+}
+
+/// The collision of a `.yft`: a list with a shape for each part of its physics.
+pub(crate) fn solid(r: &R) -> Result<Option<usize>> {
+    physics(r)?.map_or(Ok(None), |level| r.ptr(level + 0xE8))
+}
+
 /// The parts of the physics level at `physics`.
 fn children(r: &R, physics: usize) -> Result<Vec<usize>> {
     let count = r.u8(physics + 0x11E)? as usize;
@@ -229,7 +267,7 @@ pub(crate) fn skeleton(r: &R, drawable: usize) -> Result<Skeleton> {
             t[0], t[1], t[2], 1.0,
         ]);
         out.tags.push(r.u16(b + 0x44)?);
-        out.bones.push(Bone { hash: joaat(&name), name, parent: usize::try_from(parent).ok(), translation: t, rotation: q, scale: s, inverse_bind: IDENTITY });
+        out.bones.push(Bone { hash: joaat(&name), name, parent: usize::try_from(parent).ok(), on: 0, translation: t, rotation: q, scale: s, inverse_bind: IDENTITY });
     }
     for i in 0..n {
         let (mut m, mut at, mut steps) = (own[i], out.bones[i].parent, 0);
@@ -276,14 +314,20 @@ fn mirrors(m: &[f32; 16]) -> bool {
     (0..3).map(|k| a(0, k) * (a(1, k + 1) * a(2, k + 2) - a(1, k + 2) * a(2, k + 1))).sum::<f64>() < 0.0
 }
 
-/// Moves a geometry with `m` and hangs it on `bone`.
-fn hang(g: &mut Geometry, m: &[f32; 16], bone: usize) -> Result<()> {
+/// Moves a geometry with `m`.
+pub(crate) fn stand(g: &mut Geometry, m: &[f32; 16]) -> Result<()> {
     g.positions.iter_mut().for_each(|p| *p = place(m, *p));
     g.normals.iter_mut().for_each(|n| *n = turn(m, *n));
     ensure!(g.positions.iter().flatten().all(|c| c.is_finite()), "a position is not a number");
     if mirrors(m) {
         g.indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
     }
+    Ok(())
+}
+
+/// Moves a geometry with `m` and hangs it on `bone`.
+fn hang(g: &mut Geometry, m: &[f32; 16], bone: usize) -> Result<()> {
+    stand(g, m)?;
     g.joints = vec![[bone as u16, 0, 0, 0, 0, 0, 0, 0]; g.positions.len()];
     g.weights = vec![[255, 0, 0, 0, 0, 0, 0, 0]; g.positions.len()];
     Ok(())
@@ -414,13 +458,20 @@ pub(crate) struct BodyPart {
     pub geometry: Geometry,
     /// Its second set of texture coordinates.
     pub second: Option<Vec<[f32; 2]>>,
+    /// The number of the lamp each vertex belongs to, only of the car's lamps.
+    pub lamps: Option<Vec<u8>>,
 }
+
+/// The shader of the lamps whose vertices have the number of their lamp.
+pub(crate) const LAMPS: &str = "vehicle_lightsemissive";
 
 /// The body of a car, for `carbody.rs`.
 pub(crate) struct Body {
     pub bones: Vec<Bone>,
     /// The shaders' names, or their hashes.
     pub shaders: Vec<String>,
+    /// The shaders that are drawn in the main colour of the body.
+    pub painted: Vec<bool>,
     /// high, med, low, vlow
     pub levels: [Vec<BodyPart>; 4],
     /// The bones of the wheels that have collision, each with the wheel's radius and half its width.
@@ -470,6 +521,8 @@ pub(crate) fn body(d: &[u8]) -> Result<Body> {
     let file = read_blocks(&r)?;
     let drawable = r.ptr(0x30)?.context("it has no model")?;
     let mut seen = Seen::default();
+    let shaders: Vec<String> = file.groups[0].shaders.iter().map(|s| known(s.name, &SHADERS, "vehicle_")).collect();
+    let painted = file.groups[0].shaders.iter().map(|s| s.body).collect();
     let mut levels: [Vec<BodyPart>; 4] = Default::default();
     for (l, geometries) in file.body.into_iter().enumerate() {
         // the same order as in `level`: the geometries of each model, one model after the other
@@ -480,16 +533,18 @@ pub(crate) fn body(d: &[u8]) -> Result<Body> {
                 let model = r.ptr(models + 8 * m)?.with_context(|| format!("model {m} is missing"))?;
                 for k in 0..r.u16(model + 0x10)? as usize {
                     let list = r.ptr(model + 8)?.with_context(|| format!("model {m} has no list of geometries"))?;
-                    second.push(ydr::second_uvs(&r, r.ptr(list + 8 * k)?.context("it is missing")?, &mut seen)?);
+                    let at = r.ptr(list + 8 * k)?.context("it is missing")?;
+                    let lamp = geometries.get(second.len()).and_then(|g| shaders.get(g.shader)).is_some_and(|s| s == LAMPS);
+                    let lamps = if lamp { ydr::colour_ends(&r, at, &mut seen)? } else { None };
+                    second.push((ydr::second_uvs(&r, at, &mut seen)?, lamps));
                 }
             }
         }
-        levels[l] = geometries.into_iter().zip(second).map(|(geometry, second)| BodyPart { geometry, second }).collect();
+        levels[l] = geometries.into_iter().zip(second).map(|(geometry, (second, lamps))| BodyPart { geometry, second, lamps }).collect();
     }
-    let shaders = file.groups[0].shaders.iter().map(|s| known(s.name, &SHADERS, "vehicle_")).collect();
     // a body is still a body without them
     let wheels = wheel_sizes(&r, &file.skeleton).unwrap_or_default();
-    Ok(Body { bones: file.skeleton.bones, shaders, levels, wheels })
+    Ok(Body { bones: file.skeleton.bones, shaders, painted, levels, wheels })
 }
 
 fn read_blocks(r: &R) -> Result<File> {
@@ -855,7 +910,7 @@ fn write_up_to(car: &mut Car, name: &str, most: usize) -> Result<(Vec<u8>, Textu
     // None when they are full
     let mut room = Some(most);
     let ds: Vec<Drawable> = car.parts.iter_mut().map(|p| std::mem::replace(&mut p.drawable, part(Vec::new(), String::new()))).collect();
-    let glb = model::glb(name, &ds, &mut |h| {
+    let glb = model::glb_gta5(name, &ds, &mut |h| {
         let t = inside.get(h)?;
         let png = if room.is_some() { ytd::as_png(t) } else { Err(String::new()) };
         // one that has no PNG form takes no room
@@ -954,7 +1009,7 @@ pub fn print(yft: &Path, hi: Option<&Path>, out: &Path, json: bool) -> Result<()
     let (size, counts, bones) = (car.size(), car.counts(), car.bones().len());
     if json {
         let sum = |[g, v, t]: [usize; 3]| json!({ "geometries": g, "vertices": v, "triangles": t });
-        println!("{}", json!({ "file": out, "bones": bones, "size": size,
+        println!("{}", json!({ "file": crate::shown(out), "bones": bones, "size": size,
             "levels": counts.iter().map(|(l, body, wheels)| json!({ "level": l, "body": sum(*body), "wheels": sum(*wheels) })).collect::<Vec<_>>(),
             "distances": car.files[0].distances, "wheels": wheels(&car), "doors": doors(&car), "extras": car.extras(),
             "textures": t.written, "textures_elsewhere": t.away, "geometries_without_texture": t.bare,
@@ -1126,6 +1181,17 @@ pub(crate) mod tests {
         ytd::resource(YFT, v, Vec::new())
     }
 
+    /// A prop of two triangles, one on `tyre`, a shader that lets you see through it, and one on `paint`. Four of its parts
+    /// have a model of their own.
+    pub(crate) fn see_through_in_part() -> Vec<u8> {
+        let mut v = made();
+        let r = R { d: &v, virt: v.len() };
+        let list = [0x30, 0x10, 0x10].iter().fold(0, |o, k| r.ptr(o + k).unwrap().unwrap());
+        let tyre = r.ptr(list + 8).unwrap().unwrap();
+        v[tyre + 0x11] = 2;
+        file(v)
+    }
+
     /// A `.yft` that has these bones and no mesh: name, parent, position.
     pub(crate) fn only_bones(of: &[(&str, i16, [f32; 3])]) -> Vec<u8> {
         let mut v = vec![0u8; 0x130];
@@ -1191,6 +1257,116 @@ pub(crate) mod tests {
         put(&mut v, all + 0x70, &ptr(list));
         v[all + 0x10] = 4;
         assert!(body(&file(v)).unwrap().wheels.is_empty());
+    }
+
+    /// A material says 2 and the number of one of the car's colours, or a colour of its own. 1 is the main one.
+    #[test]
+    fn a_shader_in_the_bodys_colour_is_known() {
+        let mut v = made();
+        let car = u64::from_le_bytes(v[0x30..0x38].try_into().unwrap()) as usize & 0xFF_FFFF;
+        let colours: [Option<[f32; 4]>; 6] = [Some([2.0, 1.0, 1.0, 0.0]), Some([2.0, 5.0, 5.0, 0.0]), Some([1.0, 1.0, 1.0, 0.0]), Some([2.0, 2.0, 2.0, 0.0]), Some([f32::NAN; 4]), None];
+        let list: Vec<[u8; 8]> = colours.iter().map(|c| {
+            // the parameters, their values, then the names
+            let at = add(&mut v, &[0; 16 + 16 + 4]);
+            v[at] = 1;
+            let to = c.map_or(ptr(0xFF_FF00), |_| ptr(at + 16));
+            put(&mut v, at + 8, &to);
+            put(&mut v, at + 16, &floats(&c.unwrap_or([2.0, 1.0, 1.0, 0.0])));
+            put(&mut v, at + 32, &joaat("matDiffuseColor").to_le_bytes());
+            let s = add(&mut v, &[0; 0x20]);
+            put(&mut v, s, &ptr(at));
+            v[s + 0x10] = 1;
+            ptr(s)
+        }).collect();
+        let list = add(&mut v, &list.concat());
+        let group = add(&mut v, &[0; 0x20]);
+        put(&mut v, group + 0x10, &ptr(list));
+        put(&mut v, group + 0x18, &6u16.to_le_bytes());
+        put(&mut v, car + 0x10, &ptr(group));
+        assert_eq!(body(&file(v)).unwrap().painted, [true, false, false, false, false, false]);
+    }
+
+    /// A prop has its model where its bones put it, then its cloth with the shaders and textures of that.
+    #[test]
+    fn a_prop_stands_with_its_cloth() {
+        let mut v = made();
+        let read = |v: &[u8]| ydr::read_prop(&file(v.to_vec()), "parasol").unwrap();
+        let plain = read(&v);
+        assert_eq!((plain.drawable.geometries.len(), plain.apart, plain.maps.len(), plain.shaders.len()), (2, 4, 2, 2));
+        assert!(plain.collision.triangles.is_empty() && plain.collision.left.is_empty() && plain.lights.is_empty() && plain.dictionaries.is_empty());
+        assert_eq!(plain.left.last().unwrap().0, "the bones that move its parts");
+        // no car, so none of its parts has a model. Its cloth has no skeleton here
+        let r = R { d: &v, virt: v.len() };
+        let (body, physics) = (r.ptr(0x30).unwrap().unwrap(), physics(&r).unwrap().unwrap());
+        let group = r.ptr(body + 0x10).unwrap().unwrap();
+        v[physics + 0x11E] = 0;
+        let cloth = add(&mut v, &[0; 0xB0]);
+        shaders(&mut v, cloth, &["pole", "canopy"]);
+        let top = triangle(&mut v, None);
+        level_of(&mut v, cloth, 0, &[(top, 1, 0)]);
+        // the corners of cloth have small normals and texture coordinates
+        let small: Vec<u8> = [[0.0, 0.0], [1.0, 0.0], [0.0, 2.0]].iter().flat_map(|p| [&floats(&[p[0], p[1], 0.0])[..], &[0, 129, 0, 0], &[0x00, 0x34, 0x00, 0xBC]].concat()).collect();
+        let small = add(&mut v, &small);
+        let r = R { d: &v, virt: v.len() };
+        let vb = r.ptr(top + 0x18).unwrap().unwrap();
+        let decl = r.ptr(vb + 0x30).unwrap().unwrap();
+        put(&mut v, vb + 8, &20u16.to_le_bytes());
+        put(&mut v, vb + 0x10, &ptr(small));
+        put(&mut v, decl + 4, &20u32.to_le_bytes());
+        put(&mut v, decl + 8, &0x0100_A006u64.to_le_bytes());
+        put(&mut v, 0xF8, &ptr(cloth));
+        let of_cloth = R { d: &v, virt: v.len() }.ptr(cloth + 0x10).unwrap().unwrap();
+        for (group, bucket) in [(group, 0), (of_cloth, 3)] {
+            let dictionary = add(&mut v, &[0; 0x40]);
+            put(&mut v, group + 8, &ptr(dictionary));
+            let r = R { d: &v, virt: v.len() };
+            let shader = r.ptr(r.ptr(group + 0x10).unwrap().unwrap() + 8).unwrap().unwrap();
+            v[shader + 0x11] = bucket;
+        }
+        // a lamp on the door's bone, and one on none
+        let lights = add(&mut v, &[0; 0xA8 * 2]);
+        for (at, tag) in [(lights, 100u16), (lights + 0xA8, 7)] {
+            put(&mut v, at + 8, &floats(&[1.0, 0.0, 0.0]));
+            put(&mut v, at + 0x24, &tag.to_le_bytes());
+        }
+        put(&mut v, 0x110, &ptr(lights));
+        put(&mut v, 0x118, &2u16.to_le_bytes());
+        // collision: a part of it is the cloth, which has none
+        let cube = add(&mut v, &[0; 0x80]);
+        v[cube + 0x10] = 3;
+        put(&mut v, cube + 0x20, &floats(&[1.0; 3]));
+        put(&mut v, cube + 0x30, &floats(&[-1.0; 3]));
+        let list = add(&mut v, &[[0; 8], ptr(cube)].concat());
+        let all = add(&mut v, &[0; 0xB0]);
+        v[all + 0x10] = 10;
+        put(&mut v, all + 0x70, &ptr(list));
+        put(&mut v, all + 0xA0, &2u16.to_le_bytes());
+        put(&mut v, physics + 0xE8, &ptr(all));
+        let m = read(&v);
+        let [weighted, fixed, canopy] = &m.drawable.geometries[..] else { panic!("{}", m.drawable.geometries.len()) };
+        close(weighted.positions[1], [1.0, 0.0, 0.0]);
+        close(fixed.positions[1], [-1.0, 1.0, 1.0]);
+        close(fixed.normals[0], [0.0, -1.0, 0.0]);
+        close(canopy.positions[1], [1.0, 0.0, 0.0]);
+        assert_eq!((canopy.normals[2], canopy.uvs.as_ref().unwrap()[2]), ([0.0, -1.0, 0.0], [0.25, -1.0]));
+        assert!(m.drawable.geometries.iter().all(|g| g.joints.is_empty() && g.weights.is_empty()));
+        assert_eq!([weighted, fixed, canopy].map(|g| m.maps[g.shader].0.as_deref().unwrap()), ["tyre", "paint", "canopy"]);
+        assert_eq!([weighted, canopy].map(|g| m.shaders[g.shader].as_ref().unwrap().bucket), [0, 3]);
+        assert_eq!((m.maps.len(), m.shaders.len(), m.dictionaries.len(), m.apart), (4, 4, 2, 0));
+        assert_eq!(m.collision.left, BTreeMap::from([("box", 1)]));
+        close(m.lights[0], [-1.0, 1.0, 1.0]);
+        close(m.lights[1], [1.0, 0.0, 0.0]);
+        // and that collision goes into a prop
+        let (d, notes) = crate::zbn::convert(&file(v.clone()), &IDENTITY).unwrap();
+        assert!(d.len() > 16, "{notes:?}");
+        put(&mut v, 0xF0, &[0; 8]);
+        let e = crate::zbn::convert(&file(v.clone()), &IDENTITY).err().unwrap();
+        assert!(format!("{e:#}").contains(".yft has no collision"), "{e:#}");
+        // the same dictionary in both is read once
+        let r = R { d: &v, virt: v.len() };
+        let one = r.ptr(group + 8).unwrap().unwrap();
+        put(&mut v, of_cloth + 8, &ptr(one));
+        assert_eq!(read(&v).dictionaries, [one]);
     }
 
     fn document(glb: &[u8]) -> Value {

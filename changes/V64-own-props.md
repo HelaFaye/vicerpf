@@ -1,0 +1,2 @@
+- `gta5 addon-map` now names the `.ydd` files it leaves out, and says how often the maps place each. `--json` has them all under `not_converted`.
+- GTA V's own props that come in with `--gta5` now keep the collision in their model file, such as cones and barriers. You walked through them before. A model of the mod whose `.ytyp` names a collision file that the mod does not have does the same. Tested offline only, not tried in the game yet.

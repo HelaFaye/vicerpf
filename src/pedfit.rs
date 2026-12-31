@@ -358,7 +358,7 @@ impl Fit {
                 let at = *done.entry((v, turned, tiles)).or_insert_with(|| {
                     let f = &all[v];
                     let uv = std::array::from_fn(|i| f.uv[i] - tiles[i] as f64);
-                    out.shape.vertices.push(Vertex { position: f.at, normal: f.normal, tangent: [0.0, 0.0, 0.0, -sign], uv: [Some(uv), None, None, None], colours: [None; 2], bone: None });
+                    out.shape.vertices.push(Vertex { position: f.at, normal: f.normal, tangent: [0.0, 0.0, 0.0, -sign], uv: [Some(uv), None, None, None], colours: [None; 2], like: None, bone: None });
                     out.bones.push(f.bones.clone());
                     sums.push([0.0; 3]);
                     sums.len() as u32 - 1
@@ -443,7 +443,7 @@ pub(crate) mod tests {
             let mut inverse_bind = [0.0f32; 16];
             (0..4).for_each(|i| inverse_bind[5 * i] = 1.0);
             (0..3).for_each(|i| inverse_bind[12 + i] = -p[i] as f32);
-            Bone { name: name.clone(), hash: joaat(name), parent: None, translation: [0.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3], inverse_bind }
+            Bone { name: name.clone(), hash: joaat(name), parent: None, on: 0, translation: [0.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3], inverse_bind }
         };
         list.iter().map(bone).collect()
     }

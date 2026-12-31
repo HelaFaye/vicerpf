@@ -9,7 +9,8 @@
 use crate::model::{skeleton, R};
 use crate::modeledit::{encode_normal, encode_tangent, field_axes, fields, pack, FIELD_MAX};
 use anyhow::{bail, ensure, Context, Result};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use rayon::prelude::*;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The most vertices and the most triangles of a meshlet.
 const MESHLET: usize = 128;
@@ -54,6 +55,8 @@ pub struct Vertex {
     pub uv: [Option<[f64; 2]>; 4],
     /// What it gets in the two colour streams (slots 24 and 25); one left out is the closest vertex's.
     pub colours: [Option<[u8; 4]>; 2],
+    /// The vertex of the geometry's own that it takes the rest from, by its number, instead of the closest one.
+    pub like: Option<usize>,
     /// The name of the bone it follows. In a geometry that follows one bone as a whole it may be left out.
     pub bone: Option<String>,
 }
@@ -100,8 +103,7 @@ pub fn write(data: &[u8], virt: usize, at: Place, mesh: &Mesh, keep: bool) -> Re
 
     // the entry's own meshlets
     let flags = r.u16(md + 2)?;
-    // a geometry without bones is written like one that follows bone 0 as a whole, but has no bone table
-    let whole = (flags >> 13 == 7).then_some(flags >> 1 & 0xFFF).or((flags == NO_BONES).then_some(0));
+    let whole = whole(flags);
     ensure!(whole.is_some() || matches!(flags, 0xC000 | 0xC002), "meshlet flags 0x{flags:04x} are not handled");
 
     // the streams
@@ -179,7 +181,8 @@ pub fn write(data: &[u8], virt: usize, at: Place, mesh: &Mesh, keep: bool) -> Re
 
     // the vertex data
     let near = Nearest::new(&old);
-    let donors: Vec<usize> = mesh.vertices.iter().map(|v| near.find(v.position)).collect();
+    let donors: Vec<usize> = mesh.vertices.par_iter().map(|v| v.like.unwrap_or_else(|| near.find(v.position))).collect();
+    ensure!(donors.iter().all(|&d| d < n), "a vertex is to be like one the geometry does not have, it has {n}");
     let mut vertex_data = data[vd..vd + 128].to_vec();
     for k in 0..3 {
         put(&mut vertex_data, 0x60 + 4 * k, &grid.offset[k].to_le_bytes());
@@ -342,6 +345,18 @@ pub(crate) fn check(mesh: &Mesh) -> Result<()> {
     Ok(())
 }
 
+/// The bone a geometry with these meshlet flags follows as a whole. One without bones is written like one that follows bone
+/// 0, but has no bone table.
+fn whole(flags: u16) -> Option<u16> {
+    (flags >> 13 == 7).then_some(flags >> 1 & 0xFFF).or((flags == NO_BONES).then_some(0))
+}
+
+/// The bone the geometry at `g` follows as a whole. `write` puts nothing on another bone there.
+pub(crate) fn whole_bone(r: &R, g: usize) -> Option<u16> {
+    let meshlets = r.v(g + 0x40).and_then(|o| r.v(o)).and_then(|o| r.p(o + 0x18))?;
+    r.u16(meshlets + 2).ok().and_then(whole)
+}
+
 /// The number of the bone each vertex of the mesh follows. `whole` is the bone of a geometry that follows one bone
 /// as a whole.
 fn vertex_bones(r: &R, drawable: usize, mesh: &Mesh, whole: Option<u16>) -> Result<Vec<u16>> {
@@ -459,50 +474,68 @@ pub(crate) fn group(triangles: &[[u32; 3]], positions: &[[f64; 3]]) -> Vec<Vec<u
 
 /// `group` with another limit than `LOOKS`.
 fn group_within(triangles: &[[u32; 3]], positions: &[[f64; 3]], limit: usize) -> Vec<Vec<usize>> {
-    let key = |v: u32| positions[v as usize].map(f64::to_bits);
-    let mut around: HashMap<[u64; 3], Vec<usize>> = HashMap::new();
-    for (t, c) in triangles.iter().enumerate() {
-        for &v in c {
-            around.entry(key(v)).or_default().push(t);
-        }
+    // a number for each position, as the vertices at one count as neighbours
+    let mut ids = HashMap::new();
+    let mut id = |v: u32| {
+        let next = ids.len();
+        *ids.entry(positions[v as usize].map(f64::to_bits)).or_insert(next)
+    };
+    let at: Vec<[usize; 3]> = triangles.iter().map(|t| t.map(&mut id)).collect();
+    let mut around = vec![Vec::new(); ids.len()];
+    for (t, c) in at.iter().enumerate() {
+        c.iter().for_each(|&p| around[p].push(t));
     }
     let centre: Vec<[f64; 3]> = triangles.iter().map(|t| [0, 1, 2].map(|k| t.iter().map(|&v| positions[v as usize][k]).sum::<f64>() / 3.0)).collect();
     let mut left: BTreeSet<usize> = (0..triangles.len()).collect();
     let mut free = vec![true; triangles.len()];
+    // the last group, from 1, that has a vertex, that has the triangles at a position next to it, and that has a triangle next to it
+    let (mut has, mut seen, mut beside) = (vec![0; positions.len()], vec![0; around.len()], vec![0; triangles.len()]);
     let mut looks = 0;
-    let mut out = Vec::new();
+    let mut out: Vec<Vec<usize>> = Vec::new();
     while let Some(&start) = left.iter().next() {
-        let (mut ts, mut vs, mut next, mut sum) = (Vec::new(), BTreeSet::new(), BTreeSet::new(), [0.0; 3]);
-        // the positions whose triangles are in `next` already
-        let mut seen = HashSet::new();
+        let group = out.len() + 1;
+        let (mut ts, mut vertices, mut next, mut sum) = (Vec::new(), 0, Vec::new(), [0.0; 3]);
         let mut take = Some(start);
         while let Some(t) = take {
             left.remove(&t);
             free[t] = false;
-            next.remove(&t);
+            next.retain(|&n| n != t);
             ts.push(t);
             for k in 0..3 {
                 sum[k] += centre[t][k];
             }
-            for &v in &triangles[t] {
-                if vs.insert(v) && next.len() < NEXT && seen.insert(key(v)) {
-                    next.extend(around[&key(v)].iter().copied().filter(|&t| free[t]).take(NEXT));
+            for (&v, &p) in triangles[t].iter().zip(&at[t]) {
+                if std::mem::replace(&mut has[v as usize], group) == group {
+                    continue;
+                }
+                vertices += 1;
+                if next.len() < NEXT && std::mem::replace(&mut seen[p], group) != group {
+                    next.extend(around[p].iter().copied().filter(|&t| free[t]).take(NEXT).filter(|&t| std::mem::replace(&mut beside[t], group) != group));
                 }
             }
             if ts.len() == MESHLET {
                 break;
             }
             let middle = sum.map(|s| s / ts.len() as f64);
-            let added = |t: usize| triangles[t].iter().filter(|v| !vs.contains(v)).count();
-            let better = |a: &usize, b: &usize| distance(centre[*a], middle).total_cmp(&distance(centre[*b], middle)).then(a.cmp(b));
-            let near = next.iter().map(|&t| (added(t), distance(centre[t], middle), t));
-            take = near.min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2))).map(|n| n.2);
+            let added = |t: usize| triangles[t].iter().filter(|&&v| has[v as usize] != group).count();
+            let mut best = (usize::MAX, f64::MAX, usize::MAX);
+            for &t in &next {
+                let more = added(t);
+                if more <= best.0 {
+                    let far = distance(centre[t], middle);
+                    if more < best.0 || far.total_cmp(&best.1).then(t.cmp(&best.2)).is_lt() {
+                        best = (more, far, t);
+                    }
+                }
+            }
+            take = (!next.is_empty()).then_some(best.2);
             if take.is_none() {
                 let most = if looks < limit { left.len() } else { FEW };
                 looks += left.len().min(most);
-                take = left.iter().copied().take(most).min_by(better);
+                let near = left.iter().take(most).map(|&t| (distance(centre[t], middle), t));
+                take = near.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).map(|n| n.1);
             }
-            take = take.filter(|&t| vs.len() + added(t) <= MESHLET);
+            take = take.filter(|&t| vertices + added(t) <= MESHLET);
         }
         ts.sort_unstable();
         out.push(ts);
@@ -782,7 +815,7 @@ pub(crate) mod tests {
                 for (a, b) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
                     let position = [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0 + (hi[k] - lo[k]) / 2.0 * (n[k] + a * u[k] + b * w[k]));
                     let uv = [1.0, 1.0 / 7.0, 1.0 / 5.5, 1.0 / 6.0].map(|c| Some([a * 0.15 * c, b * 0.15 * c]));
-                    mesh.vertices.push(Vertex { position, normal: n, tangent: [u[0], u[1], u[2], -1.0], uv, colours: [None; 2], bone: None });
+                    mesh.vertices.push(Vertex { position, normal: n, tangent: [u[0], u[1], u[2], -1.0], uv, colours: [None; 2], like: None, bone: None });
                 }
                 mesh.triangles.extend([[first, first + 1, first + 2], [first, first + 2, first + 3]]);
             }
@@ -797,7 +830,7 @@ pub(crate) mod tests {
             for j in 0..around {
                 let (p, t) = ((i as f64 + 0.5) / (rings + 1) as f64 * std::f64::consts::PI, j as f64 / around as f64 * std::f64::consts::TAU);
                 let normal = [p.sin() * t.cos(), p.sin() * t.sin(), p.cos()];
-                mesh.vertices.push(Vertex { position: [0, 1, 2].map(|k| middle[k] + radius * normal[k]), normal, tangent: [-t.sin(), t.cos(), 0.0, 1.0], uv: [None; 4], colours: [None; 2], bone: None });
+                mesh.vertices.push(Vertex { position: [0, 1, 2].map(|k| middle[k] + radius * normal[k]), normal, tangent: [-t.sin(), t.cos(), 0.0, 1.0], uv: [None; 4], colours: [None; 2], like: None, bone: None });
             }
         }
         for (i, j) in (0..rings).flat_map(|i| (0..around).map(move |j| (i, j))) {
@@ -974,6 +1007,68 @@ pub(crate) mod tests {
                 assert!(g.len() <= MESHLET && vertices.len() <= MESHLET);
             }
         }
+    }
+
+    /// The rule of `group` in its plainest form: everything is worked out again for every triangle that is taken.
+    fn plain_groups(triangles: &[[u32; 3]], positions: &[[f64; 3]], limit: usize) -> Vec<Vec<usize>> {
+        let key = |v: u32| positions[v as usize].map(f64::to_bits);
+        let centre = |t: usize| [0, 1, 2].map(|k| triangles[t].iter().map(|&v| positions[v as usize][k]).sum::<f64>() / 3.0);
+        let (mut left, mut looks, mut out) = ((0..triangles.len()).collect::<Vec<_>>(), 0, Vec::new());
+        while !left.is_empty() {
+            let (mut ts, mut next, mut seen, mut take) = (Vec::<usize>::new(), BTreeSet::new(), BTreeSet::new(), Some(left[0]));
+            let vertices = |ts: &[usize]| ts.iter().flat_map(|&t| triangles[t]).collect::<BTreeSet<u32>>();
+            while let Some(t) = take {
+                let mut had = vertices(&ts);
+                left.retain(|&l| l != t);
+                next.remove(&t);
+                ts.push(t);
+                for v in triangles[t] {
+                    if had.insert(v) && next.len() < NEXT && seen.insert(key(v)) {
+                        let there = triangles.iter().enumerate().flat_map(|(t, c)| c.iter().filter(|&&c| key(c) == key(v)).map(move |_| t));
+                        next.extend(there.filter(|t| left.contains(t)).take(NEXT));
+                    }
+                }
+                if ts.len() == MESHLET {
+                    break;
+                }
+                let middle = [0, 1, 2].map(|k| ts.iter().map(|&t| centre(t)[k]).fold(0.0, |a, b| a + b) / ts.len() as f64);
+                let far = |t: usize| distance(centre(t), middle);
+                let added = |t: usize| triangles[t].iter().filter(|v| !had.contains(v)).count();
+                take = next.iter().copied().min_by(|&a, &b| added(a).cmp(&added(b)).then(far(a).total_cmp(&far(b))).then(a.cmp(&b)));
+                if take.is_none() {
+                    let most = if looks < limit { left.len() } else { FEW };
+                    looks += left.len().min(most);
+                    take = left.iter().copied().take(most).min_by(|&a, &b| far(a).total_cmp(&far(b)).then(a.cmp(&b)));
+                }
+                take = take.filter(|&t| had.len() + added(t) <= MESHLET);
+            }
+            ts.sort_unstable();
+            out.push(ts);
+        }
+        out
+    }
+
+    /// The groups are the ones the plain rule gives, also with vertices twice at a position, triangles that are there twice or
+    /// have a vertex twice, more triangles around a point than are looked at, and no neighbours at all.
+    #[test]
+    fn the_groups_are_those_of_the_plain_rule() {
+        let mut seed = 7u32;
+        let mut any = |n: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 8) as usize % n
+        };
+        for (vertices, spread, count) in [(60, 30, 400), (900, 6, 700), (2000, 400, 500), (1200, 1, 300)] {
+            let positions: Vec<[f64; 3]> = (0..vertices).map(|_| [any(spread), any(3), any(spread)].map(|c| c as f64 * 0.1)).collect();
+            let triangles: Vec<[u32; 3]> = (0..count).map(|i| if i % 3 == 0 { [0; 3].map(|_| any(vertices) as u32) } else { let v = any(vertices - 3) as u32; [v, v + 1, v + any(3) as u32] }).collect();
+            for limit in [LOOKS, 0] {
+                assert!(group_within(&triangles, &positions, limit) == plain_groups(&triangles, &positions, limit), "{vertices} vertices");
+            }
+        }
+        // a fan of more triangles than `NEXT`
+        let rim = 2 * NEXT as u32;
+        let positions: Vec<[f64; 3]> = std::iter::once([0.0; 3]).chain((0..=rim).map(|i| (i as f64 / 90.0).sin_cos()).map(|(x, y)| [x, y, 0.0])).collect();
+        let triangles: Vec<[u32; 3]> = (1..=rim).map(|i| [0, i, i + 1]).collect();
+        assert!(group_within(&triangles, &positions, LOOKS) == plain_groups(&triangles, &positions, LOOKS));
     }
 
     /// Past the limit a group only looks at the first triangles left, and still every triangle is in one group.
@@ -1552,7 +1647,7 @@ pub(crate) mod tests {
             let first = mesh.vertices.len() as u32;
             for k in 0..25 {
                 let position = [(k % 5) as f64 * 0.01 + (s % 40) as f64 * 0.05 - 1.0, (k / 5) as f64 * 0.01 + (s / 40) as f64 * 0.05 - 1.0, 0.5];
-                mesh.vertices.push(Vertex { position, normal: [0.0, 0.0, 1.0], tangent: [1.0, 0.0, 0.0, 1.0], uv: [None; 4], colours: [None; 2], bone: None });
+                mesh.vertices.push(Vertex { position, normal: [0.0, 0.0, 1.0], tangent: [1.0, 0.0, 0.0, 1.0], uv: [None; 4], colours: [None; 2], like: None, bone: None });
             }
             for q in (0..20).filter(|q| q % 5 != 4) {
                 mesh.triangles.push([q, q + 1, q + 6].map(|k| first + k));
@@ -1752,7 +1847,7 @@ pub(crate) mod tests {
             let n: Vec<Option<f64>> = w[2..].iter().map(|n| n.parse().ok()).collect();
             let three = |i: usize| [0, 1, 2].map(|k| n[i + k].unwrap());
             let uv = [10, 12, 14, 16].map(|i| Some([n[i]?, n[i + 1]?]));
-            mesh.vertices.push(Vertex { position: three(0), normal: three(3), tangent: [6, 7, 8, 9].map(|i| n[i].unwrap()), uv, colours: [None; 2], bone: Some(w[1].to_string()) });
+            mesh.vertices.push(Vertex { position: three(0), normal: three(3), tangent: [6, 7, 8, 9].map(|i| n[i].unwrap()), uv, colours: [None; 2], like: None, bone: Some(w[1].to_string()) });
         }
         let out = write(&d, virt, Place { level: place[0], model: place[1], geometry: place[2] }, &mesh, false).unwrap();
         std::fs::write(a[4], &out).unwrap();

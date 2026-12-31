@@ -26,7 +26,7 @@
 //! while a game is open),
 //! /api/switch (the Player page: turns one mod of its list on or off), /api/page (keeps which page the window was on),
 //! /api/names (GET: how far the name list is; POST /api/names/show: use the one on the disk now),
-//! /api/job?kind=[&other=], /api/job-stop?id=, /api/launcher?id=[&folder=][&ask=1] (VODKA's folder: this one, or asked for).
+//! /api/job?kind=[&other=], /api/job-stop?id=, /api/launcher?id=[&folder=][&ask=1][&usual=1] (the folder of VODKA or darner: this one, or asked for; or darner's usual one again).
 //! A mod made for GTA V (gta5add.rs): POST /api/gta5/new, /api/gta5/file?set=&path= (body: a dropped file), /api/gta5/find?set=,
 //! /api/gta5/add?set=[&replace=1] (body: what to add, as JSON), /api/gta5/cancel?set=, /api/gta5/undo?set=; GET /api/gta5/state?set=.
 //! What changes the mods folder (/api/loader, build, install, uninstall, switch, order, gta5/add, the jobs redeploy and live) takes &root=, the
@@ -54,6 +54,7 @@ use std::time::{Duration, Instant};
 
 #[path = "gta5add.rs"]
 mod gta5add;
+pub(crate) use gta5add::{convert, Convert};
 
 const PAGE: &str = include_str!("gui.html");
 
@@ -312,7 +313,7 @@ impl App<'_> {
         let path = self.list_path();
         let names = Names::load(path)?;
         ensure!(names.len() > 0, Refused("there is no name list yet".into()));
-        let ctx = Ctx { exe: self.ctx.exe.clone(), names, failed: Default::default(), json: false, plugins: crate::plugins()?, overwrite: Default::default() };
+        let ctx = Ctx { exe: self.ctx.exe.clone(), names, failed: Default::default(), json: false, plugins: crate::plugins()?, overwrite: Default::default(), models: Default::default() };
         let (mut tree, dict) = tree_and_names(&ctx, &self.game, &self.exe)?;
         ensure!(same_entries(&self.tree.archives, &tree.archives), Refused("the game's files changed since the window opened. Close vicerpf and open it again".into()));
         add_stores(&mut tree, &self.game, &self.stores)?;
@@ -891,7 +892,7 @@ impl App<'_> {
         // the page shows these as warnings: nobody reads the console of a window they double-clicked. Building their own mod
         // again replaces it every time, so that is not one
         let notes: Vec<&String> = done.notes.iter().filter(|n| !done.same_author || Some(*n) != done.replaced.as_ref()).collect();
-        Ok(json!({ "installed": name, "mods": root, "warning": mods::loader_missing(&root), "old": old_loader(&root), "notes": notes, "leftovers": mods::leftover_paths(&root)? }))
+        Ok(json!({ "installed": name, "mods": crate::shown(&root), "warning": mods::loader_missing(&root), "old": old_loader(&root), "notes": notes, "leftovers": mods::leftover_paths(&root)? }))
     }
 
     /// `mod install` of the zip that is `len` bytes of `r`, called `name` in the person's own folder: written to a temporary
@@ -906,7 +907,7 @@ impl App<'_> {
         match mods::install_zip(self.ctx(), &self.game, &root, &zip, force) {
             Ok(i) => {
                 let notes: Vec<String> = i.notes.into_iter().map(crate::no_temp).collect();
-                ok_json(json!({ "installed": i.name, "mods": root, "warning": mods::loader_missing(&root), "old": old_loader(&root), "notes": notes, "leftovers": mods::leftover_paths(&root)? }))
+                ok_json(json!({ "installed": i.name, "mods": crate::shown(&root), "warning": mods::loader_missing(&root), "old": old_loader(&root), "notes": notes, "leftovers": mods::leftover_paths(&root)? }))
             }
             Err(e) => Ok(not_installed(&e)),
         }
@@ -923,7 +924,7 @@ impl App<'_> {
         let live = self.jobs.lock().unwrap().iter().any(|j| j.kind == "live" && j.running());
         let left: Vec<String> = said.into_iter().chain(mods::leftover_note(&root)?).collect();
         let left = (!left.is_empty()).then(|| left.join("\n"));
-        Ok(json!({ "root": root, "all": all, "mods": list, "live": live, "leftover": left, "leftovers": mods::leftover_paths(&root)? }))
+        Ok(json!({ "root": crate::shown(&root), "all": all, "mods": list, "live": live, "leftover": left, "leftovers": mods::leftover_paths(&root)? }))
     }
 
     /// Puts right, the first time the mods folder `root` is shown, what a change left that was stopped (vicerpf ended, or the PC): the
@@ -1188,7 +1189,7 @@ impl App<'_> {
     /// gives. Only `--serve` without `--ask-launcher` may send none: its program shows no launcher.
     fn same_mods_root(&self, shown: Option<&str>) -> Result<PathBuf> {
         let now = self.mods_root();
-        ensure!(shown.map_or(!self.asks, |s| Path::new(s) == now), Refused(LIST_CHANGED.into()));
+        ensure!(shown.map_or(!self.asks, |s| Path::new(s) == now || s == crate::shown(&now)), Refused(LIST_CHANGED.into()));
         Ok(now)
     }
 
@@ -1205,7 +1206,8 @@ impl App<'_> {
     }
 
     /// Pick the launcher. VODKA has no fixed place: its folder is `folder`, else the one known (not with `ask`), else asked for.
-    fn set_launcher(&self, id: &str, folder: Option<&str>, ask: bool) -> Result<Value> {
+    /// darner has one, so the folder beside it is only taken with `folder` or `ask`, and kept until `usual`.
+    fn set_launcher(&self, id: &str, folder: Option<&str>, ask: bool, usual: bool) -> Result<Value> {
         let refuse = |e: anyhow::Error| anyhow::Error::new(Refused(format!("{e:#}")));
         let env = |k: &str| std::env::var_os(k);
         let layer = mods::Layer::from_id(id).ok_or_else(|| Refused(format!("{id:?}: no such launcher (victory, larp, darner or vodka)")))?;
@@ -1216,28 +1218,38 @@ impl App<'_> {
         };
         busy(&self.jobs.lock().unwrap())?;
         let now = self.launcher.read().unwrap_or_else(|e| e.into_inner()).clone();
-        let vodka = match folder.filter(|f| !f.trim().is_empty()) {
+        let exe = crate::launcher::program(layer).unwrap_or_default();
+        let give = || Refused(format!("give the folder {} is in (the one with {exe})", layer.name()));
+        let beside = match folder.filter(|f| !f.trim().is_empty()) {
             // LARP_MODS_DIR names VODKA's folder to VODKA too, so there is nothing to ask
-            _ if now.fixed || layer != mods::Layer::Vodka || mods::layer_root(layer, env).is_ok() => None,
+            _ if now.fixed || usual || exe.is_empty() || (layer == mods::Layer::Vodka && mods::layer_root(layer, env).is_ok()) => None,
             Some(f) => Some(PathBuf::from(f)),
             None if !ask && now.root_of(layer, &env).is_ok() => None,
-            None if !self.vodka_dialog => bail!(Refused(GIVE_VODKA.into())),
+            None if !self.vodka_dialog => bail!(give()),
             #[cfg(windows)]
-            None => match crate::browse_folder("vicerpf: choose the folder VODKA is in (the one with vodka.exe)") {
+            None => match crate::browse_folder(&format!("vicerpf: choose the folder {} is in (the one with {exe})", layer.name())) {
                 Ok(Some(p)) => Some(p),
                 Ok(None) => return Ok(json!({ "cancelled": true })),
                 Err(e) => bail!(Refused(e.to_string())),
             },
             #[cfg(not(windows))]
-            None => bail!(Refused(GIVE_VODKA.into())),
+            None => bail!(give()),
         };
-        let vodka = vodka.map(|v| crate::launcher::vodka_mods(&v)).transpose().map_err(refuse)?;
+        let beside = beside.map(|v| crate::launcher::mods_beside(layer, &v)).transpose().map_err(refuse)?;
         // not while mods are being installed, nor while a job starts
         let _held = self.install.lock().unwrap_or_else(|e| e.into_inner());
         self.not_closing()?;
         let jobs = self.jobs.lock().unwrap();
         busy(&jobs)?;
-        let unsaved = self.launcher.write().unwrap_or_else(|e| e.into_inner()).pick(layer, vodka, &env).map_err(refuse)?;
+        let mut l = self.launcher.write().unwrap_or_else(|e| e.into_inner());
+        // (a pick that fails changes nothing)
+        let mut to = l.clone();
+        if usual && !to.fixed {
+            to.usual();
+        }
+        let unsaved = to.pick(layer, beside, &env).map_err(refuse)?;
+        *l = to;
+        drop(l);
         let mut v = self.launcher();
         v["unsaved"] = json!(unsaved);
         Ok(v)
@@ -1272,7 +1284,7 @@ impl App<'_> {
     /// Why the loader is missing (or null), what to say when it is too old, whether the page may offer to copy it from beside the program, and the mods folder.
     fn loader(&self) -> Value {
         let root = self.mods_root();
-        json!({ "warning": mods::loader_missing(&root), "old": old_loader(&root), "beside": mods::loader_beside().is_some(), "root": root })
+        json!({ "warning": mods::loader_missing(&root), "old": old_loader(&root), "beside": mods::loader_beside().is_some(), "root": crate::shown(&root) })
     }
 
     /// Put the mod loader into the mods folder: the file in the body; with none, the one beside the program (a release zip
@@ -1339,7 +1351,7 @@ impl App<'_> {
             ("GET", "/api/loader") => ok_json(self.loader()),
             ("GET", "/api/mods") => ok_json(self.mods()?),
             ("GET", "/api/launcher") => ok_json(self.launcher()),
-            ("POST", "/api/launcher") => ok_json(self.set_launcher(q.get("id").map(String::as_str).unwrap_or(""), q.get("folder").map(String::as_str), q.contains_key("ask"))?),
+            ("POST", "/api/launcher") => ok_json(self.set_launcher(q.get("id").map(String::as_str).unwrap_or(""), q.get("folder").map(String::as_str), q.contains_key("ask"), q.contains_key("usual"))?),
             ("POST", "/api/loader") => ok_json(self.put_loader(root, body, mods::fetch_loader)?),
             ("GET", "/api/refs") => {
                 // entries that mention this one (refs index; empty when there is none)
@@ -1834,6 +1846,7 @@ fn converted_form(as_: &str, body: &[u8], entry_is_image: impl FnOnce() -> Resul
 }
 
 /// What a pick of VODKA is refused with when nothing here can ask for its folder.
+#[cfg(test)]
 const GIVE_VODKA: &str = "give the folder VODKA is in (the one with vodka.exe)";
 
 /// How the page is shown.
@@ -2281,7 +2294,7 @@ mod tests {
         let langs = languages(None);
         let en = langs["en"]["texts"].as_object().unwrap();
         // the native app (whose texts these are), the window's page, and the server for what it sends to be shown (why a pack has no name)
-        let page = concat!(include_str!("../app/src/main.rs"), include_str!("../app/src/browse.rs"), include_str!("../app/src/map.rs"), include_str!("../app/src/sound.rs"), include_str!("../app/src/changes.rs"), include_str!("../app/src/names.rs"), include_str!("../app/src/player.rs"), include_str!("../app/src/tools.rs"), include_str!("../app/src/model.rs"), include_str!("../app/src/world.rs"), include_str!("../app/src/gta5.rs"), include_str!("gta5texts.rs"), include_str!("gui.rs"), include_str!("gui.html"));
+        let page = concat!(include_str!("../app/src/main.rs"), include_str!("../app/src/browse.rs"), include_str!("../app/src/map.rs"), include_str!("../app/src/sound.rs"), include_str!("../app/src/changes.rs"), include_str!("../app/src/names.rs"), include_str!("../app/src/player.rs"), include_str!("../app/src/search.rs"), include_str!("../app/src/tools.rs"), include_str!("../app/src/model.rs"), include_str!("../app/src/world.rs"), include_str!("../app/src/gta5.rs"), include_str!("gta5texts.rs"), include_str!("gui.rs"), include_str!("gui.html"));
         for k in en.keys().filter(|k| !k.contains('{') && *k != "machine-made") {
             let forms = [k.clone(), k.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"), k.replace('\'', "\\'"), k.replace('"', "\\\"")];
             assert!(forms.iter().any(|f| page.contains(f.as_str())), "the page does not show {k:?}");
@@ -3038,6 +3051,11 @@ mod tests {
         assert_eq!(crate::no_temp(format!("{}: no file", made.display())), "the mod: no file");
         assert_eq!(crate::no_temp(format!("{}", tmp("vicerpf-foreign-12-1").join("mod-patch0.json").display())), "mod-patch0.json");
         assert_eq!(crate::no_temp(format!("{}", tmp("vicerpf-zip-12-1").join("mod").join("x").display())), Path::new("mod").join("x").display().to_string());
+        // a GTA V mod that `gta5 convert` has a copy of
+        let copy = tmp("vicerpf-convert-12-1").join("in");
+        assert_eq!(crate::no_temp(format!("reading {}", copy.join("car.zip").join("a.yft").display())), format!("reading {}", Path::new("car.zip").join("a.yft").display()));
+        assert_eq!(crate::no_temp(format!("reading {}", copy.display())), "reading the mod");
+        assert_eq!(crate::no_temp(tmp("vicerpf-convert-12-1").join("into").display().to_string()), "into");
         assert_eq!(crate::no_temp("conflict: a/b".into()), "conflict: a/b");
     }
 
@@ -3172,7 +3190,7 @@ mod tests {
     const NOT_PICKED: &str = "no launcher is picked yet";
 
     fn no_game() -> Ctx {
-        Ctx { exe: vicerpf_core::exe::Exe::empty(), names: Default::default(), failed: Default::default(), json: false, plugins: Vec::new(), overwrite: Default::default() }
+        Ctx { exe: vicerpf_core::exe::Exe::empty(), names: Default::default(), failed: Default::default(), json: false, plugins: Vec::new(), overwrite: Default::default(), models: Default::default() }
     }
 
     /// A zip that `mod install` refuses is refused by the window's install too, also when the person says to install it anyway:
@@ -4157,6 +4175,11 @@ mod tests {
                 assert_eq!(post(&app, what, None, b""), ("400 Bad Request", GIVE_VODKA.into()), "{what}");
             }
         }
+        // darner is not asked about unless it is for its other folder
+        let (status, said) = post(&app, "/api/launcher?id=darner&ask=1", None, b"");
+        assert!(status.starts_with("400") && said == "give the folder darner is in (the one with darner.exe)", "{said}");
+        let (status, said) = post(&app, &format!("/api/launcher?id=darner&folder={}", d.join("larp").display().to_string().replace('\\', "%5C")), None, b"");
+        assert!(status.starts_with("400") && said.contains("there is no darner.exe in"), "{said}");
         assert!(!app.launcher.read().unwrap().chosen());
         app.launcher.write().unwrap().pick(mods::Layer::Larp, None, &env).unwrap();
         for shown in [None, Some(&victory)] {

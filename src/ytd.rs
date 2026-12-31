@@ -529,7 +529,7 @@ pub fn print(ytd: &Path, out: &Path, json: bool) -> Result<()> {
     ensure!(!out.exists(), "{} is there already: give another name", out.display());
     write_new(&[(out, c.file)])?;
     if json {
-        println!("{}", serde_json::json!({ "file": out, "textures": c.done.iter().map(|t| serde_json::json!({ "name": t.name, "width": t.width, "height": t.height, "format": t.format, "levels": t.levels, "levels_in_ytd": t.had })).collect::<Vec<_>>(), "left_out": c.left.iter().map(|(n, why)| serde_json::json!({ "name": n, "why": why })).collect::<Vec<_>>() }));
+        println!("{}", serde_json::json!({ "file": crate::shown(out), "textures": c.done.iter().map(|t| serde_json::json!({ "name": t.name, "width": t.width, "height": t.height, "format": t.format, "levels": t.levels, "levels_in_ytd": t.had })).collect::<Vec<_>>(), "left_out": c.left.iter().map(|(n, why)| serde_json::json!({ "name": n, "why": why })).collect::<Vec<_>>() }));
         return Ok(());
     }
     println!("{}, textures: {}", out.display(), c.done.len());
@@ -641,7 +641,7 @@ pub fn print_stores(ytd: &Path, map: &Path, game: &Path, stores: &Stores, out: &
     let pngs: Vec<_> = paths.iter().zip(&mut files).map(|(p, f)| (p.as_path(), std::mem::take(&mut f.png))).collect();
     write_new(&pngs)?;
     if json {
-        println!("{}", serde_json::json!({ "folder": out, "textures": files.iter().map(|f| serde_json::json!({ "name": f.from, "to": f.to, "file": out.join(&f.path), "new": f.was.is_none(), "width": f.size.0, "height": f.size.1, "game": f.was.map(|(w, h, dxgi)| serde_json::json!({ "width": w, "height": h, "dxgi": dxgi })) })).collect::<Vec<_>>(), "left_out": left.iter().map(|(n, why)| serde_json::json!({ "name": n, "why": why })).collect::<Vec<_>>() }));
+        println!("{}", serde_json::json!({ "folder": crate::shown(out), "textures": files.iter().map(|f| serde_json::json!({ "name": f.from, "to": f.to, "file": crate::shown(out.join(&f.path)), "new": f.was.is_none(), "width": f.size.0, "height": f.size.1, "game": f.was.map(|(w, h, dxgi)| serde_json::json!({ "width": w, "height": h, "dxgi": dxgi })) })).collect::<Vec<_>>(), "left_out": left.iter().map(|(n, why)| serde_json::json!({ "name": n, "why": why })).collect::<Vec<_>>() }));
     } else {
         println!("{}, textures: {}", out.display(), files.len());
         for f in &files {

@@ -60,6 +60,12 @@ const LAYOUT_COLOUR: &str = "_0x5BDC13E3";
 const KIT_PARTS: &str = "_0x381BAF1B";
 const ELEMENT_MODEL: &str = "_0x8605BF0E";
 
+/// The game's number plates and their frames are parts in a file all cars share. A layout of a car names one of each, or
+/// `NO_PLATE`, or none.
+const PLATES: &str = "_common/plates";
+const PLATE_SLOTS: [&str; 2] = ["0xA239AC32", "0xE6190438"];
+const NO_PLATE: &str = "0x6ACCED78";
+
 /// The hash of an item without a name, and of a field that names nothing.
 const NO_NAME: &str = "0x00000000";
 
@@ -331,10 +337,38 @@ fn own_body(e: &mut Edits, list: &[Node], layout: Node, donor: &str, new: &str, 
     Ok([body, part])
 }
 
+/// The number plates and the frames in the game's shared file, each kind in the order of `PLATE_SLOTS`. A part without an
+/// element draws nothing and is left out.
+fn plate_parts(d: &[u8]) -> Result<[HashSet<String>; 2]> {
+    let x = xml(d)?;
+    let doc = Document::parse(&x)?;
+    let list = items(&doc, ITEMS)?;
+    let (name, slot) = (tag("name"), tag("slot"));
+    let of = |s: &str| list.iter().filter(|i| is(i, PART) && text(**i, &slot) == s && entries(**i, &tag("elements")).next().is_some()).map(|i| text(*i, &name).to_string()).collect();
+    Ok(PLATE_SLOTS.map(of))
+}
+
+/// What `layout` has to name to have a number plate, when it has none: the plate of the first of `others` with one, and
+/// its frame when `layout` has no frame. The game takes a stock car's layout by chance, and only some have no plate. A
+/// new car has just one.
+fn plate_for<'a>(layout: Node, others: &[Node<'a, '_>], plates: &[HashSet<String>; 2]) -> Vec<&'a str> {
+    fn of<'a>(l: Node<'a, '_>, kind: &HashSet<String>) -> Option<&'a str> {
+        entries(l, LAYOUT_PARTS).filter_map(|i| i.text()).map(str::trim).find(|t| kind.contains(*t))
+    }
+    let [plate, frame] = plates;
+    if of(layout, plate).is_some() {
+        return Vec::new();
+    }
+    let Some((from, p)) = others.iter().find_map(|l| Some((*l, of(*l, plate)?))) else { return Vec::new() };
+    let frame = if of(layout, frame).is_some() { None } else { of(from, frame) };
+    [Some(p), frame].into_iter().flatten().collect()
+}
+
 /// `donor`'s vehicleinfo cut to its record, its first kit that has a layout and that kit's first layout, all three
 /// under `new`'s names. Everything else in them stays the donor's, but for the wraps and what `own` changes. The wraps go,
-/// or with `own.wraps` come along: each one the car, its kit or its layout names, and the parts it is in.
-pub fn info(d: &[u8], donor: &str, new: &str, own: Option<&Own>) -> Result<Info> {
+/// or with `own.wraps` come along: each one the car, its kit or its layout names, and the parts it is in. A layout without
+/// one of `plates` gets that of another layout of the kit.
+pub fn info(d: &[u8], donor: &str, new: &str, own: Option<&Own>, plates: &[HashSet<String>; 2]) -> Result<Info> {
     let x = xml(d)?;
     let doc = Document::parse(&x)?;
     let list = items(&doc, ITEMS)?;
@@ -383,10 +417,20 @@ pub fn info(d: &[u8], donor: &str, new: &str, own: Option<&Own>) -> Result<Info>
     if own.is_some_and(|o| o.bare) {
         worn.extend(list.iter().filter(|i| is(i, PART) && entries(**i, &tag("elements")).next().is_some()).map(|i| text(*i, &name)).filter(|n| !n.is_empty()));
     }
+    let others: Vec<_> = list.iter().copied().filter(|i| is(i, LAYOUT) && text(*i, LAYOUT_KIT) == text(kit, &name)).collect();
+    let plate = plate_for(layout, &others, plates);
+    if let (Some(last), false) = (entries(layout, LAYOUT_PARTS).last(), plate.is_empty()) {
+        let (end, n) = (last.range().end, entries(layout, LAYOUT_PARTS).count() + plate.len());
+        e.0.push((end..end, plate.iter().map(|p| format!("<Item new=\"1\">{p}</Item>")).collect()));
+        let list = child(layout, LAYOUT_PARTS).and_then(|l| l.attribute_node("n")).context("its layout has a list of parts without a length")?;
+        e.0.push((list.range_value(), n.to_string()));
+    }
     for (at, l) in [(kit, KIT_PARTS), (layout, LAYOUT_PARTS)] {
         for i in entries(at, l) {
             let t = i.text().unwrap_or("").trim();
-            if chassis == Some(t) {
+            if at == layout && !plate.is_empty() && t == NO_PLATE {
+                e.delete(i);
+            } else if chassis == Some(t) {
                 e.put(i, &hash(&chassis_name(new)));
             } else if wraps.contains(t) && !names.contains_key(t) || at == layout && without.contains(&t) || at == kit && worn.contains(&t) {
                 e.delete(i);
@@ -689,6 +733,8 @@ pub struct Donor {
     pub other: Vec<(String, Vec<u8>)>,
     /// the lists in `NAMED_IN` that have it, by their paths
     pub lists: Vec<String>,
+    /// the number plates and their frames of all cars, as `plate_parts` gives them
+    pub plates: [HashSet<String>; 2],
     pub handling: Vec<u8>,
     /// each model as a loose file, by what its name has after the car's (`.zft`, `_mid.zft`, `_hi.zft`)
     pub models: Vec<(String, Vec<u8>)>,
@@ -708,7 +754,7 @@ pub fn package(donor: &Donor, new: &str, shown: &str, own: Option<&Own>) -> Resu
     check_name(new)?;
     ensure!(!shown.trim().is_empty() && !shown.contains(char::is_control), "the shown name is empty or has a line break or another control character: give --shown one line of text");
     let from = &donor.name;
-    let mut info = info(&donor.info, from, new, own).with_context(|| format!("{METADATA}/{from}/vehicleinfo.zmt"))?;
+    let mut info = info(&donor.info, from, new, own, &donor.plates).with_context(|| format!("{METADATA}/{from}/vehicleinfo.zmt"))?;
     let class = class(&donor.class, from, new).with_context(|| format!("the class file of {from}"))?;
     let mut files = BTreeMap::new();
     let pretty = |v: &Value| -> Result<Vec<u8>> { Ok((serde_json::to_string_pretty(v)? + "\n").into_bytes()) };
@@ -755,7 +801,7 @@ pub fn package(donor: &Donor, new: &str, shown: &str, own: Option<&Own>) -> Resu
 }
 
 /// Refuses an output folder that holds something, or a file.
-fn check_out(out: &Path) -> Result<()> {
+pub(crate) fn check_out(out: &Path) -> Result<()> {
     if let Ok(m) = std::fs::symlink_metadata(out) {
         ensure!(m.is_dir(), "{} is a file: give -o a new folder", out.display());
         ensure!(std::fs::read_dir(out)?.next().is_none(), "{} already holds something: give -o a new folder, or empty that one yourself", out.display());
@@ -904,7 +950,11 @@ impl<'a> Game<'a> {
             }
         }
         let lists = named_in(&self.read(metadata, "vehiclecontent")?, &name)?;
-        Ok(Donor { name, info, class, other, lists, handling, models })
+        let plates = match self.find(metadata, PLATES, "mt") {
+            Some(e) => plate_parts(&self.load(metadata, e)?).with_context(|| format!("{METADATA}/{PLATES}.zmt"))?,
+            None => Default::default(),
+        };
+        Ok(Donor { name, info, class, other, lists, plates, handling, models })
     }
 
     /// Refuses a new name the game already uses for a car, a model, an item of its file or a text.
@@ -992,7 +1042,12 @@ pub(crate) mod tests {
     const ZMT: Option<u8> = Some(11);
 
     fn num(tag: &str) -> u32 {
-        u32::from_str_radix(&tag[3..], 16).unwrap()
+        u32::from_str_radix(tag.trim_start_matches("_").trim_start_matches("0x"), 16).unwrap()
+    }
+
+    /// `info` without a number plate to give.
+    fn cut_info(d: &[u8], donor: &str, new: &str, own: Option<&Own>) -> Result<Info> {
+        info(d, donor, new, own, &Default::default())
     }
 
     /// A data file whose root has the list `list` of `items` (type, bytes), each a block of its own.
@@ -1104,6 +1159,7 @@ pub(crate) mod tests {
             class: listed(ITEMS, &class),
             other: Vec::new(),
             lists: named_in(&content(), "fast").unwrap(),
+            plates: Default::default(),
             handling: handling(),
             models: vec![(".zft".into(), model(1)), ("_mid.zft".into(), model(2)), ("_hi.zft".into(), model(3))],
         }
@@ -1127,16 +1183,17 @@ pub(crate) mod tests {
 
     /// `with_wrap`, with what the car records get and the elements of the chassis part.
     fn wrapped(more: &[(u32, u8, Vec<u8>)], chassis: &[&str]) -> Vec<u8> {
-        body_file(more, false, "fast", &["p_seat", "p_chassis", "p_roof"], WRAP, chassis)
+        body_file(more, false, "fast", &[&["p_seat", "p_chassis", "p_roof"]], WRAP, chassis)
     }
 
     /// `with_body`, with the model the body element names and the parts of the layout.
     fn with_parts(more: &[(u32, u8, Vec<u8>)], loose: bool, model: &str, worn: &[&str]) -> Donor {
-        Donor { info: body_file(more, loose, model, worn, ELEMENT, &["e_seat", "e_body"]), ..donor() }
+        Donor { info: body_file(more, loose, model, &[worn], ELEMENT, &["e_seat", "e_body"]), ..donor() }
     }
 
-    /// The car file of `with_parts`, where the item the roof names is a `roof` and the chassis part names `chassis`.
-    fn body_file(more: &[(u32, u8, Vec<u8>)], loose: bool, model: &str, worn: &[&str], roof: &'static str, chassis: &[&str]) -> Vec<u8> {
+    /// The car file of `with_parts`, with a layout for each of `worn`, where the item the roof names is a `roof` and the
+    /// chassis part names `chassis`.
+    fn body_file(more: &[(u32, u8, Vec<u8>)], loose: bool, model: &str, worn: &[&[&str]], roof: &'static str, chassis: &[&str]) -> Vec<u8> {
         let name = joaat("name");
         let mut car = vec![(num(MODEL_NAME), 0, 66, 0, 0), (num(TEXTURE_NAME), 8, 66, 0, 0), (num(CAR_HANDLING), 16, 74, 0, 0), (num(GAME_NAME), 20, 74, 0, 0), (num(CLASS), 24, 21, 0, 0), (0x71, 28, 21, 0, 0)];
         let mut tail = Vec::new();
@@ -1149,7 +1206,7 @@ pub(crate) mod tests {
         // a list of hashes: count, room, where (block n)
         let mut lists: Vec<(u32, Vec<u8>)> = Vec::new();
         let kinds = ["p_spare", "p_chassis", "p_roof", "p_seat"];
-        let first = 4 + 2 + 1 + 1 + kinds.len() as u64 + 3;
+        let first = 4 + 2 + 1 + worn.len() as u64 + kinds.len() as u64 + 3;
         let mut hashes = |l: &[&str]| -> Vec<u8> {
             lists.push((0x4A, words(&l.iter().map(|n| joaat(n)).collect::<Vec<_>>())));
             [&words(&[l.len() as u32, l.len() as u32])[..], &(first + lists.len() as u64 - 1).to_le_bytes()].concat()
@@ -1157,7 +1214,9 @@ pub(crate) mod tests {
         let mut items = vec![a_car("other", 1), a_car("fast", 6)];
         items.iter_mut().for_each(|c| c.1.extend(&tail));
         items.push((KIT, [a_kit("fast", "kit1").1, hashes(&["p_chassis", "p_roof", "p_seat"])].concat()));
-        items.push((LAYOUT, [a_layout("l1", "kit1").1, hashes(worn), words(&[0xFF11_2233, 0])].concat()));
+        for (i, l) in worn.iter().enumerate() {
+            items.push((LAYOUT, [a_layout(&format!("l{}", i + 1), "kit1").1, hashes(l), words(&[0xFF11_2233, 0])].concat()));
+        }
         // a part with the body that the layout doesn't have comes first
         for (n, slot, e) in [(kinds[0], "chassis", &["e_body"][..]), (kinds[1], "chassis", chassis), (kinds[2], "roof", &["e_roof"]), (kinds[3], "seat", &["e_seat"])] {
             items.push((PART, [words(&[joaat(n), joaat(slot)]), hashes(e), words(&[5, 0])].concat()));
@@ -1186,6 +1245,50 @@ pub(crate) mod tests {
         } else {
             psin(&blocks, &sorts, 2)
         }
+    }
+
+    /// Some layouts of a stock car have no number plate, and the first one can be one of them.
+    #[test]
+    fn a_new_car_has_a_number_plate_when_a_layout_of_the_donor_has_one() {
+        const CAR: [&str; 3] = ["p_seat", "p_chassis", "p_roof"];
+        let plates = [["p_plate", "p_other"], ["p_frame", "p_edge"]].map(|l| l.iter().map(|n| hash(n)).collect::<HashSet<_>>());
+        // what the new car's layout names, when the donor's layouts name `of` besides the car itself
+        let made = |own: Option<&Own>, loose: bool, of: &[&[&str]]| -> Vec<String> {
+            let all: Vec<Vec<&str>> = of.iter().map(|l| [&CAR[..], l].concat()).collect();
+            let mut d = body_file(&[], loose, "fast", &all.iter().map(Vec::as_slice).collect::<Vec<_>>(), ELEMENT, &["e_seat", "e_body"]);
+            swap(&mut d, joaat("p_none").to_le_bytes(), num(NO_PLATE).to_le_bytes());
+            let new = info(&d, "fast", "vrcar1", own, &plates).unwrap().bytes;
+            let x = xml(&new).unwrap();
+            let doc = Document::parse(&x).unwrap();
+            let layouts: Vec<_> = items(&doc, ITEMS).unwrap().into_iter().filter(|i| is(i, LAYOUT)).collect();
+            assert_eq!(layouts.len(), 1);
+            let names: Vec<_> = entries(layouts[0], LAYOUT_PARTS).map(|i| i.text().unwrap().to_string()).collect();
+            assert_eq!(names[..3], [hash(CAR[0]), if own.is_some() { hash(&chassis_name("vrcar1")) } else { hash(CAR[1]) }, hash(CAR[2])]);
+            names[3..].to_vec()
+        };
+        let own = Own::default();
+        for (own, loose) in [(None, false), (Some(&own), false), (Some(&own), true)] {
+            let is = |of: &[&[&str]], want: &[&str]| assert_eq!(made(own, loose, of), want.iter().map(|n| hash(n)).collect::<Vec<_>>(), "{of:?}");
+            // none, only a frame, and the game's word for none
+            is(&[&[], &["p_rim"], &["p_plate", "p_frame"], &["p_other"]], &["p_plate", "p_frame"]);
+            is(&[&["p_edge", "p_rim"], &["p_frame", "p_plate"]], &["p_edge", "p_rim", "p_plate"]);
+            is(&[&["p_none", "p_rim"], &["p_other"]], &["p_rim", "p_other"]);
+            // it has one, or no layout has
+            is(&[&["p_other"], &["p_plate", "p_frame"]], &["p_other"]);
+            is(&[&["p_rim"], &["p_frame"]], &["p_rim"]);
+            assert_eq!(made(own, loose, &[&["p_none"], &["p_rim"]]), [NO_PLATE]);
+        }
+    }
+
+    /// A part without an element draws nothing, and the game has such ones for a car without a plate.
+    #[test]
+    fn plate_parts_are_those_with_an_element() {
+        let mut d = body_file(&[], false, "fast", &[&["p_seat", "p_chassis"]], ELEMENT, &[]);
+        assert_eq!(plate_parts(&d).unwrap(), [HashSet::new(), HashSet::new()]);
+        for (slot, plate) in [("chassis", PLATE_SLOTS[0]), ("roof", PLATE_SLOTS[1])] {
+            swap(&mut d, joaat(slot).to_le_bytes(), num(plate).to_le_bytes());
+        }
+        assert_eq!(plate_parts(&d).unwrap(), [HashSet::from([hash("p_spare")]), HashSet::from([hash("p_roof")])]);
     }
 
     /// The fields of `car`'s record in a car file, by their tag.
@@ -1218,7 +1321,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_car_file_is_cut_to_one_car_with_a_kit_that_has_a_layout() {
-        let i = info(&donor().info, "fast", "vrcar1", None).unwrap();
+        let i = cut_info(&donor().info, "fast", "vrcar1", None).unwrap();
         assert_eq!(i.class, 6);
         let h = |n: &str| hash(n);
         let want = [
@@ -1229,11 +1332,11 @@ pub(crate) mod tests {
         assert_eq!(shown(&i.bytes, ITEMS), want.map(|(t, f)| (t.to_string(), f)));
         assert_eq!(model_hex("banshee"), "37de769e1fbe9248");
         // what a donor can lack
-        let of = |items: &[(&str, Vec<u8>)]| why(info(&listed(ITEMS, items), "fast", "x", None));
+        let of = |items: &[(&str, Vec<u8>)]| why(cut_info(&listed(ITEMS, items), "fast", "x", None));
         has(of(&[a_car("other", 1)]), &["no car record of fast"]);
         has(of(&[a_car("fast", 1), a_kit("other", "k")]), &["no kit of fast", "pick another"]);
         has(of(&[a_car("fast", 1), a_kit("fast", "k"), a_layout("l", "k2")]), &["no layout", "pick another"]);
-        has(why(info(b"not a data file, but long enough to look at", "fast", "x", None)), &["not a PSIN file"]);
+        has(why(cut_info(b"not a data file, but long enough to look at", "fast", "x", None)), &["not a PSIN file"]);
     }
 
     fn an_own() -> Own {
@@ -1258,12 +1361,12 @@ pub(crate) mod tests {
         };
         for loose in [false, true] {
             let d = with_body(&[], loose).info;
-            let i = info(&d, "fast", "vrcar1", Some(&an_own())).unwrap();
+            let i = cut_info(&d, "fast", "vrcar1", Some(&an_own())).unwrap();
             assert_eq!(i.class, 3);
             assert_eq!(shown(&i.bytes, ITEMS), want("3", "78", &["p_seat", "vrcar1_chassis"], 0xFFC8_1E1E), "{loose}");
             assert_eq!(i.bytes.starts_with(b"RSC8"), loose);
             // with nothing of its own but the body, the rest is the donor's
-            let i = info(&d, "fast", "vrcar1", Some(&Own::default())).unwrap();
+            let i = cut_info(&d, "fast", "vrcar1", Some(&Own::default())).unwrap();
             assert_eq!(i.class, 6);
             assert_eq!(shown(&i.bytes, ITEMS), want("6", "77", &["p_seat", "vrcar1_chassis", "p_roof"], 0xFF11_2233), "{loose}");
         }
@@ -1282,7 +1385,7 @@ pub(crate) mod tests {
         let d = put(&d, &e.apply(&x)).unwrap();
         let hashes = |n: &[&str]| n.iter().map(|n| hash(n)).collect::<Vec<_>>().join(" ");
         for (bare, want) in [(false, &["vrcar1_chassis", "p_roof", "p_seat"][..]), (true, &["vrcar1_chassis", "p_seat"])] {
-            let made = shown(&info(&d, "fast", "vrcar1", Some(&Own { bare, ..Own::default() })).unwrap().bytes, ITEMS);
+            let made = shown(&cut_info(&d, "fast", "vrcar1", Some(&Own { bare, ..Own::default() })).unwrap().bytes, ITEMS);
             let of = |ty: &str| made.iter().find(|i| i.0 == ty).unwrap().1[4].clone();
             assert_eq!((of(KIT), of(LAYOUT)), (hashes(want), hashes(&["p_seat", "vrcar1_chassis", "p_roof"])), "{bare}");
         }
@@ -1290,11 +1393,11 @@ pub(crate) mod tests {
 
     #[test]
     fn a_donor_without_a_body_of_its_own_is_refused() {
-        let of = |d: Donor| why(info(&d.info, "fast", "vrcar1", Some(&an_own())));
+        let of = |d: Donor| why(cut_info(&d.info, "fast", "vrcar1", Some(&an_own())));
         has(of(with_parts(&[], false, "other", &["p_seat", "p_chassis"])), &["no element with the model of fast", "pick another donor"]);
         has(of(with_parts(&[], false, "fast", &["p_seat", "p_roof"])), &["no part with the body of fast", "pick another donor"]);
         let own = Own { record: vec![("_0x12345678".into(), "1".into())], ..Own::default() };
-        has(why(info(&with_body(&[], false).info, "fast", "vrcar1", Some(&own))), &["no field _0x12345678"]);
+        has(why(cut_info(&with_body(&[], false).info, "fast", "vrcar1", Some(&own))), &["no field _0x12345678"]);
     }
 
     /// The game's own cars have their file as a resource: it stays one, and says where its virtual block ends.
@@ -1302,11 +1405,11 @@ pub(crate) mod tests {
     fn a_resource_is_cut_and_stays_a_resource() {
         let of = [a_kit("fast", "k"), a_car("other", 1), a_layout("l", "k"), a_car("fast", 6)];
         let d = made(ITEMS, &of, true);
-        let i = info(&d, "fast", "vrcar1", None).unwrap();
+        let i = cut_info(&d, "fast", "vrcar1", None).unwrap();
         let (was, now) = (write::read_loose(&d).unwrap(), write::read_loose(&i.bytes).unwrap());
         assert_eq!((i.class, now.1.len() as u64 - now.0), (6, was.1.len() as u64 - was.0));
         assert_eq!(i.bytes[4], d[4], "the version");
-        assert_eq!(shown(&i.bytes, ITEMS), shown(&info(&listed(ITEMS, &of), "fast", "vrcar1", None).unwrap().bytes, ITEMS));
+        assert_eq!(shown(&i.bytes, ITEMS), shown(&cut_info(&listed(ITEMS, &of), "fast", "vrcar1", None).unwrap().bytes, ITEMS));
         let p = package(&Donor { info: d, ..donor() }, "vrcar1", "x", None).unwrap();
         let like = |f: &str| String::from_utf8(p.files[&format!("{METADATA}/vrcar1/{f}.zmt.like")].clone()).unwrap();
         assert_eq!((like("vehicleinfo").as_str(), like("vehicleclass").as_str()), ("fast/vehicleinfo.zmt\n", "vehiclecontent.zmt\n"));
@@ -1355,12 +1458,12 @@ pub(crate) mod tests {
         let h = |n: &str| joaat(n).to_le_bytes().to_vec();
         let more = [(num(KEPT[1]), 74, h("fast")), (0x300, 74, h("fast")), (num(KEPT[2]), 74, h("other"))];
         for loose in [false, true] {
-            let i = info(&with_body(&more, loose).info, "fast", "vrcar1", Some(&Own::default())).unwrap();
+            let i = cut_info(&with_body(&more, loose).info, "fast", "vrcar1", Some(&Own::default())).unwrap();
             let f = fields_of(&i.bytes, "vrcar1");
             assert_eq!([&f[KEPT[1]], &f["_0x00000300"], &f[KEPT[2]]], [&hash("fast"), &hash("vrcar1"), &hash("other")], "{loose}");
             assert_eq!([&f[CAR_HANDLING], &f[GAME_NAME]], [&hash("vrcar1"); 2]);
             // a new car named like the shared data leaves it as it is
-            let i = info(&with_body(&more, loose).info, "fast", "other", Some(&Own::default()));
+            let i = cut_info(&with_body(&more, loose).info, "fast", "other", Some(&Own::default()));
             assert_eq!(fields_of(&i.unwrap().bytes, "other")[KEPT[2]], hash("other"));
             // the same for a list of names
             let d = with_parts(&[], loose, "fast", &["p_chassis", "fast"]).info;
@@ -1410,7 +1513,7 @@ pub(crate) mod tests {
         // the file of a car: the wrap on its roof takes the part off both lists, with a body of its own or without
         let hashes = |n: &[&str]| n.iter().map(|n| hash(n)).collect::<Vec<_>>().join(" ");
         for (own, want) in [(None, ["p_chassis", "p_seat"]), (Some(Own::default()), ["vrcar1_chassis", "p_seat"])] {
-            let i = info(&with_wrap(), "fast", "vrcar1", own.as_ref()).unwrap();
+            let i = cut_info(&with_wrap(), "fast", "vrcar1", own.as_ref()).unwrap();
             let all = shown(&i.bytes, ITEMS);
             let of = |ty: &str| all.iter().find(|i| i.0 == ty).unwrap().1[4].clone();
             assert_eq!(of(KIT), hashes(&want));
@@ -1422,7 +1525,7 @@ pub(crate) mod tests {
     /// The chassis part stays in the new car, so a wrap it names itself goes from its list.
     #[test]
     fn a_wrap_on_the_chassis_goes_and_the_body_stays() {
-        let i = info(&wrapped(&[], &["e_seat", "e_roof", "e_body"]), "fast", "vrcar1", Some(&Own::default())).unwrap();
+        let i = cut_info(&wrapped(&[], &["e_seat", "e_roof", "e_body"]), "fast", "vrcar1", Some(&Own::default())).unwrap();
         let all = shown(&i.bytes, ITEMS);
         let of = |ty: &str, f: usize| all.iter().find(|i| i.0 == ty).unwrap().1[f].clone();
         let hashes = |n: &[&str]| n.iter().map(|n| hash(n)).collect::<Vec<_>>().join(" ");
@@ -1431,7 +1534,7 @@ pub(crate) mod tests {
         // one that can't be taken out: here the car's record names it
         let d = wrapped(&[(0x300, 74, words(&[joaat("e_roof")]))], &["e_seat", "e_body"]);
         for own in [None, Some(Own::default())] {
-            has(why(info(&d, "fast", "vrcar1", own.as_ref())), &[CAR, "names a wrap in _0x00000300", "pick another car"]);
+            has(why(cut_info(&d, "fast", "vrcar1", own.as_ref())), &[CAR, "names a wrap in _0x00000300", "pick another car"]);
         }
     }
 
@@ -1457,7 +1560,7 @@ pub(crate) mod tests {
             let own_file = made(ITEMS, &[a_named(0x44, 1), a_class_item(1, "fast"), a_named(PICTURE, 0x33), a_named(0x55, PICTURE)], loose);
             // on the roof, and on the chassis too
             for (chassis, want) in [(&["e_seat", "e_body"][..], vec![hash("e_seat"), hash("vrcar1_body")]), (&["e_seat", "e_roof", "e_body"], vec![hash("e_seat"), wrap.clone(), hash("vrcar1_body")])] {
-                let info = body_file(&more, loose, "fast", &["p_seat", "p_chassis", "p_roof"], WRAP, chassis);
+                let info = body_file(&more, loose, "fast", &[&["p_seat", "p_chassis", "p_roof"]], WRAP, chassis);
                 let d = Donor { info, other: vec![("vehicleinfostr".into(), own_file.clone())], ..donor() };
                 let p = package(&d, "vrcar1", "x", Some(&with_wraps())).unwrap();
                 let file = |f: &str| shown(&p.files[&format!("{METADATA}/vrcar1/{f}.zmt")], ITEMS);
@@ -1483,10 +1586,10 @@ pub(crate) mod tests {
     #[test]
     fn a_wrap_gets_its_new_name_wherever_the_copy_names_it() {
         let named = |field: u32| wrapped(&[(field, 74, words(&[joaat("e_roof")]))], &["e_seat", "e_body"]);
-        let i = info(&named(0x300), "fast", "vrcar1", Some(&with_wraps())).unwrap();
+        let i = cut_info(&named(0x300), "fast", "vrcar1", Some(&with_wraps())).unwrap();
         assert_eq!(fields_of(&i.bytes, "vrcar1")["_0x00000300"], own_hash(joaat("e_roof")));
         assert_eq!(i.pictures, HashSet::from([format!("0x{PICTURE:08X}")]));
-        has(why(info(&named(num(KEPT[1])), "fast", "vrcar1", Some(&with_wraps()))), &[CAR, "names a wrap in", KEPT[1], "pick another car"]);
+        has(why(cut_info(&named(num(KEPT[1])), "fast", "vrcar1", Some(&with_wraps()))), &[CAR, "names a wrap in", KEPT[1], "pick another car"]);
         // the picture 0x11 names 0x22, which names it back
         let d = made(ITEMS, &[a_class_item(1, "fast"), a_named(0x11, 0x22), a_named(0x22, 0x11), a_named(0x33, 0x11)], false);
         let (new, names) = own_items(&d, "fast", "vrcar1", &HashSet::from(["0x00000011".to_string(), "0x00000077".into()])).unwrap();
@@ -1865,7 +1968,7 @@ pub(crate) mod tests {
         game.check_new("vrcar1").unwrap();
         let cars = game.cars().unwrap();
         let (mut good, mut bad) = (0, BTreeMap::<String, Vec<&str>>::new());
-        let (mut wrapped, mut elsewhere) = (0, Vec::new());
+        let (mut wrapped, mut elsewhere, mut plated) = (0, Vec::new(), Vec::new());
         for car in &cars {
             match game.donor(car).and_then(|d| Ok((package(&d, "vrcar1", "x", Some(&Own { wraps: true, ..Own::default() }))?, d))) {
                 Ok((p, d)) => {
@@ -1874,15 +1977,25 @@ pub(crate) mod tests {
                     let (old, new) = (xml(&d.info).unwrap(), file("vehicleinfo").unwrap());
                     let (old, new) = (Document::parse(&old).unwrap(), Document::parse(&new).unwrap());
                     let (old, new) = (items(&old, ITEMS).unwrap(), items(&new, ITEMS).unwrap());
-                    // the kit and the layout have as many parts as the donor's
+                    // the kit and the layout have as many parts as the donor's, but for a number plate the layout got
                     let kit = *new.iter().find(|i| is(i, KIT)).unwrap();
                     let layout = *new.iter().find(|i| is(i, LAYOUT)).unwrap();
                     let count = |i: Node, l: &str| entries(i, l).count();
-                    let same = old.iter().filter(|i| is(i, KIT) && text(**i, KIT_CAR) == model_hex(car)).any(|k| {
-                        let on = old.iter().find(|l| is(l, LAYOUT) && text(**l, LAYOUT_KIT) == text(*k, &tag("name")));
-                        on.is_some_and(|l| count(*k, KIT_PARTS) == count(kit, KIT_PARTS) && count(*l, LAYOUT_PARTS) == count(layout, LAYOUT_PARTS))
-                    });
-                    assert!(same, "{car}: the copy has other parts");
+                    let name = tag("name");
+                    let (k, on) = old.iter().filter(|i| is(i, KIT) && text(**i, KIT_CAR) == model_hex(car)).find_map(|k| {
+                        let on: Vec<_> = old.iter().copied().filter(|l| is(l, LAYOUT) && text(*l, LAYOUT_KIT) == text(*k, &name)).collect();
+                        (!on.is_empty()).then_some((*k, on))
+                    }).unwrap();
+                    assert_eq!(count(k, KIT_PARTS), count(kit, KIT_PARTS), "{car}: the kit of the copy has other parts");
+                    let of = |l: Node| -> Vec<String> { entries(l, LAYOUT_PARTS).map(|i| i.text().unwrap_or("").to_string()).collect() };
+                    let (plate, mut want) = (plate_for(on[0], &on, &d.plates), of(on[0]));
+                    if !plate.is_empty() {
+                        want.retain(|t| t != NO_PLATE);
+                        want.extend(plate.iter().map(|t| t.to_string()));
+                        assert_eq!(of(layout)[want.len() - plate.len()..], plate, "{car}: the plate is not at the end");
+                        plated.push(car.as_str());
+                    }
+                    assert_eq!(want.len(), count(layout, LAYOUT_PARTS), "{car}: the layout of the copy has other parts");
                     // no name of a wrap or of a picture is in both cars
                     let donors = wraps(&old);
                     assert!(!new.iter().flat_map(|i| texts(*i)).any(|t| donors.contains(t)), "{car}: a wrap has the donor's name");
@@ -1904,6 +2017,7 @@ pub(crate) mod tests {
             }
         }
         println!("{good} of {} cars can be copied, {wrapped} of them with wraps", cars.len());
+        println!("{} got a number plate from another layout: {}", plated.len(), plated.join(" "));
         println!("{} have a wrap whose picture isn't in their own file: {}", elsewhere.len(), elsewhere.join(" "));
         for (why, of) in &bad {
             println!("{} cars: {why}\n  {}", of.len(), of.join(" "));

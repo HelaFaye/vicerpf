@@ -97,6 +97,39 @@ fn a_file_another_program_holds_exits_3() {
     assert!(code == 3 && last.starts_with("error: a game file is open in another program, most likely the running game"), "exit {code}: {err}");
 }
 
+/// With `--json` a `mod` command that failed says so on stdout too, in one last object with a short code, and stderr is as without
+/// it. The other commands add nothing to stdout.
+#[test]
+fn a_failed_mod_command_has_a_json_line_with_a_code() {
+    let d = scratch("json-error");
+    let s = |n: &str| d.join(n).to_string_lossy().into_owned();
+    std::fs::create_dir_all(d.join("mods")).unwrap();
+    std::fs::create_dir_all(d.join("empty")).unwrap();
+    std::fs::write(d.join("x.dll"), "MZ").unwrap();
+    let (game, mods, dll, none, empty) = (s("game"), s("mods"), s("x.dll"), s("none"), s("empty"));
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_vicerpf")).args(args).env_remove("VICERPF_NAMES").output().unwrap();
+        (out.status.code().unwrap_or(-1), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    for (args, code) in [
+        (vec!["mod", "loader", "--mods", &mods, "--from", &dll], "not_the_loader"),
+        (vec!["mod", "loader", "--mods", &mods, "--from", &none], "not_found"),
+        (vec!["mod", "zip", &empty], "no_mod"),
+    ] {
+        let (exit, out, err) = run(&args);
+        assert_eq!((exit, out.as_str()), (1, ""), "{args:?}: {err}");
+        let with = [&["--json"], &args[..]].concat();
+        let (exit, out, err2) = run(&with);
+        assert_eq!((exit, &err2), (1, &err), "{args:?}");
+        let line: serde_json::Value = serde_json::from_str(out.trim_end()).unwrap_or_else(|e| panic!("{args:?}: {out}: {e}"));
+        assert_eq!(Some(line["error"].as_str().unwrap()), last_line(&err).strip_prefix("error: "), "{args:?}");
+        assert!(line["code"].as_str().is_some_and(|c| c == code), "{args:?}: {line}");
+    }
+    let (exit, out, err) = run(&["--json", "ls", &format!("{game}/x.rpf")]);
+    assert_eq!((exit, out.as_str()), (1, ""), "{err}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// `mod list --game` names each or_loader mod it can't read: on stderr, or with `--json` as a line of its own that is
 /// not a mod (it has no `name`). The list is still a list, so the exit code is 0.
 #[test]
@@ -300,4 +333,137 @@ fn new_models_on_the_command_line() {
     let (code, err) = run(&["--exe", &exe, "add", "--out", &s(&d.join("no.rpf")), &rpf, "a.txt", &s(&model)]);
     assert!(code == 1 && last_line(&err).contains("given as a resource"), "{code} {err}");
     let _ = std::fs::remove_dir_all(d);
+}
+
+/// A file that is a mod loader for vicerpf: a DLL that names itself.
+fn a_loader(at: &Path) {
+    std::fs::write(at, [b"MZ".to_vec(), "vicerpf_mods".encode_utf16().flat_map(u16::to_le_bytes).collect()].concat()).unwrap();
+}
+
+/// A `mod` command that worked says what it did: in words, or with `--json` as one line with the same words in it.
+#[test]
+fn a_finished_change_is_words_or_one_json_line() {
+    let d = scratch("done");
+    a_loader(&d.join("x.dll"));
+    let mods = d.join("mods");
+    let run = |json: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_vicerpf"));
+        let out = c.args(json).args(["mod", "loader", "--mods"]).arg(&mods).arg("--from").arg(d.join("x.dll")).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{json:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim_end().to_string()
+    };
+    let (line, words) = (run(&["--json"]), run(&[]));
+    let line: serde_json::Value = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{line}: {e}"));
+    assert_eq!((line["done"].as_str(), line["text"].as_str()), (Some("loader"), Some(words.as_str())));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// `--layer darner` is the folder darner loads mods from, also with DARNER_HOME set. `--mods` goes first. Mods that 0.18.0 put in
+/// DARNER_HOME are told of once, and stay there. A `--mods` with a variable left in it makes no folder.
+#[test]
+fn darners_mods_folder_is_not_in_darner_home() {
+    let d = scratch("darner");
+    a_loader(&d.join("x.dll"));
+    let (home, given, usual) = (d.join("home"), d.join("given"), d.join("darner").join("mods"));
+    std::fs::create_dir_all(home.join("mods/vicerpf")).unwrap();
+    std::fs::write(home.join("mods/vicerpf/mods.json"), r#"{ "mods": [{ "name": "old one", "build": "1", "files": ["a.rpf/x"] }] }"#).unwrap();
+    let run = |args: &[&str], mods: Option<&Path>| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_vicerpf"));
+        c.current_dir(&d).args(args).args(["--layer", "darner"]).env("LOCALAPPDATA", &d).env("DARNER_HOME", &home).env_remove("VICERPF_NAMES");
+        let out = c.args(mods.map(|m| [Path::new("--mods"), m]).into_iter().flatten()).output().unwrap();
+        (out.status.code(), [out.stdout, out.stderr].map(|b| String::from_utf8(b).unwrap()).concat())
+    };
+    let file = d.join("x.dll");
+    let put = ["mod", "loader", "--from", file.to_str().unwrap()];
+    for (mods, at) in [(Some(&*given), &given), (None, &usual)] {
+        let (code, said) = run(&put, mods);
+        assert!(code == Some(0) && at.join("vicerpf_mods.dll").is_file(), "{said}");
+        assert_eq!(said.matches("warning: DARNER_HOME is set").count(), usize::from(mods.is_none()), "{said}");
+    }
+    let (code, said) = run(&["mod", "list"], None);
+    assert!(code == Some(0) && said.matches(": old one. darner doesn't load mods from there.").count() == 1, "{said}");
+    let (_, said) = run(&["mod", "check", d.to_str().unwrap(), d.to_str().unwrap()], None);
+    assert_eq!(said.matches(": old one. darner").count(), 1, "{said}");
+    let (code, said) = run(&["mod", "list"], Some(&home.join("mods")));
+    assert!(code == Some(0) && said.contains("old one") && !said.contains("DARNER_HOME is set"), "{said}");
+    assert_eq!(std::fs::read_dir(home.join("mods")).unwrap().count(), 1, "nothing was put there");
+    let (code, said) = run(&put, Some(Path::new("%LOCALAPPDATA%/darner/mods")));
+    assert!(code == Some(2) && said.contains("only Command Prompt fills in %LOCALAPPDATA%"), "{said}");
+    assert!(!d.join("%LOCALAPPDATA%").exists());
+    let (code, said) = run(&put, Some(Path::new("")));
+    assert!(code == Some(2) && said.contains("a value is required"), "{said}");
+    assert!(!d.join("vicerpf_mods.dll").exists(), "nothing was put where vicerpf ran");
+    // for `diff` an empty one is the usual folder: it gets past the arguments, to the game folders that are not there
+    for mods in [&["--mods"][..], &["--mods", ""]] {
+        let (code, said) = run(&[&["diff", "no-old", "no-new"], mods].concat(), None);
+        assert!(code != Some(2) && said.contains("no-old"), "{code:?} {said}");
+    }
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// A program that closes our stdout early does not stop a change half way.
+#[test]
+fn a_closed_stdout_is_no_error_of_a_change() {
+    let d = scratch("closed");
+    a_loader(&d.join("x.dll"));
+    for json in [&["--json"][..], &[]] {
+        let mods = d.join(format!("mods{}", json.len()));
+        let mut c = Command::new(env!("CARGO_BIN_EXE_vicerpf"));
+        c.args(json).args(["mod", "loader", "--mods"]).arg(&mods).arg("--from").arg(d.join("x.dll"));
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = c.stdout(writer).stderr(std::process::Stdio::piped()).spawn().unwrap().wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.code() == Some(0) && !err.contains("panicked"), "{json:?}: {:?} {err}", out.status);
+        assert!(mods.join("vicerpf_mods.dll").is_file());
+    }
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// A path that is not UTF-8 is said as well as it can be: the file is written by then.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_path_that_is_not_utf_8_is_no_error_of_a_change() {
+    use std::os::unix::ffi::OsStrExt;
+    let d = scratch("odd-path");
+    a_loader(&d.join("x.dll"));
+    let odd = d.join(std::ffi::OsStr::from_bytes(b"odd-\xFF"));
+    std::fs::create_dir_all(odd.join("data.rpf")).unwrap();
+    std::fs::write(odd.join("data.rpf/a.txt"), "x").unwrap();
+    let (game, dll, zip) = (d.join("game"), d.join("x.dll"), d.join(std::ffi::OsStr::from_bytes(b"odd-\xFF.zip")));
+    std::fs::create_dir_all(&game).unwrap();
+    let cases: [Vec<&std::ffi::OsStr>; 3] = [
+        vec!["loader".as_ref(), "--mods".as_ref(), odd.as_ref(), "--from".as_ref(), dll.as_ref()],
+        vec!["init".as_ref(), odd.as_ref(), "--name".as_ref(), "one".as_ref(), "--build".as_ref(), "1.0.2.1".as_ref()],
+        vec!["zip".as_ref(), odd.as_ref(), "-o".as_ref(), zip.as_ref()],
+    ];
+    for args in cases {
+        for json in [&["--json"][..], &[]] {
+            let out = Command::new(env!("CARGO_BIN_EXE_vicerpf")).args(json).arg("mod").args(&args).output().unwrap();
+            let (said, err) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(out.status.code() == Some(0) && said.contains("odd-\u{FFFD}"), "{args:?}: {:?} {said} {err}", out.status);
+        }
+    }
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// A folder whose name is not Unicode text: `--json` prints it with a stand-in for the odd letter, as the text output does.
+/// (macOS makes no such folder.)
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn a_path_that_is_not_text_does_not_end_the_json_output() {
+    #[cfg(windows)]
+    let odd = <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&[b'a' as u16, 0xD800, b'b' as u16]);
+    #[cfg(unix)]
+    let odd = <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(b"a\xE9b".to_vec());
+    let d = scratch("odd-path-json");
+    let (meta, out) = (d.join("handling.meta"), d.join(odd));
+    std::fs::write(&meta, r#"<a><Item type="CHandlingData"><handlingName>MYCAR</handlingName><fMass value="1200" /></Item></a>"#).unwrap();
+    let r = Command::new(env!("CARGO_BIN_EXE_vicerpf")).args(["--json", "gta5", "handling"]).arg(&meta).args(["--to", "banshee", "--out"]).arg(&out).env_remove("VICERPF_NAMES").output().unwrap();
+    let (said, err) = (String::from_utf8(r.stdout).unwrap(), String::from_utf8_lossy(&r.stderr).into_owned());
+    assert_eq!(r.status.code(), Some(0), "{err}");
+    let v: serde_json::Value = serde_json::from_str(said.trim_end()).unwrap_or_else(|e| panic!("{said}: {e}"));
+    assert!(v["file"].as_str().is_some_and(|f| f.contains("a\u{FFFD}b") && f.ends_with("vehiclehandling.zmt.patch.json")), "{v}");
+    assert!(out.join("data.rpf/data/vehiclehandling.zmt.patch.json").is_file());
+    std::fs::remove_dir_all(&d).unwrap();
 }

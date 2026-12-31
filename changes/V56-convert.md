@@ -1,0 +1,1 @@
+`vicerpf gta5 convert <mod> --game <game folder> -o <new folder>` makes mods for GTA VI from a GTA V mod as you downloaded it: a `.zip`, `.rar`, `.7z`, `.oiv` or `.rpf`, or a folder. It finds the cars, vans, motorbikes, peds, map or handling in it and makes a folder for each. Then it prints the command that puts it in the game.

@@ -275,7 +275,7 @@ vicerpf mod check "D:\Games\GTA6" mymod
 vicerpf mod pack "D:\Games\GTA6" mymod -o "%LOCALAPPDATA%\larp\mods\loose\mymod" --loose
 ```
 
-The check says `3 files: 0 errors, 0 warnings`. Without `--loose`, vicerpf writes the whole `levels.rpf` again, and that is 76 GB.
+The check says `3 files: 0 errors, 0 warnings`. Without `--loose`, `mod pack` writes the whole `levels.rpf` again, and that is 76 GB.
 
 [Which cars you can build on](#which-cars-you-can-build-on) has the archive folder of each donor. In another folder, like `stream`, `mod check` gives errors.
 

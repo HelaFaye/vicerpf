@@ -1,0 +1,1 @@
+- The edges of the doors and the frame around them now have the color of the body on a car made with `vicerpf gta5 body` or `vicerpf gta5 addon`. Before this they were grey. For example `vicerpf gta5 addon mycar --to feroci --game <game folder> -o mymod` needs no option for it. Tried in the game on two four-door cars.

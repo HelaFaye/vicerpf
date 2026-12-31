@@ -44,31 +44,31 @@ fn weapon(id: &str, xml: &str, labels: &HashMap<u32, String>, models: &HashMap<u
 
 /// The weapons of the game folder `game`, sorted by id.
 pub fn weapons(ctx: &Ctx, exe: &Path, game: &Path) -> Result<Vec<Weapon>> {
-    let at = |p: &str| format!("{}/{p}", game.display());
-    let (table, e) = ctx.open(&at("data.rpf/data/lang/american_final.rpf/idb_weapon.zldbmt"))?;
+    let ext = |x: &str| ctx.exe.platform.ext(x);
+    let (table, e) = open_top(ctx, game, "data", &format!("data/lang/american_final.rpf/idb_weapon{}", ext("ldbmt")))?;
     let labels: HashMap<u32, String> = crate::texttable::entries(&table.read(&ctx.exe, &e.context("idb_weapon is not an entry")?)?)?.context("idb_weapon is not a text table")?.into_iter().collect();
-    let (ma, _) = ctx.open(&at("data.rpf/models/weapons.rpf"))?;
+    let (ma, _) = open_top(ctx, game, "data", "models/weapons.rpf")?;
     // the models' names without the level of detail after them (w_pi_duke_01_hi.zft: w_pi_duke_01), which is the
     // name the metadata gives, and each one's entry (the _hi one before the others)
     let mut models: HashMap<u32, String> = HashMap::new();
     let mut entries: HashMap<String, String> = HashMap::new();
     for e in &ma.entries {
         let n = ctx.name(e);
-        let Some(stem) = n.strip_suffix(".zft").or_else(|| n.strip_suffix(".zdr")) else { continue };
+        let Some(stem) = n.strip_suffix(&ext("ft")).or_else(|| n.strip_suffix(&ext("dr"))) else { continue };
         let base = stem.trim_end_matches("_hi").trim_end_matches("_mid").to_string();
         if stem.ends_with("_hi") || !entries.contains_key(&base) {
             entries.insert(base.clone(), n.clone());
         }
         models.insert(joaat(&base), base);
     }
-    let (meta, _) = ctx.open(&at("packs.rpf/packs/base/data/weapons/weapon_metadata.rpf"))?;
+    let (meta, _) = open_top(ctx, game, "packs", "packs/base/data/weapons/weapon_metadata.rpf")?;
     let names = xml_names(exe)?;
     let lookup = |h: u32| names.get(&h).cloned();
     let dict = crate::psin::Dict(&lookup);
     let mut out = Vec::new();
     for e in &meta.entries {
         let name = ctx.name(e);
-        let Some(id) = name.strip_suffix("/weaponinfo.zmt") else { continue };
+        let Some(id) = name.strip_suffix(&ext("mt")).and_then(|n| n.strip_suffix("/weaponinfo")) else { continue };
         let xml = crate::convert::psin_xml(&meta.read(&ctx.exe, e)?, &dict).with_context(|| format!("{name}"))?;
         let mut w = weapon(id, &xml, &labels, &models);
         w.entry = w.model.as_ref().and_then(|m| entries.get(m).cloned());
@@ -90,11 +90,12 @@ fn model_file(dir: &Path, name: &str, entry: &str, convert: impl FnOnce(&Path) -
 pub fn run(ctx: &Ctx, exe: &Path, game: &Path, glb: Option<&Path>) -> Result<()> {
     let ws = weapons(ctx, exe, game)?;
     if let Some(dir) = glb {
+        let arch = open_top(ctx, game, "data", "models/weapons.rpf")?.0.label;
         for w in ws.iter().filter(|w| w.label.is_some()) {
             let Some(entry) = &w.entry else { continue };
             model_file(dir, &w.id, entry, |tmp| {
-                crate::convert::run(ctx, exe, &format!("{}/data.rpf/models/weapons.rpf/{entry}", game.display()), tmp, false, false, false, None)?;
-                Ok(tmp.join("data.rpf").join("models").join("weapons.rpf").join(format!("{}.glb", crate::safe(entry))))
+                crate::convert::run(ctx, exe, &format!("{}/{arch}/{entry}", game.display()), tmp, false, false, false, None)?;
+                Ok(tmp.join(&arch).join(format!("{}.glb", crate::safe(entry))))
             })?;
         }
         let _ = std::fs::remove_dir_all(dir.join(".convert"));
@@ -123,9 +124,10 @@ pub fn run(ctx: &Ctx, exe: &Path, game: &Path, glb: Option<&Path>) -> Result<()>
 /// `data/lang/american_final.rpf` (idb_weapon, idb_vehicle, idb_clothing, idb_shop_menu ...): the kind (the table's
 /// name after idb_), the item's hash and its display name; then the count of each kind.
 pub fn items(ctx: &Ctx, game: &Path) -> Result<()> {
-    let (lang, _) = ctx.open(&format!("{}/data.rpf/data/lang/american_final.rpf", game.display()))?;
+    let (lang, _) = open_top(ctx, game, "data", "data/lang/american_final.rpf")?;
+    let ext = ctx.exe.platform.ext("ldbmt");
     let mut counts: Vec<(String, usize)> = Vec::new();
-    let mut tables: Vec<(String, &vicerpf_core::rpf::Entry)> = lang.entries.iter().filter_map(|e| { let n = ctx.name(e); n.strip_prefix("idb_").and_then(|k| k.strip_suffix(".zldbmt")).map(|k| (k.to_string(), e)) }).collect();
+    let mut tables: Vec<(String, &vicerpf_core::rpf::Entry)> = lang.entries.iter().filter_map(|e| { let n = ctx.name(e); n.strip_prefix("idb_").and_then(|k| k.strip_suffix(&ext)).map(|k| (k.to_string(), e)) }).collect();
     tables.sort_by(|a, b| a.0.cmp(&b.0));
     for (kind, e) in tables {
         let mut list = crate::texttable::entries(&lang.read(&ctx.exe, e)?)?.with_context(|| format!("idb_{kind} is not a text table"))?;
@@ -158,13 +160,13 @@ fn ped_kind(name: &str) -> &'static str {
 /// is one of them dressed with parts its kits list), each with its kind; with `glb`, each one converted into that
 /// folder as `<name>.glb` to make its picture from.
 pub fn peds(ctx: &Ctx, exe: &Path, game: &Path, glb: Option<&Path>) -> Result<()> {
-    let arch = format!("{}/packs.rpf/packs/base/models/metaped_fragments.rpf", game.display());
-    let (a, _) = ctx.open(&arch)?;
-    let mut names: Vec<String> = a.entries.iter().map(|e| ctx.name(e)).filter(|n| n.ends_with(".zft")).collect();
+    let (a, _) = open_top(ctx, game, "packs", "packs/base/models/metaped_fragments.rpf")?;
+    let ext = ctx.exe.platform.ext("ft");
+    let mut names: Vec<String> = a.entries.iter().map(|e| ctx.name(e)).filter(|n| n.ends_with(&ext)).collect();
     names.sort();
     let mut counts = std::collections::BTreeMap::<&str, usize>::new();
     for n in &names {
-        let (stem, kind) = (n.trim_end_matches(".zft"), ped_kind(n));
+        let (stem, kind) = (n.trim_end_matches(&ext), ped_kind(n));
         *counts.entry(kind).or_default() += 1;
         if ctx.json {
             println!("{}", serde_json::json!({ "name": stem, "kind": kind }));
@@ -173,8 +175,8 @@ pub fn peds(ctx: &Ctx, exe: &Path, game: &Path, glb: Option<&Path>) -> Result<()
         }
         if let Some(dir) = glb {
             model_file(dir, stem, n, |tmp| {
-                crate::convert::run(ctx, exe, &format!("{arch}/{n}"), tmp, false, false, false, None)?;
-                Ok(tmp.join("packs.rpf").join("packs").join("base").join("models").join("metaped_fragments.rpf").join(format!("{}.glb", crate::safe(n))))
+                crate::convert::run(ctx, exe, &format!("{}/{}/{n}", game.display(), a.label), tmp, false, false, false, None)?;
+                Ok(tmp.join(&a.label).join(format!("{}.glb", crate::safe(n))))
             })?;
         }
     }
@@ -1785,5 +1787,44 @@ mod tests {
         let w = weapon("weapon_pistol_service", xml, &labels, &models);
         assert_eq!((w.label.as_deref(), w.model.as_deref()), (Some("Duke 1922"), Some("w_pi_duke_01")));
         assert!(weapon("weapon_drowning", "<Item/>", &labels, &models).label.is_none());
+    }
+
+    /// The lists read a PS5 folder: data_concat.rpf and packs_concat.rpf, and the PS5's extensions.
+    #[test]
+    fn a_ps5_folder_gives_its_lists() {
+        use vicerpf_core::{exe::Exe, platform::PS5, rpf::{COL_LOC, COL_NAME}};
+        let [rpf, pmt, pft, pldbmt] = [0, 1, 2, 3].map(Some);
+        let dir = vicerpf_core::temp::folder("ps5-lists").unwrap();
+        let mut exe = Exe::with_exts(&["rpf", "pmt", "pft", "pldbmt"]);
+        exe.platform = &PS5;
+        let mut ctx = Ctx { exe, ..crate::modpack::tests::ctx() };
+        for n in ["idb_weapon", "w_pi_made_01_hi", "weapon_made/weaponinfo", "crb_made_m_00"] {
+            ctx.names.add(n);
+        }
+        let archive = |name: &str, entries| {
+            let p = dir.join(name);
+            crate::modpack::tests::archive(&crate::modpack::tests::ctx(), &p, &[(COL_LOC, 24), (COL_NAME, 8)], entries);
+            let mut b = std::fs::read(&p).unwrap();
+            b[0x19] = PS5.letter;
+            std::fs::write(p, &b).unwrap();
+            b
+        };
+        // the label of the made-up text table, and the model
+        let info = [0x7C40_7083, joaat("w_pi_made_01")].iter().flat_map(|h| h.to_le_bytes()).collect();
+        let info = crate::pso::tests::psin(&[(0xC1, info)], &[(0xC1, 8, &[(0xBA46_6B50, 0, 74, 0, 0), (0x873E_F899, 4, 74, 0, 0)])], 1);
+        let lang = archive("lang", vec![("idb_weapon", pldbmt, crate::texttable::tests::table())]);
+        let models = archive("models", vec![("w_pi_made_01_hi", pft, vec![0; 16])]);
+        let metadata = archive("metadata", vec![("weapon_made/weaponinfo", pmt, info)]);
+        let peds = archive("peds", vec![("crb_made_m_00", pft, vec![0; 16])]);
+        archive("data_concat.rpf", vec![("data/lang/american_final", rpf, lang), ("models/weapons", rpf, models)]);
+        archive("packs_concat.rpf", vec![("packs/base/data/weapons/weapon_metadata", rpf, metadata), ("packs/base/models/metaped_fragments", rpf, peds)]);
+        let exe = dir.join(PS5.exe);
+        std::fs::write(&exe, b"").unwrap();
+
+        let ws = weapons(&ctx, &exe, &dir).unwrap();
+        let read: Vec<_> = ws.iter().map(|w| [Some(w.id.as_str()), w.label.as_deref(), w.model.as_deref(), w.entry.as_deref()]).collect();
+        assert_eq!(read, [["weapon_made", "Cash", "w_pi_made_01", "w_pi_made_01_hi.pft"].map(Some)]);
+        items(&ctx, &dir).unwrap();
+        super::peds(&ctx, &exe, &dir, None).unwrap();
     }
 }

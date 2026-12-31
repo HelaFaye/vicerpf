@@ -33,7 +33,8 @@ The examples use larp and a game in `D:\Games\GTA6`. Put your own folders there.
 | File | What it is |
 |---|---|
 | `.ymap` | The map. It says what stands where. You need at least one. |
-| `.ydr` | A model, such as a wall or a door. You need at least one. |
+| `.ydr` | A model, such as a wall or a door. You need at least one, or a `.yft`. |
+| `.yft` | A model that can break, such as a barrier. It stands still in GTA VI. |
 | `.ytyp` | The list that describes the models and the rooms. |
 | `.ytd` | The pictures on the models, called textures. |
 | `.ybn` | The collision. That is what you stand on and bump into. |
@@ -42,7 +43,7 @@ These don't work this way:
 
 - A mod with only an `.xml` file. vicerpf doesn't read those.
 - A mod with only `.ydr` and `.ytyp` files. That is a prop, and nothing says where it stands. [Props from GTA V](gta5-props.md) has another way.
-- Models in `.ydd` or `.yft` files. The rest of the map still converts.
+- Models in `.ydd` files. The rest of the map still converts, and the command names the ones it left out.
 
 Look at the mod's license first. Many authors don't allow you to share a converted copy.
 
@@ -50,9 +51,9 @@ Look at the mod's license first. Many authors don't allow you to share a convert
 
 1. In File Explorer, make a new folder called `my-map` next to `vicerpf.exe`.
 2. Double-click the mod you downloaded. Windows opens a `.zip`, and an up-to-date Windows 11 also opens a `.rar` or `.7z`. If yours doesn't, use [7-Zip](https://www.7-zip.org).
-3. Copy the files of those five kinds to `my-map`. Folders inside it are fine.
+3. Copy the files of those six kinds to `my-map`. Folders inside it are fine.
 
-If you only find an `.rpf`, the files are inside it. An `.rpf` is an archive, one file with many files in it. Open it with OpenIV, a program for GTA V mods. Take out every `.ymap`, `.ytyp`, `.ydr`, `.ytd` and `.ybn` and put them in `my-map`. Keep them as they are. A copy saved as `.xml` is not read.
+If you only find an `.rpf`, the files are inside it. An `.rpf` is an archive, one file with many files in it. Open it with OpenIV, a program for GTA V mods. Take out every `.ymap`, `.ytyp`, `.ydr`, `.yft`, `.ytd` and `.ybn` and put them in `my-map`. Keep them as they are. A copy saved as `.xml` is not read.
 
 Now go to the black window and check:
 
@@ -70,7 +71,7 @@ garage.ytd  resource version 13, virtual 8192 bytes, physical 4194304 bytes
 garage.ytyp  resource version 2, virtual 32768 bytes, physical 0 bytes
 ```
 
-Each `.ydr` has to say `resource version 165`. That is GTA V Legacy.
+Each `.ydr` has to say `resource version 165`, and each `.yft` 162. That is GTA V Legacy.
 
 ## 2. Pick a spot
 

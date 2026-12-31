@@ -75,7 +75,7 @@ pub fn build_index(ctx: &Ctx, dir: &Path) -> Result<PathBuf> {
     }
     crate::put_new(&path, text.as_bytes(), true)?;
     if ctx.json {
-        println!("{}", serde_json::json!({ "entries": rows.len(), "index": path }));
+        println!("{}", serde_json::json!({ "entries": rows.len(), "index": crate::shown(&path) }));
     } else {
         println!("{} entries indexed in {}", rows.len(), path.display());
     }

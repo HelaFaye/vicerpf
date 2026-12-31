@@ -4,8 +4,9 @@
 
 use crate::carbody::{cross, dot, long, sub, unit};
 use crate::pedwrite::Mesh;
+use rayon::prelude::*;
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap};
 
 /// The most triangles around a place, so no place becomes the middle of a fan.
 const AROUND: usize = 32;
@@ -40,8 +41,8 @@ impl Planes {
     }
 }
 
-/// The vertices of a place with the ones they become in another, and the places the two have between them.
-type Moved = (Vec<(u32, u32)>, BTreeSet<u32>);
+/// The vertices of a place with the ones they become in another, and the places the two have between them, sorted.
+type Moved = (Vec<(u32, u32)>, Vec<u32>);
 
 /// The mesh while it is worked on. A place is a position, and all vertices there belong to it.
 struct Work<'a> {
@@ -128,28 +129,29 @@ impl<'a> Work<'a> {
         })
     }
 
-    fn neighbours(&self, a: u32) -> BTreeSet<u32> {
-        self.at_place(a).flat_map(|(_, c, i)| [c[(i + 1) % 3], c[(i + 2) % 3]]).map(|v| self.place[v as usize]).collect()
+    /// The places next to one, each once and sorted.
+    fn neighbours(&self, a: u32) -> Vec<u32> {
+        once(self.at_place(a).flat_map(|(_, c, i)| [c[(i + 1) % 3], c[(i + 2) % 3]]).map(|v| self.place[v as usize]).collect())
     }
 
     /// The vertex at `b` that takes the place of each vertex at `a`, when each has one that is on the same piece of the
     /// surface and of the picture, and the places the two have between them.
     fn onto(&self, a: u32, b: u32) -> Option<Moved> {
-        let (mut to, mut between): (Vec<(u32, u32)>, _) = (Vec::new(), BTreeSet::new());
+        let (mut to, mut between): (Vec<(u32, u32)>, _) = (Vec::new(), Vec::new());
         for (_, c, i) in self.at_place(a) {
             let Some(j) = c.iter().position(|v| self.place[*v as usize] == b) else { continue };
-            between.insert(self.place[c[3 - i - j] as usize]);
+            between.push(self.place[c[3 - i - j] as usize]);
             match to.iter().find(|t| t.0 == c[i]) {
                 Some(t) if t.1 != c[j] => return None,
                 Some(_) => {}
                 None => to.push((c[i], c[j])),
             }
         }
-        self.at_place(a).all(|(_, c, i)| to.iter().any(|t| t.0 == c[i])).then_some((to, between))
+        self.at_place(a).all(|(_, c, i)| to.iter().any(|t| t.0 == c[i])).then(|| (to, once(between)))
     }
 
-    /// What moving place `a` onto `b` costs, if it can be done for less than `most`.
-    fn cost(&self, a: u32, b: u32, most: f64) -> Option<f64> {
+    /// What moving place `a`, which has the places `next` next to it, onto `b` costs, if it can be done for less than `most`.
+    fn cost(&self, a: u32, next: &[u32], b: u32, most: f64) -> Option<f64> {
         let (from, p) = (self.at[a as usize], self.at[b as usize]);
         let (step, area) = (sub(p, from), self.areas[a as usize]);
         let square = dot(step, step);
@@ -191,16 +193,20 @@ impl<'a> Work<'a> {
             }
         }
         // a piece keeps a triangle, and the two places have only the neighbours of their edge in common
-        let near = self.neighbours(b);
         let fits = left > 0 && left + self.around[b as usize].len() <= AROUND;
-        (cost < most && fits && self.neighbours(a).intersection(&near).eq(between.iter())).then_some(cost)
+        if cost.is_nan() || cost >= most || !fits {
+            return None;
+        }
+        let near = self.neighbours(b);
+        next.iter().filter(|p| near.binary_search(p).is_ok()).eq(&between).then_some(cost)
     }
 
     /// The best step from place `a`; of two as good, onto the lower number.
     fn best(&self, a: u32) -> Option<(f64, u32)> {
         let mut best: Option<(f64, u32)> = None;
-        for b in self.neighbours(a) {
-            if let Some(cost) = self.cost(a, b, best.map_or(f64::INFINITY, |b| b.0)) {
+        let next = self.neighbours(a);
+        for &b in &next {
+            if let Some(cost) = self.cost(a, &next, b, best.map_or(f64::INFINITY, |b| b.0)) {
                 best = Some((cost, b));
             }
         }
@@ -208,8 +214,8 @@ impl<'a> Work<'a> {
     }
 
     /// Moves `a` onto `b` and gives the places whose triangles changed.
-    fn step(&mut self, a: u32, b: u32) -> BTreeSet<u32> {
-        let Some((to, mut changed)) = self.onto(a, b) else { return BTreeSet::new() };
+    fn step(&mut self, a: u32, b: u32) -> Vec<u32> {
+        let Some((to, mut changed)) = self.onto(a, b) else { return Vec::new() };
         for t in std::mem::take(&mut self.around[a as usize]) {
             let Some(c) = self.triangles[t as usize] else { continue };
             for v in c {
@@ -236,8 +242,8 @@ impl<'a> Work<'a> {
         self.planes[b as usize].join(planes);
         self.areas[b as usize] += area;
         changed.extend(self.neighbours(b));
-        changed.insert(b);
-        changed
+        changed.push(b);
+        once(changed)
     }
 
     /// What is left, with only the vertices it uses, in their old order.
@@ -254,6 +260,13 @@ impl<'a> Work<'a> {
     }
 }
 
+/// The list sorted, with each number once.
+fn once(mut list: Vec<u32>) -> Vec<u32> {
+    list.sort_unstable();
+    list.dedup();
+    list
+}
+
 /// How much of the weight of two vertices is on other bones, from 0 to 1.
 fn unlike(a: &[(u32, f64)], b: &[(u32, f64)]) -> f64 {
     let sum = |l: &[(u32, f64)]| l.iter().map(|w| w.1).sum::<f64>().max(1e-12);
@@ -263,10 +276,13 @@ fn unlike(a: &[(u32, f64)], b: &[(u32, f64)]) -> f64 {
     (1.0 - shared).clamp(0.0, 1.0)
 }
 
+/// A number as something to compare. 0 and -0 are one.
+fn bits(c: f64) -> u64 {
+    (c + 0.0).to_bits()
+}
+
 /// For each vertex the first one that is the same in all it has, then the place of each vertex, and where the places are.
 fn same(mesh: &Mesh) -> (Vec<u32>, Vec<u32>, Vec<[f64; 3]>) {
-    // 0 and -0 are one place
-    let bits = |c: f64| (c + 0.0).to_bits();
     let (mut vertices, mut places) = (HashMap::new(), HashMap::new());
     let (mut first, mut place, mut at) = (Vec::new(), Vec::new(), Vec::new());
     for (i, (v, bones)) in mesh.shape.vertices.iter().zip(&mesh.bones).enumerate() {
@@ -284,6 +300,41 @@ fn same(mesh: &Mesh) -> (Vec<u32>, Vec<u32>, Vec<[f64; 3]>) {
     (first, place, at)
 }
 
+/// How many pieces the mesh is in that have no position in common. `thin` leaves at least a triangle of each, with its corners
+/// at three positions.
+pub fn pieces(mesh: &Mesh) -> usize {
+    let mut ids = HashMap::new();
+    let place: Vec<u32> = mesh.shape.vertices.iter().map(|v| {
+        let next = ids.len() as u32;
+        *ids.entry(v.position.map(bits)).or_insert(next)
+    }).collect();
+    let mut to: Vec<u32> = (0..ids.len() as u32).collect();
+    let end = |to: &mut [u32], mut p: u32| {
+        while to[p as usize] != p {
+            to[p as usize] = to[to[p as usize] as usize];
+            p = to[p as usize];
+        }
+        p
+    };
+    let mut count = 0;
+    let mut drawn = vec![false; ids.len()];
+    for t in &mesh.shape.triangles {
+        let c = t.map(|v| place[v as usize]);
+        if c[0] == c[1] || c[1] == c[2] || c[2] == c[0] {
+            continue;
+        }
+        for p in c {
+            count += !std::mem::replace(&mut drawn[p as usize], true) as usize;
+        }
+        for (a, b) in [(c[0], c[1]), (c[1], c[2])] {
+            let (a, b) = (end(&mut to, a), end(&mut to, b));
+            count -= (a != b) as usize;
+            to[a as usize] = b;
+        }
+    }
+    count
+}
+
 /// The mesh with at most so many triangles and vertices, or as few as it comes to. The same mesh always gives the same.
 pub fn thin(mesh: &Mesh, triangles: usize, vertices: usize) -> Mesh {
     let mut w = Work::new(mesh);
@@ -291,7 +342,8 @@ pub fn thin(mesh: &Mesh, triangles: usize, vertices: usize) -> Mesh {
         // the steps, the cheapest first. A place whose triangles changed gets a new number, and its old steps are no good
         let mut turn = vec![0u32; w.at.len()];
         let step = |w: &Work, a: u32, turn: u32| w.best(a).map(|(cost, _)| Reverse((cost.to_bits(), a, turn)));
-        let mut steps: BinaryHeap<_> = (0..w.at.len() as u32).filter_map(|a| step(&w, a, 0)).collect();
+        // no two are the same, so the order they are put in says nothing
+        let mut steps = BinaryHeap::from((0..w.at.len() as u32).into_par_iter().filter_map(|a| step(&w, a, 0)).collect::<Vec<_>>());
         while w.count > triangles || w.vertices > vertices {
             let Some(Reverse((cost, a, of))) = steps.pop() else { break };
             if turn[a as usize] != of {
@@ -327,7 +379,7 @@ pub(crate) mod tests {
             for (i, j) in (0..=n).flat_map(|j| (0..=n / 2).map(move |i| (i + half * (n / 2), j))) {
                 let (x, y) = (i as f64 / n as f64, j as f64 / n as f64);
                 let uv = [x * 0.4 + 0.2 * half as f64, y];
-                mesh.shape.vertices.push(carwrite::Vertex { position: [x, y, wave(x, y)], normal: [0.0, 0.0, 1.0], tangent: [1.0, 0.0, 0.0, 1.0], uv: [Some(uv), None, None, None], colours: [None; 2], bone: None });
+                mesh.shape.vertices.push(carwrite::Vertex { position: [x, y, wave(x, y)], normal: [0.0, 0.0, 1.0], tangent: [1.0, 0.0, 0.0, 1.0], uv: [Some(uv), None, None, None], colours: [None; 2], like: None, bone: None });
                 mesh.bones.push(vec![(100, 1.0 - y), (200, y)]);
             }
             let row = (n / 2 + 1) as u32;
@@ -372,6 +424,37 @@ pub(crate) mod tests {
         let again = thin(&mesh, 3_000, usize::MAX);
         assert_eq!(again.shape.triangles, thinned.shape.triangles);
         assert!(thin(&mesh, usize::MAX, 2_000).bones.len() <= 2_000);
+    }
+
+    /// However light it gets, a mesh keeps a triangle of each piece.
+    #[test]
+    fn a_mesh_never_gets_smaller_than_its_pieces() {
+        let whole = sheet(6);
+        // the two halves have the positions of the seam in common, so they are one piece
+        assert_eq!((pieces(&whole), pieces(&Mesh::default())), (1, 0));
+        let mut many = Mesh::default();
+        for i in 0..7 {
+            let first = many.bones.len() as u32;
+            many.shape.vertices.extend(whole.shape.vertices.iter().cloned().map(|mut v| {
+                v.position[0] += 2.0 * i as f64;
+                v
+            }));
+            many.bones.extend(whole.bones.iter().cloned());
+            many.shape.triangles.extend(whole.shape.triangles.iter().map(|t| t.map(|v| v + first)));
+        }
+        assert_eq!(pieces(&many), 7);
+        let least = thin(&many, 0, 0);
+        assert_eq!(pieces(&least), 7);
+        assert!(least.bones.len() >= 3 * 7);
+        // one that draws nothing is no piece, and doesn't join two
+        many.shape.triangles.push([0, 0, whole.bones.len() as u32]);
+        many.shape.vertices.push(carwrite::Vertex { position: [99.0; 3], ..whole.shape.vertices[0].clone() });
+        many.bones.push(whole.bones[0].clone());
+        let last = many.bones.len() as u32 - 1;
+        many.shape.triangles.push([last; 3]);
+        assert_eq!(pieces(&many), 7);
+        many.shape.triangles.push([0, 1, whole.bones.len() as u32]);
+        assert_eq!(pieces(&many), 6);
     }
 
     #[test]

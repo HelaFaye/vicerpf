@@ -1,0 +1,1 @@
+- App: a texture you just replaced could show its old picture again, when that one was still being read. It always shows the new one now.

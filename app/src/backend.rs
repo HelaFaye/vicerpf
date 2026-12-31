@@ -407,13 +407,13 @@ pub(crate) mod tests {
     fn a_server_that_stops_later_is_told() {
         let dir = std::env::temp_dir().join(format!("vicerpf-app-stops-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        // a server that ends once the file `go` is there; it says what is in `go`
+        // a server that is ready once the file `read` is there, and ends once `go` is; it says what is in `go`
         let (name, text) = if cfg!(windows) {
-            ("server.bat", "@echo off\r\necho reading the archives 1>&2\r\necho vicerpf gui at http://127.0.0.1:1/ (x)\r\necho token 00\r\nfor /l %%i in (1,1,60) do if not exist \"%~2\\go\" ping -n 2 127.0.0.1 >nul\r\ntype \"%~2\\go\" 1>&2\r\n")
+            ("server.bat", "@echo off\r\necho reading the archives 1>&2\r\nfor /l %%i in (1,1,60) do if not exist \"%~2\\read\" ping -n 2 127.0.0.1 >nul\r\necho vicerpf gui at http://127.0.0.1:1/ (x)\r\necho token 00\r\nfor /l %%i in (1,1,60) do if not exist \"%~2\\go\" ping -n 2 127.0.0.1 >nul\r\ntype \"%~2\\go\" 1>&2\r\n")
         } else {
-            ("server.sh", "#!/bin/sh\necho reading the archives >&2\necho 'vicerpf gui at http://127.0.0.1:1/ (x)'\necho token 00\ni=0\nwhile [ ! -e \"$2/go\" ] && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done\ncat \"$2/go\" >&2\n")
+            ("server.sh", "#!/bin/sh\nuntil_there() { i=0; while [ ! -e \"$1\" ] && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done; }\necho reading the archives >&2\nuntil_there \"$2/read\"\necho 'vicerpf gui at http://127.0.0.1:1/ (x)'\necho token 00\nuntil_there \"$2/go\"\ncat \"$2/go\" >&2\n")
         };
-        let (server, go) = (dir.join(name), dir.join("go"));
+        let (server, read, go) = (dir.join(name), dir.join("read"), dir.join("go"));
         script(&server, text);
         let until = |what: &str, ok: &mut dyn FnMut() -> bool| {
             let start = Instant::now();
@@ -422,6 +422,13 @@ pub(crate) mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
         };
+        // its two outputs come in no order, so it is ready only after the app has read the first line
+        let started = |b: &Backend| {
+            until("the first line did not come", &mut || matches!(b.state(), State::Starting(l) if l.trim() == "reading the archives") || ready(b));
+            std::fs::write(&read, "").unwrap();
+            until("the server did not start", &mut || ready(b));
+            std::fs::remove_file(&read).unwrap();
+        };
         // (what it says, its lines in the window, one that is too old for it)
         for (says, shows, not) in [("", vec!["vicerpf stopped."], "one"), ("one\ntwo\n\n3\n4\n5\nthe last\n", vec!["vicerpf stopped", "two", "the last"], "one")] {
             let _ = std::fs::remove_file(&go);
@@ -429,7 +436,7 @@ pub(crate) mod tests {
             app.saved = true;
             (app.langs, app.tab) = (vec![("en".into(), "English".into(), false)], crate::Tab::Tools);
             app.backend = Some(Backend::start_with(&server, &dir, Duration::from_secs(60)));
-            until("the server did not start", &mut || ready(app.backend.as_ref().unwrap()));
+            started(app.backend.as_ref().unwrap());
             std::fs::write(dir.join("new"), says).unwrap();
             std::fs::rename(dir.join("new"), &go).unwrap();
             let mut shown = String::new();
@@ -448,7 +455,7 @@ pub(crate) mod tests {
         // the window closes it
         let _ = std::fs::remove_file(&go);
         let mut b = Backend::start_with(&server, &dir, Duration::from_secs(60));
-        until("the server did not start", &mut || ready(&b));
+        started(&b);
         assert!(!b.close());
         std::fs::write(&go, "x").unwrap();
         until("it did not end", &mut || b.close());

@@ -101,7 +101,7 @@
     },
     {
      "name": "--clip <ENTRY>",
-     "text": "An animation clip (a .zcd or .zad entry, by its full path) to add to each model written, as a glTF animation: the bone rotations and translations of the bones the model has (a ped's walk on its skeleton)",
+     "text": "An animation clip (a .zcd or .zad entry, by its full path) to add to each model written, as a glTF animation: the bone rotations and translations of the bones the model has (a ped's walk on its skeleton). A .zcd with several clips gives all of its animations; <file>.zcd/<clip> gives what that one clip shows (since 0.19.0)",
      "since": "0.5.0"
     },
     {
@@ -861,7 +861,7 @@
   },
   "gta5 model": {
    "since": "0.10.0",
-   "about": "A GTA V model (.ydr) as a .glb, with the diffuse textures and normal maps that are inside it. Static models only: a prop or a piece of a building, not a ped or a car. What is not converted is listed",
+   "about": "A GTA V model (.ydr) as a .glb, with the diffuse textures and normal maps that are inside it. For a prop or a piece of a building, not a ped or a car: one with bones stands still. What is not converted is listed",
    "usage": "vicerpf gta5 model [OPTIONS] --out <OUT> <YDR>",
    "arguments": [
     {
@@ -1087,6 +1087,74 @@
     }
    ]
   },
+  "gta5 convert": {
+   "since": "0.19.0",
+   "about": "A GTA V mod as you downloaded it, made into mods for GTA VI: vicerpf finds the cars, peds, map or handling in it and makes a folder for each. Cars and peds come in under names of their own, and handling changes the cars the game has",
+   "usage": "vicerpf gta5 convert [OPTIONS] --game <GAME> --out <OUT> <MOD>",
+   "arguments": [
+    {
+     "name": "<MOD>",
+     "text": "The mod: a .zip, .rar, .7z, .oiv or .rpf, or a folder. A car's files have to be in one folder"
+    }
+   ],
+   "options": [
+    {
+     "name": "--pick <PICK>",
+     "text": "Which one of the mod, by the name the command lists; can be given more than once (default: all of them)",
+     "since": "0.19.0"
+    },
+    {
+     "name": "--to <TO>",
+     "text": "What of the game to build it on: a car, or a ped (default: the best fit)",
+     "since": "0.19.0"
+    },
+    {
+     "name": "--name <NAME>",
+     "text": "Its name in the game: a to z, 0 to 9 and _, up to 15 for a car and 24 for the rest (default: its name in the mod)",
+     "since": "0.19.0"
+    },
+    {
+     "name": "--shown <SHOWN>",
+     "text": "The name players see, for a car",
+     "since": "0.19.0"
+    },
+    {
+     "name": "--colour <COLOUR>",
+     "text": "A car's body colour, as RRGGBB (default: the game car's)",
+     "since": "0.19.0"
+    },
+    {
+     "name": "--at <AT>",
+     "text": "Where a map goes: x,y,z (default: an open lawn)",
+     "since": "0.19.0"
+    },
+    {
+     "name": "--turn <TURN>",
+     "text": "Degrees to turn a map, anticlockwise seen from above",
+     "since": "0.19.0"
+    },
+    {
+     "name": "--no-lamps",
+     "text": "Hang no lamps in a map",
+     "since": "0.19.0"
+    },
+    {
+     "name": "--game <GAME>",
+     "text": "The game folder",
+     "since": "0.19.0"
+    },
+    {
+     "name": "-o, --out <OUT>",
+     "text": "The folder to write them in: a new one, or an empty one",
+     "since": "0.19.0"
+    },
+    {
+     "name": "--mods <MODS>",
+     "text": "Your mods folder: the new names keep clear of what is in it (default: the --layer's, as for `mod install`)",
+     "since": "0.19.0"
+    }
+   ]
+  },
   "gta5 addon-map": {
    "since": "0.11.0",
    "about": "A GTA V map mod as one more place in GTA VI: its models under names of their own, its collision and its maps, in one pack at a spot you choose. No model of the game changes",
@@ -1094,7 +1162,7 @@
    "arguments": [
     {
      "name": "<FOLDER>",
-     "text": "The folder with the mod's .ymap, .ytyp, .ydr, .ytd and .ybn files, taken out of its .rpf"
+     "text": "The folder with the mod's .ymap, .ytyp, .ydr, .yft, .ytd and .ybn files, taken out of its .rpf"
     }
    ],
    "options": [
@@ -1157,12 +1225,12 @@
   },
   "gta5 collision": {
    "since": "0.11.0",
-   "about": "GTA V collision (a .ybn, or what is inside a .ydr) as GTA VI's (.zbn): triangles, boxes, spheres, capsules and cylinders, with their materials",
+   "about": "GTA V collision (a .ybn, or what is inside a .ydr or .yft) as GTA VI's (.zbn): triangles, boxes, spheres, capsules and cylinders, with their materials",
    "usage": "vicerpf gta5 collision [OPTIONS] --out <OUT> <FILE>",
    "arguments": [
     {
      "name": "<FILE>",
-     "text": "The .ybn, or a .ydr with collision inside"
+     "text": "The .ybn, or a .ydr or .yft with collision inside"
     }
    ],
    "options": [
@@ -1559,7 +1627,7 @@
     {
      "name": "--ask-launcher",
      "text": "With --serve: the program that starts it asks for the launcher, so nothing goes into a mods folder before one is picked",
-     "since": "next"
+     "since": "0.18.0"
     }
    ]
   },

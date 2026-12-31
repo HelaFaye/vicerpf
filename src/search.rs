@@ -474,7 +474,7 @@ mod tests {
             fn handles(&self, name: &str, _: &[u8]) -> bool { name.ends_with(".bin") }
             fn convert(&self, _: &str, _: &[u8]) -> anyhow::Result<Vec<u8>> { Ok(self.0.to_vec()) }
         }
-        let ctx = |out: &'static [u8]| crate::Ctx { exe: vicerpf_core::exe::Exe::empty(), names: Default::default(), failed: Default::default(), json: false, plugins: vec![Box::new(Fake(out))], overwrite: Default::default() };
+        let ctx = |out: &'static [u8]| crate::Ctx { exe: vicerpf_core::exe::Exe::empty(), names: Default::default(), failed: Default::default(), json: false, plugins: vec![Box::new(Fake(out))], overwrite: Default::default(), models: Default::default() };
         assert_eq!(plugin_text(&ctx(b"picador wheels"), "a.bin", b"\0").as_deref(), Some("picador wheels"));
         assert_eq!(plugin_text(&ctx(b"\x89PNG\0"), "a.bin", b"\0"), None);
         assert_eq!(plugin_text(&ctx(b"text"), "a.dat", b"\0"), None);

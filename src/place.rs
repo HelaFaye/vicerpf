@@ -812,7 +812,7 @@ pub fn print(ctx: &Ctx, ask: &Ask) -> Result<()> {
     let rooms: Vec<_> = n.interiors.iter().map(|i| serde_json::json!({ "name": i.name, "name_known": i.known, "placed": i.placed, "rooms": i.rooms, "portals": i.portals, "exits": i.exits, "entity_sets": i.sets, "entities": i.entities, "rooms_without_box": i.rooms_without_box, "in_no_room": i.loose, "dropped": i.dropped.iter().copied().collect::<BTreeMap<_, _>>() })).collect();
     let from = (n.placed + n.instances > 0).then_some(p.spot.from).or(ask.from);
     if ctx.json {
-        println!("{}", serde_json::json!({ "files": paths.iter().zip(&sizes).map(|(p, n)| serde_json::json!({ "file": p, "bytes": n })).collect::<Vec<_>>(),
+        println!("{}", serde_json::json!({ "files": paths.iter().zip(&sizes).map(|(p, n)| serde_json::json!({ "file": crate::shown(p), "bytes": n })).collect::<Vec<_>>(),
             "from": from, "at": p.spot.at, "turn": p.spot.turn, "archetypes": n.kinds, "entities": n.placed, "interiors": rooms, "interiors_placed": n.instances,
             "left_out": { "archetypes": n.kinds_out, "entities": n.out, "extensions": n.extras, "flags": { "archetypes": n.flags[0], "entities": n.flags[1] }, "interior_scales": n.scaled }, "no_box": n.no_box, "from_ydd": n.shared, "textures_not_known": n.textures }));
         return Ok(());

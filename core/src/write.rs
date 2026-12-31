@@ -22,6 +22,7 @@ use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 /// Sets the size words of a resource location (`COL_LOC_RSC`, its first 8 bytes) for new contents of
 /// `size` bytes, and returns the virtual block's size. u32[0] & 0x7FFFFFF0 = virtual block bytes,
@@ -245,10 +246,30 @@ fn tight_zlib(piece: &[u8], iterations: u64) -> Result<Vec<u8>> {
 
 /// Zopfli's zlib of `piece` in parts, side by side. The bytes are the same on any number of cores.
 fn tight_parts(piece: &[u8], o: zopfli::Options) -> Result<Vec<u8>> {
+    tight_parts_on(part_threads(), piece, o)
+}
+
+/// `tight_parts` on `threads`, or on as many as `side_by_side` has.
+fn tight_parts_on(threads: Option<&rayon::ThreadPool>, piece: &[u8], o: zopfli::Options) -> Result<Vec<u8>> {
     let parts: Vec<&[u8]> = piece.chunks(TIGHT_PART).collect();
-    let packed = side_by_side(&parts, |k, part| tight_part(part, o, k + 1 == parts.len()))?;
+    let one = |k: usize, part: &&[u8]| tight_part(part, o, k + 1 == parts.len());
+    let packed = match threads {
+        Some(threads) => threads.install(|| all_of(&parts, one))?,
+        None => side_by_side(&parts, one)?,
+    };
     let sum = adler32(piece).to_be_bytes();
     Ok([&[0x78, 0xDA][..], &packed.concat(), &sum].concat())
+}
+
+/// The threads the parts of large chunks are packed on: half of the processor's, up to eight, and the same ones for every
+/// chunk, so that several at a time don't take more memory than one. None where that is no more than `side_by_side` has.
+fn part_threads() -> Option<&'static rayon::ThreadPool> {
+    static THREADS: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    let make = || {
+        let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).min(8);
+        (n > 4).then(|| rayon::ThreadPoolBuilder::new().num_threads(n).build().ok()).flatten()
+    };
+    THREADS.get_or_init(make).as_ref()
 }
 
 /// One part of a deflate stream, packed without a look at the part before it. All but the last end on a whole byte, so that
@@ -350,25 +371,27 @@ fn side_by_side<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> Result<R
     if items.len() < 2 {
         return items.iter().enumerate().map(|(k, t)| f(k, t)).collect();
     }
-    let failed = AtomicUsize::new(usize::MAX);
-    let work = || -> Vec<Option<Result<R>>> {
-        let one = |(k, t)| {
-            if k > failed.load(Ordering::Relaxed) {
-                return None;
-            }
-            Some(f(k, t).inspect_err(|_| {
-                failed.fetch_min(k, Ordering::Relaxed);
-            }))
-        };
-        // one at a time to each thread: a piece can take seconds and the next one nothing
-        items.par_iter().enumerate().with_max_len(1).map(one).collect()
-    };
     // items inside an item stay on the same four
     let four = (rayon::current_num_threads() > 4).then(|| rayon::ThreadPoolBuilder::new().num_threads(4).build());
-    let made = match four {
-        Some(Ok(four)) => four.install(work),
-        _ => work(),
+    match four {
+        Some(Ok(four)) => four.install(|| all_of(items, &f)),
+        _ => all_of(items, &f),
+    }
+}
+
+/// `side_by_side` on as many threads as there are where it is called.
+fn all_of<T: Sync, R: Send>(items: &[T], f: impl Fn(usize, &T) -> Result<R> + Sync) -> Result<Vec<R>> {
+    let failed = AtomicUsize::new(usize::MAX);
+    let one = |(k, t)| {
+        if k > failed.load(Ordering::Relaxed) {
+            return None;
+        }
+        Some(f(k, t).inspect_err(|_| {
+            failed.fetch_min(k, Ordering::Relaxed);
+        }))
     };
+    // one at a time to each thread: a piece can take seconds and the next one nothing
+    let made: Vec<Option<Result<R>>> = items.par_iter().enumerate().with_max_len(1).map(one).collect();
     made.into_iter().map(|r| r.context("left after a piece that failed")?).collect()
 }
 
@@ -2255,10 +2278,14 @@ mod tests {
         let one_by_one: Vec<Vec<u8>> = piece.chunks(TIGHT_PART).enumerate().map(|(k, p)| tight_part(p, o, k == 5).unwrap()).collect();
         for cores in [1, 2, 3, 4, 16] {
             let pool = rayon::ThreadPoolBuilder::new().num_threads(cores).build().unwrap();
-            let z = pool.install(|| tight_parts(&piece, o)).unwrap();
-            assert!(z[2..z.len() - 4] == one_by_one.concat(), "{cores} cores");
-            let two = pool.install(|| side_by_side(&[0, 1], |_, _| tight_parts(&piece, o))).unwrap();
-            assert!(two.iter().all(|t| *t == z), "{cores} cores, two at once");
+            // on the cores there are where it is called, and on their own
+            for own in [None, Some(&pool)] {
+                let z = pool.install(|| tight_parts_on(own, &piece, o)).unwrap();
+                assert!(z[2..z.len() - 4] == one_by_one.concat(), "{cores} cores");
+                let three = side_by_side(&[0, 1, 2], |_, _| tight_parts_on(own, &piece, o)).unwrap();
+                let within = pool.install(|| side_by_side(&[0, 1, 2], |_, _| tight_parts_on(own, &piece, o))).unwrap();
+                assert!(three.iter().chain(&within).all(|t| *t == z), "{cores} cores, three at once");
+            }
         }
     }
 
