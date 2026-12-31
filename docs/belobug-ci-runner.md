@@ -75,3 +75,23 @@ Use standard GitHub-hosted runners such as `ubuntu-latest` and
 `windows-latest`. Standard GitHub-hosted runner compute in a public repository is free; do not
 select larger runners. The workflow also avoids Actions artifact uploads;
 its small sanitized report and hardware record are placed in the run summary.
+
+## Upstream moderation workflow boundary
+
+The upstream v0.19.0 snapshot included
+`.github/workflows/malware-guard.yml`. This fork intentionally omits it from
+the sync until its behavior can be independently pinned and reviewed.
+
+The imported workflow called
+`0x000NULL/vicehook/.github/workflows/malware-guard.yml@main` with
+`issues: write`, `pull-requests: write`, and `discussions: write`.
+That reusable workflow also checks out the moderation script from
+`vicehook:main`, so pinning only the caller would not make the behavior
+immutable. The script can hide comments, delete comments and discussions, and
+close and lock issues based on heuristic matches. This is not a claim that the
+maintainer or script is malicious; it is a supply-chain and moderation-authority
+boundary.
+
+Do not restore the workflow without an immutable revision for both the
+reusable workflow and script, a fresh rule/test review, and permissions reduced
+to the minimum required behavior.
