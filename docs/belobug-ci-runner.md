@@ -1,7 +1,7 @@
 # Belobug CI runner integration
 
 This public repository hosts the GitHub Actions workflow that validates the
-private `HelaFaye/Belobug-HUD-Audit-Handoff` source and its private RPF test
+private `HelaFaye/Belobug-VIctory` source and its private RPF test
 bundles. Belobug intentionally contains **no GitHub Actions workflow files or
 CI jobs**.
 
@@ -11,7 +11,7 @@ Add a repository Actions secret in this repository:
 
 - Name: `BELOBUG_READ_TOKEN`
 - Value: a fine-grained personal access token owned by `HelaFaye`
-- Repository access: only `HelaFaye/Belobug-HUD-Audit-Handoff`
+- Repository access: only `HelaFaye/Belobug-VIctory`
 - Repository permission: **Contents: read** (Metadata read is automatic)
 
 Do not grant Contents write, Actions write, Administration, or access to other
@@ -41,6 +41,13 @@ gh workflow run belobug-validation.yml \
 The workflow accepts an exact 40-character commit SHA. It checks that the
 source repository is still private and that the commit exists before any
 build jobs start.
+
+The Windows diagnostics job also runs the recorder/replayer integration
+test separately with `VICTORY_WARP=1` and `--nocapture`. That explicitly
+selects DXGI's WARP software adapter (rather than trusting the default adapter)
+and prints whether the adapter was created; the test fails instead of silently
+skipping when explicitly requested WARP creation fails. This is the replay
+fixture gate, not a substitute for testing on the owner's Vega under Wine.
 
 ## Trigger source validation plus the private bundle test
 

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       source_sha:
-        description: Full 40-character commit SHA in HelaFaye/Belobug-HUD-Audit-Handoff
+        description: Full 40-character commit SHA in HelaFaye/Belobug-VIctory
         required: true
         type: string
       bundle_tag:
@@ -29,7 +29,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BELOBUG_REPOSITORY: HelaFaye/Belobug-HUD-Audit-Handoff
+  BELOBUG_REPOSITORY: HelaFaye/Belobug-VIctory
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -85,7 +85,7 @@ jobs:
       - name: Check out the exact private Belobug commit
         uses: actions/checkout@v4
         with:
-          repository: HelaFaye/Belobug-HUD-Audit-Handoff
+          repository: HelaFaye/Belobug-VIctory
           ref: ${{ needs.preflight.outputs.source_sha }}
           token: ${{ secrets.BELOBUG_READ_TOKEN }}
           path: belobug
@@ -102,7 +102,7 @@ jobs:
 
   test-default:
     if: ${{ github.event_name == 'workflow_dispatch' }}
-    name: Default tests and PowerShell parse
+    name: Default tests and optional bundle-script parse
     needs: preflight
     runs-on: windows-latest
     timeout-minutes: 60
@@ -110,7 +110,7 @@ jobs:
       - name: Check out the exact private Belobug commit
         uses: actions/checkout@v4
         with:
-          repository: HelaFaye/Belobug-HUD-Audit-Handoff
+          repository: HelaFaye/Belobug-VIctory
           ref: ${{ needs.preflight.outputs.source_sha }}
           token: ${{ secrets.BELOBUG_READ_TOKEN }}
           path: belobug
@@ -135,7 +135,9 @@ jobs:
         if: ${{ inputs.test_output }}
         working-directory: belobug
         run: "cargo test -p victory-shader --locked -- --test-threads=1 --nocapture emit::"
+      # The archive publisher script is not present in every source-only revision.
       - name: Parse private bundle test script
+        if: ${{ inputs.bundle_tag != '' }}
         shell: pwsh
         working-directory: belobug
         run: |
@@ -157,7 +159,7 @@ jobs:
       - name: Check out the exact private Belobug commit
         uses: actions/checkout@v4
         with:
-          repository: HelaFaye/Belobug-HUD-Audit-Handoff
+          repository: HelaFaye/Belobug-VIctory
           ref: ${{ needs.preflight.outputs.source_sha }}
           token: ${{ secrets.BELOBUG_READ_TOKEN }}
           path: belobug
@@ -168,9 +170,15 @@ jobs:
       - name: Diagnostics tests
         working-directory: belobug
         run: cargo test --workspace --all-features --locked -- --test-threads=1
+      - name: Replay recorder regression on WARP (must create an adapter)
+        working-directory: belobug
+        env:
+          VICTORY_WARP: "1"
+        run: cargo test --locked -p victory-gpu --features diagnostics --test replay a_frame_is_recorded_and_replayed -- --exact --test-threads=1 --nocapture
 
   bundle-tooling:
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    # Publisher scripts are required only for an explicit private-bundle validation.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.bundle_tag != '' }}
     name: Publisher and host-workflow validation
     needs: preflight
     runs-on: ubuntu-latest
@@ -181,7 +189,7 @@ jobs:
       - name: Check out the exact private Belobug commit
         uses: actions/checkout@v4
         with:
-          repository: HelaFaye/Belobug-HUD-Audit-Handoff
+          repository: HelaFaye/Belobug-VIctory
           ref: ${{ needs.preflight.outputs.source_sha }}
           token: ${{ secrets.BELOBUG_READ_TOKEN }}
           path: belobug
@@ -203,7 +211,7 @@ jobs:
       - name: Check out the exact private Belobug commit
         uses: actions/checkout@v4
         with:
-          repository: HelaFaye/Belobug-HUD-Audit-Handoff
+          repository: HelaFaye/Belobug-VIctory
           ref: ${{ needs.preflight.outputs.source_sha }}
           token: ${{ secrets.BELOBUG_READ_TOKEN }}
           path: belobug
