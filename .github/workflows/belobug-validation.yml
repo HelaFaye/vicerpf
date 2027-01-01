@@ -170,6 +170,14 @@ jobs:
       - name: Diagnostics tests
         working-directory: belobug
         run: cargo test --workspace --all-features --locked -- --test-threads=1
+      # The test's normal no-device path is a skip. Force WARP and make that
+      # explicit request mandatory so the mesh-emulation GPU path cannot pass
+      # without creating a D3D12 device.
+      - name: Mesh emulation GPU path on explicit WARP (must create a device)
+        working-directory: belobug
+        env:
+          VICTORY_D3D12_WARP: "1"
+        run: cargo test --locked -p victory-gpu --features diagnostics --lib pipeline::host::tests::an_emulated_mesh_dispatch_draws_through_the_draw_path -- --exact --test-threads=1 --nocapture
       - name: Replay recorder regression on WARP (must create an adapter)
         working-directory: belobug
         env:
