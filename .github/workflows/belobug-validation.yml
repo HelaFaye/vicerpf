@@ -194,6 +194,7 @@ jobs:
         env:
           VICTORY_D3D12_WARP: "1"
           VICTORY_D3D12_WARP_REQUIRE_MESH: "1"
+          VICTORY_D3D12_DEBUG: "1"
         run: cargo test --locked -p victory-gpu --features diagnostics --lib pipeline::host::tests::an_emulated_mesh_dispatch_draws_through_the_draw_path -- --exact --test-threads=1 --nocapture
       - name: Replay recorder regression on WARP (must create an adapter)
         working-directory: belobug
