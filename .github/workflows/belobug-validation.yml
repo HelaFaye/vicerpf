@@ -198,8 +198,16 @@ jobs:
           Expand-Archive -LiteralPath $package -DestinationPath $expanded -Force
           $bin = Join-Path $expanded 'build/native/bin/x64'
           $dxc = Join-Path $bin 'dxc.exe'
-          foreach ($file in @($dxc, (Join-Path $bin 'dxcompiler.dll'), (Join-Path $bin 'dxil.dll'), (Join-Path $expanded 'LICENSE-LLVM.txt'), (Join-Path $expanded 'LICENSE-MIT.txt'))) {
+          foreach ($file in @($dxc, (Join-Path $bin 'dxcompiler.dll'), (Join-Path $bin 'dxil.dll'))) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required DXC package file is missing: $file" }
+          }
+          # NuGet lists both licenses, but the header-specific MIT license need not
+          # be at the archive root. Search the extracted package without weakening
+          # the requirement that both license texts are present.
+          foreach ($licenseName in @('LICENSE-LLVM.txt', 'LICENSE-MIT.txt')) {
+            $licenseFile = Get-ChildItem -LiteralPath $expanded -Filter $licenseName -File -Recurse -ErrorAction Stop | Select-Object -First 1
+            if ($null -eq $licenseFile) { throw "Required DXC package license is missing: $licenseName" }
+            "DXC package license: $($licenseFile.FullName)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           }
           & $dxc -help > $null 2>&1
           if ($LASTEXITCODE -ne 0) { throw "The staged x64 DXC compiler failed its startup check: $LASTEXITCODE" }
