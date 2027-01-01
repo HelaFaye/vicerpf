@@ -170,13 +170,30 @@ jobs:
       - name: Diagnostics tests
         working-directory: belobug
         run: cargo test --workspace --all-features --locked -- --test-threads=1
-      # The test's normal no-device path is a skip. Force WARP and make that
-      # explicit request mandatory so the mesh-emulation GPU path cannot pass
-      # without creating a D3D12 device.
-      - name: Mesh emulation GPU path on explicit WARP (must create a device)
+      # The Windows inbox WARP runtime does not implement mesh shaders. Load
+      # Microsoft's redistributable WARP 1.0.23, which does, so this test can
+      # compare emulation against native mesh output on the same software adapter.
+      - name: Stage Microsoft mesh-capable WARP runtime
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP 'Microsoft.Direct3D.WARP.1.0.23.nupkg'
+          $expanded = Join-Path $env:RUNNER_TEMP 'Microsoft.Direct3D.WARP.1.0.23'
+          Invoke-WebRequest -Uri 'https://www.nuget.org/api/v2/package/Microsoft.Direct3D.WARP/1.0.23' -OutFile $package
+          Expand-Archive -LiteralPath $package -DestinationPath $expanded -Force
+          $dll = Join-Path $expanded 'build/native/bin/x64/d3d10warp.dll'
+          if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw "x64 d3d10warp.dll is missing from the pinned WARP package." }
+          if (-not (Test-Path -LiteralPath (Join-Path $expanded 'LICENSE.txt') -PathType Leaf)) { throw "WARP package LICENSE.txt is missing." }
+          "VICTORY_D3D12_WARP_DLL=$dll" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "WARP package: Microsoft.Direct3D.WARP 1.0.23" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          "WARP DLL file version: $((Get-Item -LiteralPath $dll).VersionInfo.FileVersion)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+      # The test's normal no-device path is a skip. Explicit WARP and the
+      # REQUIRE_MESH assertion make both device creation and MeshShaderTier
+      # support mandatory; the test's native-vs-emulated pixel comparison runs.
+      - name: Mesh emulation and native parity on explicit mesh-capable WARP
         working-directory: belobug
         env:
           VICTORY_D3D12_WARP: "1"
+          VICTORY_D3D12_WARP_REQUIRE_MESH: "1"
         run: cargo test --locked -p victory-gpu --features diagnostics --lib pipeline::host::tests::an_emulated_mesh_dispatch_draws_through_the_draw_path -- --exact --test-threads=1 --nocapture
       - name: Replay recorder regression on WARP (must create an adapter)
         working-directory: belobug
