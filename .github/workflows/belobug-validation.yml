@@ -186,6 +186,21 @@ jobs:
           "VICTORY_D3D12_WARP_DLL=$dll" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "WARP package: Microsoft.Direct3D.WARP 1.0.23" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           "WARP DLL file version: $((Get-Item -LiteralPath $dll).VersionInfo.FileVersion)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+      # The Windows runner has the SDK validator DLL but does not guarantee dxc.exe.
+      # Stage the pinned official redistributable so the native-mesh control is independent
+      # of whichever Visual Studio/SDK components happen to be on the runner image.
+      - name: Stage pinned DXC compiler for native mesh control
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP 'Microsoft.Direct3D.DXC.1.10.2611.19.nupkg'
+          $expanded = Join-Path $env:RUNNER_TEMP 'Microsoft.Direct3D.DXC.1.10.2611.19'
+          Invoke-WebRequest -Uri 'https://www.nuget.org/api/v2/package/Microsoft.Direct3D.DXC/1.10.2611.19' -OutFile $package
+          Expand-Archive -LiteralPath $package -DestinationPath $expanded -Force
+          $dxc = Join-Path $expanded 'build/native/bin/x64/dxc.exe'
+          if (-not (Test-Path -LiteralPath $dxc -PathType Leaf)) { throw "x64 dxc.exe is missing from the pinned DXC package." }
+          "VICTORY_PC_DXC=$dxc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "DXC package: Microsoft.Direct3D.DXC 1.10.2611.19" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          "DXC executable: $dxc" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
       # The test's normal no-device path is a skip. Explicit WARP and the
       # REQUIRE_MESH assertion make both device creation and MeshShaderTier
       # support mandatory; the test's native-vs-emulated pixel comparison runs.
