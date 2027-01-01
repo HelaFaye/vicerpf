@@ -196,11 +196,16 @@ jobs:
           $expanded = Join-Path $env:RUNNER_TEMP 'Microsoft.Direct3D.DXC.1.10.2611.19'
           Invoke-WebRequest -Uri 'https://www.nuget.org/api/v2/package/Microsoft.Direct3D.DXC/1.10.2611.19' -OutFile $package
           Expand-Archive -LiteralPath $package -DestinationPath $expanded -Force
-          $dxc = Join-Path $expanded 'build/native/bin/x64/dxc.exe'
-          if (-not (Test-Path -LiteralPath $dxc -PathType Leaf)) { throw "x64 dxc.exe is missing from the pinned DXC package." }
+          $bin = Join-Path $expanded 'build/native/bin/x64'
+          $dxc = Join-Path $bin 'dxc.exe'
+          foreach ($file in @($dxc, (Join-Path $bin 'dxcompiler.dll'), (Join-Path $bin 'dxil.dll'), (Join-Path $expanded 'LICENSE-LLVM.txt'), (Join-Path $expanded 'LICENSE-MIT.txt'))) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required DXC package file is missing: $file" }
+          }
+          & $dxc -help > $null 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "The staged x64 DXC compiler failed its startup check: $LASTEXITCODE" }
           "VICTORY_PC_DXC=$dxc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "DXC package: Microsoft.Direct3D.DXC 1.10.2611.19" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-          "DXC executable: $dxc" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          "DXC executable: $dxc (startup check passed)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
       # The test's normal no-device path is a skip. Explicit WARP and the
       # REQUIRE_MESH assertion make both device creation and MeshShaderTier
       # support mandatory; the test's native-vs-emulated pixel comparison runs.
