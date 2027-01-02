@@ -1045,10 +1045,11 @@ fn dstorage_reads(log: &Path) -> Result<Vec<(String, ReadRange)>> {
                 let (id, off, size) = (fields[3], fields[4], fields[5]);
                 if let (Some(path), Ok(start), Ok(size)) = (files.get(id), off.parse::<u64>(), size.parse::<u64>()) {
                     let end = start.checked_add(size).context("DirectStorage source range overflows u64")?;
-                    // VIctory field 10 is source-worker elapsed-ms; field 11 is completion epoch-ms.
-                    // Older short records remain readable, but have no timing fields.
-                    let elapsed_ms = fields.get(10).and_then(|v| v.parse::<u64>().ok());
+                    // VIctory fields 10 and 11 are absolute start and completion epoch-ms.
+                    // Derive elapsed time; older short records still map byte ranges with no timing.
+                    let started_ms = fields.get(10).and_then(|v| v.parse::<u64>().ok());
                     let completion_ms = fields.get(11).and_then(|v| v.parse::<u64>().ok());
+                    let elapsed_ms = started_ms.zip(completion_ms).and_then(|(start, done)| done.checked_sub(start));
                     out.push((path.clone(), ReadRange { start, end, completion_ms, elapsed_ms }));
                 }
             }
@@ -1303,7 +1304,7 @@ mod tests {
         let log = std::env::temp_dir().join(format!("vicerpf-ds-time-{}.log", std::process::id()));
         std::fs::write(
             &log,
-            "F\t19f\tG:\\data.rpf\nR\t16\t3\t19f\t4096\t512\t768\t1\t8\t4\t2\t1700000000123\t0\n",
+            "F\t19f\tG:\\data.rpf\nR\t16\t3\t19f\t4096\t512\t768\t1\t1700000000110\t1700000000118\t1700000000121\t1700000000123\t0\n",
         ).unwrap();
         let r = dstorage_reads(&log).unwrap();
         assert_eq!(r.len(), 1);
