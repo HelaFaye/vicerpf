@@ -1,0 +1,2 @@
+- `mod check` no longer ends with an error for a mod whose only game files are under `stream/`. `mod install` already took such a mod. It also reads those files now, and gives an error for a broken model or texture file, as `mod pack --loose` does.
+- `mod pack --loose` no longer ends with "nothing to pack" for a mod with a readme beside files under `stream/`, or beside files that all go inside nested archives. Now the readme is left out with a warning.

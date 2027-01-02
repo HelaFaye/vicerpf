@@ -1,0 +1,1 @@
+- Changing values in a data file by path is faster: a path is looked up directly, without writing out the path of every value first.

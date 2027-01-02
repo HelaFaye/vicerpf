@@ -1,0 +1,1 @@
+- Commands start faster and use less memory: the name list is read on all cores and kept in one piece.

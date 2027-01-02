@@ -1,0 +1,1 @@
+- A model you edit as a `.glb` keeps its new shape from farther away: the lower levels of detail in the same entry follow the edit. A model made with `fit` goes into those levels too, simpler where a level has room for fewer triangles. A level that can't take the edit stays the game's own, and a note says which one and why. Not tried in the game yet.

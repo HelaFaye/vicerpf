@@ -1,0 +1,1 @@
+- `gta5 addon` now sets a handling value also when the stock car takes that part of its handling from a parent, as 37 stock cars do with the steering. The new car gets its own copy of the parent's values. Before, the mod it wrote could not be installed. A value the stock car has no place for is in the list of what is left out.

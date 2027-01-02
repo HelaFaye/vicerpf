@@ -20,7 +20,7 @@
 //!
 //! The keys are 32-bit hashes of the labels (joaat), which are not stored.
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use std::collections::HashMap;
 
 fn rd32(d: &[u8], o: usize) -> Option<u32> {
@@ -376,18 +376,45 @@ fn lookup(map: &[u8], key: u32) -> Option<u64> {
     None
 }
 
-/// The JSON `convert` writes (label or 0xHASH -> text) as (key, text).
+/// The JSON `convert` writes (label or 0xHASH -> text) as (key, text). A label given twice is refused: only one text can be meant.
 pub fn from_json(json: &[u8]) -> Result<Vec<(u32, String)>> {
     let map: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(json).context("not a JSON object")?;
-    map.into_iter()
-        .map(|(k, v)| {
-            let key = match k.strip_prefix("0x").and_then(|h| u32::from_str_radix(h, 16).ok()) {
-                Some(h) if k.len() == 10 => h,
-                _ => vicerpf_core::hash::joaat(&k),
-            };
-            Ok((key, v.as_str().with_context(|| format!("{k}: not a string"))?.to_string()))
-        })
-        .collect()
+    let key = |k: &str| match k.strip_prefix("0x").and_then(|h| u32::from_str_radix(h, 16).ok()) {
+        Some(h) if k.len() == 10 => h,
+        _ => vicerpf_core::hash::joaat(k),
+    };
+    let mut seen = std::collections::HashMap::new();
+    for k in keys(json)? {
+        if let Some(first) = seen.insert(key(&k), k.clone()) {
+            ensure!(first != k, "label {k} is there twice: keep one of them");
+            bail!("{first} and {k} are the same label: keep one of them");
+        }
+    }
+    map.into_iter().map(|(k, v)| Ok((key(&k), v.as_str().with_context(|| format!("{k}: not a string"))?.to_string()))).collect()
+}
+
+/// The keys of a JSON object that is known to read, each as often as it is there (a `Map` keeps the last of two).
+fn keys(json: &[u8]) -> Result<Vec<String>> {
+    let (mut out, mut depth, mut i) = (Vec::new(), 0, 0);
+    while i < json.len() {
+        match json[i] {
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth -= 1,
+            b'"' => {
+                let start = i;
+                i += 1;
+                while json[i] != b'"' {
+                    i += if json[i] == b'\\' { 2 } else { 1 };
+                }
+                if depth == 1 && json[i + 1..].iter().find(|c| !c.is_ascii_whitespace()) == Some(&b':') {
+                    out.push(serde_json::from_slice(&json[start..=i])?);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -445,6 +472,12 @@ pub mod tests {
         used[0x4E..0x50].copy_from_slice(&1u16.to_le_bytes());
         assert_eq!(apply(&used, &[(0x7C40_7083, "Cash".into())]).unwrap(), used);
         assert_eq!(apply(&used, &[(0x7C40_7083, "Money money".into())]).unwrap()[0x4E..0x50], [0, 0]);
+        // a label twice, also by its hash or in another letter case; a text that looks like a label is none
+        let twice = |j: &str| from_json(j.as_bytes()).unwrap_err().to_string();
+        assert_eq!(twice(r#"{"cash": "a", "b": "x", "cash" : "c"}"#), "label cash is there twice: keep one of them");
+        assert_eq!(twice(r#"{"cash": "a", "CASH": "a"}"#), "cash and CASH are the same label: keep one of them");
+        assert_eq!(twice(&format!(r#"{{"cash": "a", "0x{:08X}": "b"}}"#, vicerpf_core::hash::joaat("cash"))), format!("cash and 0x{:08X} are the same label: keep one of them", vicerpf_core::hash::joaat("cash")));
+        assert_eq!(from_json(br#"{"cash": "b", "b": "say \"cash\": {", "c": "cash"}"#).unwrap().len(), 3);
         assert_eq!(from_json(br#"{"0x7C407083": "a", "cash": "b"}"#).unwrap(), vec![(0x7C40_7083, "a".into()), (vicerpf_core::hash::joaat("cash"), "b".into())]);
     }
 

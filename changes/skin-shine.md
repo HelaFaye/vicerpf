@@ -1,0 +1,1 @@
+- The bare skin of a ped from GTA V looked wet in the sun when the mod's picture for shine was strong. That skin is about as dull as on the game's own peds now. Clothes, shoes and metal are as they were. Skin can still look wet when the mod's shine picture is grey there. Seen in game under larp (2026-12-25) on three peds with bare skin.

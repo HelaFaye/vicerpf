@@ -13,7 +13,12 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); height: 100vh; display: grid;
-         grid-template-columns: 360px 1fr; grid-template-rows: 44px 1fr; }
+         grid-template-columns: 360px 1fr; grid-template-rows: 44px auto 1fr; }
+  #names { grid-row: 2; grid-column: 1 / 3; display: flex; align-items: center; gap: 12px; padding: 6px 14px;
+           border-bottom: 1px solid var(--line); background: var(--sel); }
+  #names[hidden] { display: none; }
+  #tree { grid-row: 3; grid-column: 1; }
+  #view { grid-row: 3; grid-column: 2; }
   header { grid-column: 1 / 3; display: flex; align-items: center; gap: 12px; padding: 0 14px;
            border-bottom: 1px solid var(--line); background: var(--panel); }
   header b { color: var(--accent); letter-spacing: .5px; }
@@ -24,7 +29,7 @@
   button:hover { border-color: var(--accent2); }
   button.primary { background: #c2185b; border-color: #c2185b; color: #fff; font-weight: 600; }
   button:disabled { opacity: .45; cursor: default; }
-  #changes-btn { margin-left: auto; }
+  #g5-btn { margin-left: auto; }
   nav { overflow: auto; border-right: 1px solid var(--line); padding: 6px 0; }
   .row { display: flex; align-items: center; gap: 6px; padding: 2px 10px; cursor: pointer; white-space: nowrap; }
   .row:hover { background: #20242e; }
@@ -65,8 +70,14 @@
              border: 1px solid var(--line); border-radius: 10px; padding: 14px; box-shadow: 0 10px 40px #0008; display: none; }
   #changes li { display: flex; gap: 8px; align-items: center; padding: 3px 0; word-break: break-all; }
   #changes ul { list-style: none; padding: 0; margin: 8px 0; }
+  #modmsgs div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; white-space: pre-line; overflow-wrap: anywhere; }
+  #modmsgs .bad { border-color: var(--warn); }
+  #modmsgs button { margin: 8px 8px 0 0; }
   #changes h4 { margin: 14px 0 0; }
-  #modsroot { word-break: break-all; }
+  #modsroot, #launcher { word-break: break-all; }
+  #launcher { margin: 8px 0; }
+  #launcher-warning { color: #e6b446; margin-top: 6px; }
+  #launcher.ask { border: 1px solid var(--accent2); border-radius: 8px; padding: 10px; }
   #changes li .go { margin-left: auto; flex: none; }
   #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #252a35; border: 1px solid var(--line);
            padding: 8px 14px; border-radius: 8px; display: none; max-width: 70vw; white-space: pre-line; }
@@ -83,23 +94,92 @@
   #jobs { list-style: none; padding: 0; margin: 8px 0; }
   .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; }
   .fields input { min-width: 0; }
+  #g5 { max-width: 600px; margin: 9vh auto 0; font-size: 15px; }
+  #g5 h1 { font-size: 24px; line-height: 1.25; margin: 0 0 10px; overflow-wrap: anywhere; }
+  #g5 p { margin: 6px 0; overflow-wrap: anywhere; }
+  #g5 .box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 26px 30px; }
+  #g5 .box.start { border: 2px dashed var(--line); background: transparent; text-align: center; padding: 56px 30px; }
+  #g5 .box.start.drop { border-color: var(--accent); background: var(--panel); }
+  #g5 .dim { color: var(--dim); }
+  #g5 .big { font-size: 16px; padding: 11px 24px; margin-top: 18px; }
+  #g5 .foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  #g5 .foot .primary { margin-right: auto; }
+  #g5 .ask { border: 1px solid var(--accent2); border-radius: 8px; padding: 12px 14px; margin: 16px 0 0; }
+  #g5 .ask .bar { margin: 8px 0 0; }
+  #g5 label.tick { display: flex; gap: 10px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  #g5 label.radio { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; }
+  #g5 code { font: 15px Consolas, "Cascadia Mono", monospace; background: #11131a; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; user-select: all; }
+  #g5 .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; list-style: none; padding: 0; margin: 18px 0; }
+  #g5 .steps li { border-top: 3px solid var(--line); padding-top: 6px; color: var(--dim); }
+  #g5 .steps li.ok { border-color: var(--accent2); color: var(--text); }
+  #g5 .steps li.now { border-color: var(--accent); color: var(--text); font-weight: 600; }
+  #g5 details { margin-top: 16px; }
+  #g5 summary { cursor: pointer; color: var(--accent2); }
+  #g5 .opts { display: grid; grid-template-columns: 150px 1fr; gap: 8px 12px; align-items: center; margin-top: 12px; }
+  #g5 .opts input:not([type=checkbox]), #g5 .opts select { width: 100%; }
+  #g5 .opts input[type=color] { padding: 2px; height: 32px; width: 70px; }
+  #g5 .opts b { grid-column: 1 / 3; }
+  #g5 .differs { margin: 16px 0 0; padding-left: 20px; color: var(--dim); }
+  /* the Player page: one list with lines, for people who do not open the game's files */
+  body[data-page=player] :is(#names, #tree, #view, #q, #qmode), body[data-page=files] #player { display: none; }
+  #pages { display: flex; gap: 2px; margin-right: 4px; }
+  #pages button { background: none; border-color: transparent; color: var(--dim); }
+  #pages button[aria-current] { background: var(--sel); color: var(--text); }
+  body[data-page=player] #g5-btn { background: #252a35; border-color: var(--line); font-weight: 400; }
+  #player { grid-row: 3; grid-column: 1 / 3; font-size: 14px; }
+  #player > * { max-width: 760px; margin-left: auto; margin-right: auto; }
+  #player h1 { font-size: 18px; margin-top: 4px; margin-bottom: 4px; }
+  #player .dim { color: var(--dim); }
+  #player.none [data-for=loader] { display: none; }
+  #player #loader { font-size: 14px; font-weight: 400; }
+  #player #launcher.ask { border: 0; padding: 0; }
+  #player #launcher-change { border-radius: 4px; padding: 3px 8px; font-size: 13px; margin-left: 6px; }
+  #player #modmsgs div { border: 0; border-radius: 0; padding: 4px 0; margin: 4px 0; }
+  #player #modmsgs .bad { color: var(--warn); }
+  #p-list { list-style: none; padding: 0; margin-top: 10px; margin-bottom: 0; border-top: 1px solid var(--line); }
+  #p-list li { display: grid; grid-template-columns: 1fr auto auto; gap: 0 14px; align-items: center; padding: 7px 2px; border-bottom: 1px solid var(--line); }
+  #p-list li > div { min-width: 0; overflow-wrap: anywhere; }
+  #p-list .dim { font-size: 13px; }
+  #p-list .off b { color: var(--dim); }
+  #p-list button { border-radius: 4px; padding: 3px 8px; font-size: 13px; }
+  #p-note { white-space: pre-line; }
+  .switch { appearance: none; width: 34px; height: 18px; padding: 0; margin: 0; border-radius: 9px; background: #3a4050; cursor: pointer; grid-column: 3; position: relative; }
+  .switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #c3c8d2; }
+  .switch:checked { background: #1f7f86; }
+  .switch:checked::after { left: 18px; background: #fff; }
+  .switch:disabled { opacity: .45; cursor: default; }
+  #player :focus-visible, #pages :focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
+  #p-drop { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 12px; padding: 6px 2px; }
+  #p-drop.drop { outline: 2px dashed var(--accent); }
   .hit .ln { color: var(--dim); font: 11px Consolas, monospace; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
-<body>
+<body data-page="__PAGE__">
 <header>
   <b>vicerpf</b>
+  <div id="pages"><button data-to="player">Player</button><button data-to="files">Files</button></div>
   <select id="qmode" title="Search entry names, or the text inside entries (the full-text index)"><option value="names">Names</option><option value="text">Text</option></select>
-  <input id="q" placeholder="Search entries (name contains)…" autocomplete="off">
+  <input id="q" placeholder="Search entries (name contains), or a texture's hash…" autocomplete="off">
+  <button id="g5-btn" class="primary">Add a GTA V mod</button>
   <button id="changes-btn">Changes <span id="nstaged">0</span></button>
   <button id="tools-btn">Tools</button>
 </header>
+<div id="names" hidden><span></span><button hidden></button></div>
 <nav id="tree"></nav>
-<main id="view"><div class="empty">Choose an entry on the left. Drag an entry out of the list to extract it; drop a file on an entry to replace it.</div></main>
+<main id="view"><div id="g5"></div></main>
+<main id="player" class="none">
+  <h1>Mods</h1>
+  <div data-for="launcher"></div>
+  <div data-for="loader"></div>
+  <ul id="p-list"></ul>
+  <div id="p-drop"><button class="primary" id="p-install">Install a mod...</button><span class="dim">or drop its .zip here</span></div>
+  <div data-for="modmsgs"></div>
+  <p class="dim" id="p-note"></p>
+</main>
 <div id="changes">
   <b>Staged changes</b>
   <div class="meta">They become a mod, installed for the mod loader in your mods folder.</div>
-  <div class="meta staged" id="loader" style="word-break: break-all" hidden></div>
+  <div data-for="loader"><div class="meta staged" id="loader" style="overflow-wrap: anywhere" hidden></div></div>
   <ul id="staged"></ul>
   <div class="fields">
     <input id="modname" placeholder="mod name" value="my-mod" title="A plain folder name">
@@ -110,6 +190,9 @@
   <div class="bar"><button id="check" title="Read every staged file as mod check does, without building">Check</button><button class="primary" id="build">Build and install</button>
     <button id="live" title="Keep the staged files in step with the running game: an edit that keeps an entry's size is written into the rebuilt archives at once (mod live)">Live: off</button></div>
   <h4>Installed mods</h4>
+  <div data-for="launcher"><div id="launcher"></div></div>
+  <div class="bar"><button class="primary" id="install-mod" title="Install a mod you downloaded. You can also drop its .zip anywhere in this window.">Install a mod...</button></div>
+  <div data-for="modmsgs"><div id="modmsgs" aria-live="polite"></div></div>
   <div class="meta" id="modsroot"></div>
   <ul id="mods"></ul>
   <div class="bar"><button id="redeploy" title="Rebuild every installed mod's archives from the game as it is now (after a game update)">Redeploy all</button></div>
@@ -123,7 +206,7 @@
     <button id="diff" title="What this game changed since another build: choose that build's game folder">Compare with another build…</button>
   </div>
   <div class="bar">
-    <button data-job="names-build" title="Collect names from the game's files (about 8 minutes); restart the window to use them">Build name list</button>
+    <button data-job="names-build" title="Collect names from the game's files in the background, which takes several minutes">Build name list</button>
     <button data-job="search-build" title="The full-text index the Text search uses">Build search index</button>
     <button data-job="refs-build" title="The index the Used by tab uses">Build reference index</button>
   </div>
@@ -179,9 +262,13 @@ async function expand(row, path, depth) {
   }
 }
 
+// what the tree shows was asked for last: an answer that comes after something newer was asked for is dropped
+let asked = 0;
 async function loadRoot() {
-  const tree = $('#tree'); tree.innerHTML = '';
+  const my = ++asked;
   const items = await (await api('/api/ls?p=/')).json();
+  if (my !== asked) return;
+  const tree = $('#tree'); tree.innerHTML = '';
   for (const it of items) {
     const p = '/' + it.name;
     const r = rowFor(it.name, p, it.dir, 0, it.dir ? '' : fmt(it.size), it.store);
@@ -194,27 +281,38 @@ async function loadRoot() {
 let qTimer;
 const runSearch = () => {
   clearTimeout(qTimer);
+  const my = ++asked;
   const q = $('#q').value.trim();
   qTimer = setTimeout(async () => {
     if (!q) return loadRoot();
-    if ($('#qmode').value === 'text') return textSearch(q);
+    if ($('#qmode').value === 'text') return textSearch(q, my);
     const hits = await (await api('/api/find?q=' + enc(q))).json();
+    if (my !== asked) return;
     const tree = $('#tree'); tree.innerHTML = '';
     for (const h of hits) {
+      if (h.texture) {   // a texture of a store: the store opens with only that one shown
+        const d = document.createElement('div');
+        d.className = 'row hit'; d.style.display = 'block';
+        d.innerHTML = `<div>${esc(h.path.slice(1))}</div><div class="ln">texture ${h.texture}</div>`;
+        d.onclick = () => select(d, h.path, h.texture);
+        tree.append(d);
+        continue;
+      }
       const r = rowFor(h.path.slice(1), h.path, h.dir, 0, '', h.store);
       r.onclick = () => h.dir ? expand(r, h.path, 0) : select(r, h.path);
       tree.append(r);
     }
     if (!hits.length) tree.innerHTML = '<div class="row" style="color:var(--dim)">nothing found</div>';
-  }, 250);
+  }, $('#qmode').value === 'text' ? 250 : 60);
 };
 $('#q').addEventListener('input', runSearch);
-$('#qmode').onchange = () => { $('#q').placeholder = $('#qmode').value === 'text' ? 'Search the text inside entries (words, "a phrase")…' : 'Search entries (name contains)…'; runSearch(); };
+$('#qmode').onchange = () => { $('#q').placeholder = $('#qmode').value === 'text' ? 'Search the text inside entries (words, "a phrase")…' : 'Search entries (name contains), or a texture\'s hash…'; runSearch(); };
 // the full-text index (vicerpf search): each hit with the line that matched; without an index, the job that builds it
-async function textSearch(q) {
+async function textSearch(q, my) {
   const tree = $('#tree');
   tree.innerHTML = '<div class="row" style="color:var(--dim)">Searching…</div>';
   const r = await (await api('/api/search?q=' + enc(q))).json();
+  if (my !== asked) return;
   tree.innerHTML = '';
   if (!r.built) {
     tree.innerHTML = `<div style="padding:10px;color:var(--dim)">${esc(r.why)}<br><br><button id="buildsearch">Build the search index</button></div>`;
@@ -237,13 +335,46 @@ function dropTarget(el, onFile) {
   el.addEventListener('dragleave', () => el.classList.remove('drop'));
   el.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); el.classList.remove('drop'); const f = e.dataTransfer.files[0]; if (f) onFile(f); });
 }
-function pick(accept, onFile) { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => i.files[0] && onFile(i.files[0]); i.click(); }
+function pick(accept, onFile, many) { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = !!many; i.onchange = () => i.files[0] && onFile(many ? [...i.files] : i.files[0]); i.click(); }
 
-async function stageFile(path, as, blob) {
+// The text of the staged file `f`, or null when there is none. One that does not read is an error: its editor would replace it.
+async function stagedText(f) {
+  staged = await (await api('/api/staged')).json(); renderStaged();
+  return staged.includes(f) ? (await api('/api/staged-file?f=' + enc(f))).text() : null;
+}
+// A text label's key, as texttable::from_json reads it: 0x and 8 hex digits, or the name's joaat hash
+function labelHash(k) {
+  if (/^0x[0-9a-f]{8}$/i.test(k) && k[1] === 'x') return parseInt(k, 16) >>> 0;
+  let h = 0;
+  for (const b of new TextEncoder().encode(k)) { h = h + (b >= 65 && b <= 90 ? b + 32 : b) >>> 0; h = h + (h << 10) >>> 0; h = (h ^ h >>> 6) >>> 0; }
+  h = h + (h << 3) >>> 0; h = (h ^ h >>> 11) >>> 0;
+  return h + (h << 15) >>> 0;
+}
+// The button of an editor with typed text that is not staged
+const unstagedText = () => document.querySelector('#tsave:not([disabled]), #xsave:not([disabled])');
+// The staged files of an entry changed: its open view is read again, but text that was typed and not staged is kept.
+// `said`: what the toast says first
+function changed(path, said = '') {
+  if (selected !== path) return;
+  if (unstagedText()) return toast(said + 'The staged file changed. Your typed text is still here, but staging it puts back the version it was made from. Choose the entry again to start from the new one.', 12000);
+  select($('.row.sel') || document.createElement('div'), path);
+}
+// An editor's Stage edits: the button is off until something is typed again, also while the server answers.
+async function stageTyped(save, path, as, blob) {
+  save.disabled = true;
+  const ok = await stageFile(path, as, blob, true);
+  if (!ok) save.disabled = false;
+  return ok;
+}
+// `own`: the open editor sends its own text, so there is nothing to read again
+async function stageFile(path, as, blob, own = false) {
   try {
     staged = await (await api(`/api/stage?p=${enc(path)}&as=${enc(as)}`, { method: 'POST', body: blob })).json();
     renderStaged(); toast('Staged: ' + path.slice(1) + as);
-  } catch (e) { toast('Not staged: ' + e.message, 6000); }
+    // an open editor still holds the game's text, and an edit of that would undo this file
+    if (!own && ['', '.json', '.xml'].includes(as)) changed(path, `Staged: ${path.slice(1)}${as}. `);
+    return true;
+  } catch (e) { toast('Not staged: ' + e.message, 6000); return false; }
 }
 
 function renderStaged() {
@@ -253,10 +384,13 @@ function renderStaged() {
     const li = document.createElement('li');
     li.innerHTML = `<button title="Remove">✕</button><span>${esc(f)}</span>`;
     li.querySelector('button').onclick = async () => {
-      staged = await (await api('/api/unstage?f=' + enc(f), { method: 'POST' })).json(); renderStaged();
+      try { staged = await (await api('/api/unstage?f=' + enc(f), { method: 'POST' })).json(); } catch (e) { return toast('Not removed: ' + e.message, 9000); }
+      renderStaged();
       $('#toast').style.display = 'none';   // an earlier "Staged: ..." would name what is gone
-      // a replaced texture's card shows what was just removed; nothing else is redrawn (a table's typed edits stay)
-      if (selected && f.startsWith(selected.slice(1) + '/') && /\.(png|dds)$/.test(f)) select($('.row.sel') || document.createElement('div'), selected);
+      // the open entry shows what was just removed (a texture's card, an editor's text)
+      const own = selected && selected.slice(1);
+      if (selected && [own + '.xml', own + '.json'].includes(f)) $('#pane .staged')?.remove();
+      if (selected && (f === own || f === own + '.xml' || f === own + '.json' || f.startsWith(own + '/') && /\.(png|dds)$/.test(f))) changed(selected);
     };
     ul.append(li);
   }
@@ -265,31 +399,133 @@ function renderStaged() {
 }
 // the mods folder without the mod loader is said in the panel, before a build, not only after one
 const loader = () => api('/api/loader').then(r => r.json()).then(l => {
-  const el = $('#loader'); el.hidden = !l.warning;
+  // with no launcher picked it would name a folder the person may not play from
+  if (launcher && !launcher.chosen) l.warning = l.old = null;
+  const el = $('#loader'); el.hidden = !l.warning && !l.old;
   // not beside the program: the person chooses the file (the server takes it only if it is the loader)
-  el.textContent = !l.warning ? '' : 'Warning: ' + (l.beside ? l.warning : `the mod loader (vicerpf_mods.dll) is not in ${l.root}: without it the game stops on a rebuilt archive. Download gets the release vicerpf names from github.com/0x000NULL/vicerpf-modloader and checks its SHA-256, or choose a loader file you have.`);
+  el.textContent = !l.warning ? '' : 'Warning: ' + (l.beside ? l.warning : `the mod loader (vicerpf_mods.dll) is not in ${l.root}: without it the game does not use your mods. Download gets the release vicerpf names from github.com/0x000NULL/vicerpf-modloader and checks its SHA-256, or choose a loader file you have.`);
   if (l.warning) {
     const b = document.createElement('button');
     const done = () => { toast('Mod loader copied.', 4000); loader(); };
-    const fail = e => toast('Copy failed: ' + e.message, 9000);
+    const fail = e => { toast('Copy failed: ' + e.message, 9000); refused(e); };
+    const send = async (btn, body) => {
+      const ready = await launcherReady();
+      if (!ready || btn.disabled) return;
+      btn.disabled = true;
+      try { await api('/api/loader?root=' + enc(ready === true ? l.root : ready), { method: 'POST', body }); done(); } catch (e) { btn.disabled = false; fail(e); }
+    };
     if (l.beside) {
       b.id = 'copy-loader'; b.textContent = 'Copy the mod loader here';
-      b.onclick = () => api('/api/loader', { method: 'POST' }).then(done).catch(fail);
+      b.onclick = () => send(b);
     } else {
       const dl = document.createElement('button');
       dl.id = 'download-loader'; dl.textContent = 'Download the mod loader';
-      dl.onclick = () => { dl.disabled = true; api('/api/loader', { method: 'POST' }).then(done).catch(e => { dl.disabled = false; fail(e); }); };
+      dl.onclick = () => send(dl);
       el.append(' ', dl);
       b.id = 'choose-loader'; b.textContent = 'Choose vicerpf_mods.dll…';
-      b.onclick = () => pick('.dll', f => api('/api/loader', { method: 'POST', body: f }).then(done).catch(fail));
+      b.onclick = () => pick('.dll', f => send(b, f));
     }
     el.append(' ', b);
   }
+  if (l.old) el.append(' Warning: ' + l.old);
 });
+// asked before anything is put into the mods folder: whether the launcher it belongs to is known
+let launcher = null, launcherPick = false, launcherWait = null, launcherPicking = false, launcherPath = null, launcherPathFor = 'vodka';
+// the mods folder this page shows: sent with a change, so it is refused when the launcher was changed somewhere else
+let modsShown = null;
+const refused = e => { if (e.message.includes('launcher was changed')) { loadLauncher().catch(() => {}).then(loader); installed(); } };
+// true, the folder that was picked just now, or false
+async function launcherReady() {
+  try { await loadLauncher(); } catch (e) { toast('The launcher could not be read, so nothing was done: ' + e.message, 9000); return false; }
+  if (launcher.chosen) return true;
+  if (!launcherWait) {
+    launcherWait = {};
+    launcherWait.promise = new Promise(r => launcherWait.resolve = r);
+  }
+  const wait = launcherWait.promise;
+  openPanel();
+  showLauncher(); $('#launcher').scrollIntoView({ block: 'center' });
+  return wait;
+}
+// the question is over: picked, or closed without a pick
+function launcherDone(ok) { const w = launcherWait; launcherWait = null; launcherPick = false; launcherPath = null; if (w) w.resolve(ok); showLauncher(); }
+const loadLauncher = () => api('/api/launcher').then(r => r.json()).then(l => { launcher = l; showLauncher(); });
+// the launcher the mods go to, with a way to change it; or the question
+function showLauncher() {
+  const l = launcher, el = $('#launcher');
+  if (!l) return;
+  el.innerHTML = '';
+  const asking = !l.chosen || launcherPick;
+  el.className = asking ? 'ask' : '';
+  const button = (text, title, onclick) => { const b = document.createElement('button'); b.textContent = text; b.title = title; b.onclick = onclick; return b; };
+  if (!asking) {
+    el.append(l.fixed ? `Launcher: ${l.name || 'the folder given with --mods'}. Set when vicerpf was started.` : `Launcher: ${l.name} `);
+    if (!l.fixed) { const b = button('Change', 'Pick another launcher', () => { launcherPick = true; showLauncher(); }); b.id = 'launcher-change'; el.append(b); }
+    if (!l.fixed && l.id === 'darner') {
+      const c = l.choices.find(c => c.id === 'darner');
+      const b = l.own ? button('Usual folder', "Use darner's usual mods folder again", () => pickLauncher(c, '', 'usual'))
+        : button('Another folder...', "Use the mods folder next to darner.exe. We haven't tried it in the game yet.", () => pickLauncher(c, '', 'ask'));
+      b.id = 'launcher-folder'; b.disabled = launcherPicking; el.append(' ', b);
+    }
+    if (l.warning) { const w = document.createElement('div'); w.id = 'launcher-warning'; w.append('Warning: ' + l.warning); el.append(w); }
+    return;
+  }
+  const say = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; e.className = cls || ''; el.append(e); };
+  say('b', 'Which launcher do you play with?');
+  say('div', 'Your mods go into its mods folder. You can change it here later.', 'meta');
+  const bar = document.createElement('div'); bar.className = 'bar';
+  for (const c of l.choices) {
+    const where = c.found ? c.root : c.id === 'vodka' ? 'It asks for the folder with vodka.exe' : c.root ? `Not found in ${c.root.replace(/[\\/]mods$/, '')}` : 'Not found';
+    const b = button(c.name + (c.found ? ' (found)' : ''), where, () => pickLauncher(c));
+    b.dataset.launcher = c.id; bar.append(b);
+  }
+  if (l.chosen || launcherWait) { const b = button('Cancel', '', () => launcherDone(false)); b.id = 'launcher-cancel'; bar.append(b); }
+  el.append(bar);
+  if (launcherPath !== null) {
+    const row = document.createElement('div'); row.className = 'bar';
+    const box = document.createElement('input'); box.id = 'vodka-folder'; box.value = launcherPath; box.style.flex = '1';
+    box.placeholder = box.title = launcherPathFor === 'darner' ? 'The folder darner is in (the one with darner.exe)' : 'The folder VODKA is in (the one with vodka.exe)';
+    const use = button('Use this folder', '', () => { if (box.value.trim()) pickLauncher(l.choices.find(c => c.id === launcherPathFor), box.value.trim()); }); use.id = 'vodka-use';
+    box.oninput = () => launcherPath = box.value;
+    box.onkeydown = e => { if (e.key === 'Enter') use.onclick(); };
+    row.append(box, use); el.append(row); if (!launcherPicking) box.focus();
+  }
+  // one pick at a time: the folder dialog can be open for a while
+  if (launcherPicking) el.querySelectorAll('button, input').forEach(b => b.disabled = true);
+}
+async function pickLauncher(c, typed = '', folder = '') {
+  if (launcherPicking) return;
+  // VODKA is wherever it was unpacked: the system's folder dialog (on Windows, from the server), or a path typed into the page. Picked again, it asks again
+  // darner has a usual place, so it only asks with its own button (`folder`)
+  const ask = folder === 'ask' || (c.id === 'vodka' && (!c.root || launcher.id === 'vodka'));
+  const types = !navigator.platform.startsWith('Win');
+  if (ask && types && !typed) { launcherPath ??= ''; launcherPathFor = c.id; launcherPick = true; return showLauncher(); }
+  launcherPicking = true; showLauncher();
+  try {
+    const l = await (await api(`/api/launcher?id=${c.id}` + (ask ? '&ask=1' : folder === 'usual' ? '&usual=1' : '') + (typed ? '&folder=' + enc(typed) : ''), { method: 'POST' })).json();
+    launcherPicking = false;
+    if (l.cancelled) return showLauncher();
+    launcher = l; modsShown = l.root;
+    // (the Player page names the folder under its list)
+    if (l.unsaved || !onPlayer()) toast(`Mods go into ${l.root}.` + (l.unsaved ? ` It could not be saved, so vicerpf asks again next time: ${l.unsaved}` : ''), l.unsaved ? 12000 : 5000);
+    launcherDone(l.root); loader(); installed();
+  } catch (e) {
+    launcherPicking = false;
+    toast('Not changed: ' + e.message, 9000);
+    await loadLauncher().catch(showLauncher);
+    // the folder picked before is gone, so the path is asked for
+    if ((c.id === 'vodka' || c.id === 'darner') && types && !launcher.choices.find(x => x.id === c.id).root) { launcherPath ??= ''; launcherPathFor = c.id; showLauncher(); }
+  }
+}
 // the installed mods, each with an Uninstall (the manager's `mod list` and `mod uninstall`)
 const installed = () => api('/api/mods').then(r => r.json()).then(l => {
-  $('#modsroot').textContent = 'In ' + l.root;
+  modsShown = l.root;
+  // it names mods that may be installed again by now
+  if (launcher?.warning) loadLauncher().catch(() => {});
+  // no folder is the player's before the pick: only named when mods are in it already
+  $('#modsroot').textContent = l.mods.length || launcher?.chosen ? 'In ' + l.root : '';
   const ul = $('#mods'); ul.innerHTML = '';
+  drawPlayer(l);
   liveOn = l.live; $('#live').textContent = 'Live: ' + (l.live ? 'on' : 'off');
   l.mods.forEach((m, i) => {
     const li = document.createElement('li');
@@ -297,8 +533,8 @@ const installed = () => api('/api/mods').then(r => r.json()).then(l => {
       <span title="${esc(m.description || '')}">${esc(m.name)} ${esc(m.version || '')}${m.author ? ' by ' + esc(m.author) : ''} · ${m.files} file${m.files === 1 ? '' : 's'} · game ${esc(m.build || '?')}</span><button class="go" title="Remove this mod and rebuild the others">Uninstall</button>`;
     const move = async to => {
       li.querySelectorAll('button').forEach(x => x.disabled = true);
-      try { await api(`/api/order?name=${enc(m.name)}&to=${to}`, { method: 'POST' }); toast(`${m.name} is now ${to} of ${l.mods.length}.`); }
-      catch (e) { toast('Not moved: ' + e.message, 9000); }
+      try { modsChanged(await api(`/api/order?name=${enc(m.name)}&to=${to}&root=${enc(l.root)}`, { method: 'POST' }).then(r => r.json()), `${m.name} is now ${to} of ${l.mods.length}.`); }
+      catch (e) { toast('Not moved: ' + e.message, 9000); refused(e); }
       installed();
     };
     li.querySelector('.up').onclick = () => move(i);
@@ -306,48 +542,400 @@ const installed = () => api('/api/mods').then(r => r.json()).then(l => {
     const b = li.querySelector('.go');
     b.onclick = async () => {
       b.disabled = true; b.textContent = 'Uninstalling…';
-      try { await api('/api/uninstall?name=' + enc(m.name), { method: 'POST' }); toast(`Uninstalled ${m.name}.`, 6000); }
-      catch (e) { toast('Not uninstalled: ' + e.message, 9000); }
+      try { modsChanged(await api(`/api/uninstall?name=${enc(m.name)}&root=${enc(l.root)}`, { method: 'POST' }).then(r => r.json()), `Uninstalled ${m.name}.`); }
+      catch (e) { toast('Not uninstalled: ' + e.message, 9000); refused(e); }
       installed(); loader();
     };
     ul.append(li);
   });
   if (!l.mods.length) ul.innerHTML = '<li style="color:var(--dim)">None installed.</li>';
-}).catch(e => { $('#mods').textContent = e.message; });
-$('#changes-btn').onclick = () => { const c = $('#changes'); c.style.display = c.style.display === 'block' ? 'none' : 'block'; $('#tools').style.display = 'none'; loader(); installed(); };
+  const off = l.all.filter(m => m.kind === 'archive' && !m.on).map(m => m.name);
+  if (off.length) ul.insertAdjacentHTML('beforeend', `<li style="color:var(--dim);overflow-wrap:anywhere">Off: ${esc(off.join(', '))}. The Player page turns them on.</li>`);
+  // an archive no installed mod uses that could not be deleted: the server says how to clear it
+  if (l.leftover) ul.insertAdjacentHTML('beforeend', `<li style="color:var(--warn);overflow-wrap:anywhere">${esc(l.leftover)}</li>`);
+}).catch(e => { $('#mods').textContent = e.message; $('#p-list').textContent = e.message; });
+
+// ---- Player: every mod in one list, to turn on and off ----
+const onPlayer = () => document.body.dataset.page === 'player';
+// the Changes panel, for what the Player page shows in place
+const openPanel = () => { if (!onPlayer()) { $('#changes').style.display = 'block'; $('#tools').style.display = 'none'; } };
+// `keep`: the person picked it, so the window opens on it the next time
+function showPage(page, keep) {
+  if (keep) api('/api/page?p=' + page, { method: 'POST' }).catch(() => {});
+  document.body.dataset.page = page;
+  $('#changes').style.display = $('#tools').style.display = 'none';
+  document.querySelectorAll('#pages button').forEach(b => b.toggleAttribute('aria-current', b.dataset.to === page));
+  // what both pages have goes along: the launcher, the mod loader's warning, and what an install said
+  for (const id of ['launcher', 'loader', 'modmsgs']) $(`${onPlayer() ? '#player' : '#changes'} [data-for=${id}]`).append($('#' + id));
+}
+document.querySelectorAll('#pages button').forEach(b => b.onclick = () => { showPage(b.dataset.to, true); if (onPlayer()) { loader(); installed(); } });
+const P_KINDS = { archive: 'Archive', asi: '.asi', lua: 'Lua' };
+// what is being done to a mod now, by its kind and id, and the switch or button the keyboard was on
+const pBusy = new Map();
+let pFocus = null;
+const pKey = m => m.kind + ':' + m.id;
+function pAbout(m) {
+  const kind = m.menu ? 'Menu (.asi)' : P_KINDS[m.kind] + (m.version ? ' ' + m.version : '');
+  // a Lua mod's own name can be another one than its folder's, which is what a person looks for to delete it
+  const by = [kind, m.author && 'by ' + m.author, m.kind === 'lua' && m.id !== m.name && 'in scripts\\' + m.id].filter(Boolean).join(', ');
+  return by + (m.aside ? '. ViceHook left it out after a crash. ViceMenu turns it on again, under Mods.' : m.menu ? ', only one is on at a time' : '');
+}
+function drawPlayer(l) {
+  const ul = $('#p-list'), at = document.activeElement?.closest?.('#p-list') ? document.activeElement.dataset.f : pFocus;
+  const known = !launcher || launcher.chosen, all = known ? l.all : [], archives = all.some(m => m.kind === 'archive');
+  $('#player').classList.toggle('none', !archives);
+  ul.innerHTML = all.length ? '' : `<li class="dim">${known ? 'No mods yet.' : 'Pick your launcher first. Its mods are listed here then.'}</li>`;
+  // one change of the archives at a time
+  const building = [...pBusy.keys()].some(k => k.startsWith('archive:'));
+  for (const m of all) {
+    const key = pKey(m), busy = pBusy.get(key), stop = busy || (building && m.kind === 'archive'), li = document.createElement('li');
+    li.className = m.on ? '' : 'off';
+    li.innerHTML = `<div><b>${esc(m.name)}</b><div class="dim">${busy ? esc(busy) : esc(pAbout(m))}</div></div>
+      ${m.kind === 'archive' ? `<button data-f="${esc(key)} out" aria-label="Uninstall ${esc(m.name)}" ${stop ? 'disabled' : ''}>Uninstall</button>` : ''}
+      <input type="checkbox" role="switch" class="switch" data-f="${esc(key)}" aria-label="${esc(m.name)}" ${m.on ? 'checked' : ''} ${stop || m.aside ? 'disabled' : ''}>`;
+    li.querySelector('.switch').onchange = e => pChange(l, m, e.target.checked ? 'Turning it on...' : 'Turning it off...', `/api/switch?kind=${m.kind}&id=${enc(m.id)}&on=${+e.target.checked}`, `${m.name} is ${e.target.checked ? 'on' : 'off'}.`);
+    const out = li.querySelector('button');
+    if (out) out.onclick = () => {
+      // asked once more, in place: the mod's files are gone after it
+      if (!out.sure) { out.sure = true; out.textContent = 'Uninstall it?'; setTimeout(() => { out.sure = false; out.textContent = 'Uninstall'; }, 5000); return; }
+      pChange(l, m, 'Uninstalling...', `/api/uninstall?closed=1&name=${enc(m.name)}`, `Uninstalled ${m.name}.`);
+    };
+    ul.append(li);
+  }
+  if (at) [...ul.querySelectorAll('[data-f]')].find(x => x.dataset.f === at)?.focus();
+  if (document.activeElement?.dataset?.f === pFocus) pFocus = null;
+  $('#p-note').textContent = [archives ? 'Turning an archive mod on or off rebuilds the archives it changes. For a big one that can take a few minutes.' : '', all.length ? 'Close the game before you change a mod.' : '', l.leftover || '', known ? 'The mods are in ' + l.root : '', all.some(m => m.kind === 'asi') ? 'To remove an .asi mod, delete its file there.' : '', all.some(m => m.kind === 'lua') ? 'To remove a Lua mod, delete its folder in scripts there.' : ''].filter(Boolean).join('\n');
+}
+async function pChange(l, m, now, url, done) {
+  pFocus = document.activeElement?.dataset?.f ?? null;
+  pBusy.set(pKey(m), now); drawPlayer(l);
+  try {
+    const r = await api(`${url}&root=${enc(l.root)}`, { method: 'POST' }).then(r => r.json());
+    // what an earlier change said is no longer so
+    $('#modmsgs').innerHTML = '';
+    modsChanged(r, done);
+  }
+  catch (e) { toast('Nothing was changed: ' + e.message, 9000); refused(e); }
+  pBusy.delete(pKey(m));
+  installed(); loader();
+}
+$('#p-install').onclick = () => pick('.zip', installZips, true);
+// a file put into the folder, or a menu's own switch, while this window was behind the others
+addEventListener('focus', () => { if (onPlayer() && !pBusy.size) installed(); });
+
+// ---- install a mod's zip: the button, or a drop anywhere in the window ----
+const openChanges = () => { openPanel(); loader(); installed(); };
+// what happened to a zip stays in the panel until the next one, where a toast would be gone before it is read
+function modMsg(text, bad) {
+  const el = document.createElement('div');
+  el.say = (t, b) => { el.textContent = t; el.classList.toggle('bad', !!b); };
+  el.say(text, bad); $('#modmsgs').append(el); el.scrollIntoView({ block: 'nearest' });
+  return el;
+}
+// what a change warned of, but not of an archive the list of installed mods names: that line goes when the archive does
+const notesOf = r => r.notes.filter(n => !r.leftovers.some(p => n.startsWith(p + ' ')));
+// a change to the installed mods is done: what it warned of stays in the panel
+const modsChanged = (r, text) => {
+  const notes = notesOf(r);
+  if (!notes.length) return toast(text, 6000);
+  if (!waiting) $('#modmsgs').innerHTML = '';
+  modMsg([text, ...notes].join('\n'), true);
+};
+// a mod for another game version: the person says whether it is installed anyway
+const askAnyway = (el, why) => new Promise(done => {
+  el.say(why + '\nIt may not work, or stop the game from starting. Look for a newer version of the mod first.', true);
+  el.append(document.createElement('br'));
+  for (const [text, yes] of [['Install it anyway', true], ['Cancel', false]]) {
+    const b = document.createElement('button');
+    b.textContent = text; b.onclick = () => done(yes); el.append(b);
+  }
+  el.scrollIntoView({ block: 'nearest' });
+});
+async function installZip(f, el, root) {
+  const closed = onPlayer() ? '&closed=1' : '';
+  const send = force => fetch(u(`/api/install?name=${enc(f.name)}&root=${enc(root)}${force ? '&force=1' : ''}${closed}`), { method: 'POST', body: f });
+  try {
+    if (f.size > 2 ** 34) throw new Error('it is larger than 16 GB, the most this window takes.');
+    el.say(`Installing ${f.name}...`);
+    let r = await send(false);
+    if (r.status === 409) {
+      if (!await askAnyway(el, (await r.json()).error)) return el.say(`${f.name} was not installed.`);
+      el.say(`Installing ${f.name}...`);
+      r = await send(true);
+    }
+    if (!r.ok) throw new Error(await r.text());
+    const m = await r.json();
+    el.say([`Installed ${m.installed}. ` + (m.warning ? 'The game still needs the mod loader before it opens it: see the top of this panel.' : m.old ? '' : 'Start the game as usual.'), ...(m.old ? ['Warning: ' + m.old] : []), ...notesOf(m)].join('\n'), m.warning || m.old || notesOf(m).length);
+  } catch (e) {
+    // fetch says only "Failed to fetch" when the file is gone or vicerpf is closed
+    el.say(`${f.name} was not installed: ` + (e instanceof TypeError ? 'the file could not be sent. Check that it is still there and that vicerpf is still running, then try again.' : e.message), true);
+    refused(e);
+  }
+  loader(); installed();
+}
+// one after another, in the order they were dropped: that is their load order
+let installs = Promise.resolve(), waiting = 0;
+async function installZips(files, skipped = []) {
+  const ready = await launcherReady();
+  if (!ready) return;
+  // a zip can be dropped before the panel was ever opened: no list has named the folder then
+  const root = ready === true ? modsShown ?? launcher.root ?? '' : ready;
+  openChanges();
+  if (!waiting) $('#modmsgs').innerHTML = '';
+  if (skipped.length) modMsg('Not installed, only a .zip is: ' + skipped.join(', '), true);
+  for (const f of files) {
+    const el = modMsg(`${f.name} is waiting.`);
+    waiting++;
+    installs = installs.then(() => installZip(f, el, root)).finally(() => waiting--);
+  }
+}
+$('#install-mod').onclick = () => pick('.zip', installZips, true);
+const hasFiles = e => !!e.dataTransfer && e.dataTransfer.types.includes('Files');
+// a drop no element takes would open the file in place of this page
+addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); $(onPlayer() ? '#p-drop' : '#g5 .box.start')?.classList.add('drop'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) $(onPlayer() ? '#p-drop' : '#g5 .box.start')?.classList.remove('drop'); });
+addEventListener('drop', e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  g5drop(e.dataTransfer);
+});
+// before any element sees it: a zip on an entry is a mod too, not a replacement
+addEventListener('drop', e => {
+  if (!hasFiles(e)) return;
+  if (![...e.dataTransfer.files].some(f => /\.zip$/i.test(f.name))) return;
+  e.preventDefault(); e.stopPropagation();
+  g5drop(e.dataTransfer);
+}, true);
+
+// ---- a mod made for GTA V: dropped, looked at, and added with one button ----
+// what is on the screen: start, reading, found, working, done, no or failed. The server fills in the rest
+let g5 = { at: 'start' };
+const G5_KINDS = { car: 'a car', van: 'a van', bike: 'a motorbike', ped: 'a ped', map: 'a map', handling: 'a handling file' };
+const G5_STEPS = ['Mod loader', 'Convert', 'Check', 'Install'];
+const g5time = s => s < 50 ? `about ${Math.max(10, Math.ceil(s / 10) * 10)} seconds` : `about ${Math.ceil(s / 60)} min`;
+const g5show = s => { g5 = s; if (onPlayer() && !['start', 'reading'].includes(s.at)) showPage('files'); if (!$('#g5')) { $('#view').innerHTML = '<div id="g5"></div>'; document.querySelectorAll('.row.sel').forEach(r => r.classList.remove('sel')); selected = null; } g5draw(); };
+const g5picked = () => g5.items.filter(m => !m.why && m.on !== false);
+// what it is built on, or what it changes, in one line
+function g5about(m) {
+  if (m.kind === 'handling') return `It changes how ${m.base ? `the ${esc(m.base)} drives` : 'these cars drive'}. Takes ${g5time(m.secs)}.`;
+  const called = m.kind === 'map' ? '' : `It will be called <b>${esc(m.name)}</b>.<br>`;
+  return `${called}${m.base ? `Built on ${m.kind === 'ped' ? '' : 'the '}${esc(m.base)}. ` : ''}Takes ${g5time(m.secs)}.`;
+}
+// where a map goes: the spot is filled in, so nothing has to be typed
+const g5where = m => m.kind !== 'map' ? '' : `<div class="ask" data-n="${m.n}"><b>Where should it stand?</b>
+  <label class="radio"><input type="radio" name="g5at${m.n}" value="" ${m.own ? '' : 'checked'}><span>Use this spot <span class="dim">(${esc(m.place)})</span></span></label>
+  <label class="radio"><input type="radio" name="g5at${m.n}" value="1" ${m.own ? 'checked' : ''}><span>Another spot</span></label>
+  ${m.own ? `<input data-o="at" value="${esc(m.at)}" placeholder="x y z" title="The spot in the game: x y z">` : ''}</div>`;
+// what can be changed, and does not have to be
+function g5options(m) {
+  const line = (text, field) => `<span>${text}</span>${field}`, box = (o, more = '') => `<input data-o="${o}" value="${esc(m[o] ?? '')}" ${more}>`;
+  const list = (o, all) => `<select data-o="${o}">${all.map(x => `<option ${x === m[o] ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+  const tick = (o, text) => `<label><input type="checkbox" data-o="${o}" ${m[o] ? 'checked' : ''}> ${text}</label>`;
+  const rows = [];
+  if (m.kind !== 'handling') rows.push(line('Name in the game', box('name', 'maxlength="24" spellcheck="false"')));
+  if (['car', 'van', 'bike'].includes(m.kind)) rows.push(line('Shown name', box('shown')));
+  if (m.bases?.length) rows.push(line(m.kind === 'handling' ? 'Car to change' : 'Build on', list('base', m.bases)));
+  if ('colour' in m) rows.push(line('Color', box('colour', 'type="color"')));
+  if (m.wears?.length) rows.push(line('Hair and clothes', list('wear', m.wears)));
+  if (m.kind === 'map') rows.push(line('Turn (degrees)', box('turn', 'type="number" min="0" max="359"')), line('Lamps', tick('lamps', 'Add lamps under the ceilings')));
+  if (m.kind !== 'handling') rows.push(line('Files', tick('keep', 'Keep the converted files')));
+  return `<div class="opts" data-n="${m.n}">${g5.items.length > 1 ? `<b>${esc(m.title)}</b>` : ''}${rows.join('')}</div>`;
+}
+const g5launcher = () => !launcher ? '' : launcher.chosen && !g5.asks ? (launcher.fixed ? '' : `<p class="dim">Launcher: ${esc(launcher.name)}. <button data-g="launcher">Change</button></p>`) : `<div class="ask"><b>Which launcher do you play with?</b><div class="bar">${launcher.choices.map(c => `<button data-l="${esc(c.id)}">${esc(c.name)}${c.found ? ' (found)' : ''}</button>`).join('')}</div></div>`;
+// a spot is three numbers
+const g5spot = m => !m.own || /^(-?\d+(\.\d+)?[\s,]+){2}-?\d+(\.\d+)?$/.test(m.at.trim());
+const g5ready = () => !!launcher?.chosen && g5picked().length > 0 && g5picked().every(g5spot);
+function g5found() {
+  const [m] = g5.items, on = g5picked(), many = g5.items.length > 1, wait = !g5ready();
+  const head = many ? `<h1>There are ${g5.items.length} mods in this file</h1>` + g5.items.map(x => `<label class="tick"><input type="checkbox" data-t="${x.n}" ${x.why ? 'disabled' : x.on === false ? '' : 'checked'}><span class="${x.why ? 'dim' : ''}">${esc(x.title)}${x.why ? ': ' + esc(x.why) : ', ' + G5_KINDS[x.kind]}</span></label>`).join('')
+    : `<h1>It's ${G5_KINDS[m.kind]}: ${esc(m.title)}</h1><p>${g5about(m)}</p>`;
+  return `<div class="box">${head}${on.map(g5where).join('')}${g5launcher()}
+    <div class="foot"><button class="primary big" data-g="add" ${wait ? 'disabled' : ''}>Add ${many ? on.length + ' ' : ''}to GTA VI</button><button class="big" data-g="start">Cancel</button></div>
+    ${on.length ? `<details ${g5.open ? 'open' : ''}><summary>More options</summary>${on.map(g5options).join('')}</details>` : ''}</div>`;
+}
+function g5done() {
+  const names = g5.added.map(m => m.kind === 'map' ? m.title : m.kind === 'handling' ? m.base || m.title : m.name), spawn = g5.added.filter(m => m.kind !== 'map' && m.kind !== 'handling');
+  const copy = s => `<code>${esc(s)}</code> <button data-c="${esc(s)}">Copy</button>`;
+  const head = g5.added.every(m => m.kind === 'handling') ? `Done. ${g5.added.some(m => !m.base) ? `${esc(names.join(', '))} have` : `The ${esc(names.join(', '))} has`} the new handling.` : `Done. ${esc(names.join(', ').replace(/, ([^,]*)$/, ' and $1'))} ${names.length > 1 ? 'are' : 'is'} in GTA VI.`;
+  const said = [...new Set(g5.added.flatMap(m => m.differs))];
+  return `<div class="box"><h1>${head}</h1>
+    ${spawn.length ? `<p>Spawn ${spawn.length > 1 ? 'them by these names' : 'it by this name'}: ${spawn.map(m => copy(m.name)).join(' ')}</p>${g5.menu ? '<p class="dim">With ViceMenu: F4, Spawn, Spawn by name or key.</p>' : ''}` : ''}
+    ${g5.added.filter(m => m.kind === 'map').map(m => `<p>Go to ${esc(m.title)} at this spot: ${copy(m.go)}</p>${g5.menu ? '<p class="dim">With ViceMenu: F4, Teleport, Places, Go to coordinates.</p>' : ''}`).join('')}
+    ${g5.menu || g5.added.every(m => m.kind === 'handling') ? '' : `<p>You need a mod menu to ${spawn.length ? 'spawn it' : 'get there'}, such as <a href="https://vicehook.com" target="_blank">ViceMenu</a>.</p>`}
+    ${said.length ? `<p style="margin-top:16px">Not the same as in GTA V:</p><ul class="differs" style="margin-top:4px">${said.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}
+    ${(g5.kept ?? []).map(k => `<p>${k ? `The converted files are in <code>${esc(k)}</code>` : 'The converted files could not be kept.'}</p>`).join('')}
+    <div class="foot"><button class="primary big" data-g="start">Add another</button><button class="big" data-g="undo">Undo</button></div></div>`;
+}
+const G5_SCREENS = {
+  start: () => `<div class="box start"><h1>Drop a GTA V mod here</h1><p class="dim">a .zip, .oiv, .rpf, a folder or files</p>
+    <button class="primary big" data-g="pick">Choose a file...</button><p style="margin-top:22px">Cars, vans, bikes, peds, maps, handling</p>
+    <p><a href="https://vicehook.com/vicerpf/wiki/gta5-window.html" target="_blank">How it works</a></p></div>
+    <p class="dim" style="text-align:center;margin-top:18px;font-size:13px">To look inside the game's own files, choose one on the left.</p>`,
+  reading: () => `<div class="box"><h1>Looking at ${esc(g5.file)}...</h1></div>`,
+  found: g5found,
+  working: () => `<div class="box"><h1>Adding ${esc(g5.name)}...</h1>${g5.of > 1 ? `<p class="dim">${g5.i} of ${g5.of}</p>` : ''}
+    <ul class="steps">${G5_STEPS.map((s, i) => `<li class="${i < g5.step ? 'ok' : i === g5.step ? 'now' : ''}">${i < g5.step ? '✓ ' : ''}${s}</li>`).join('')}</ul>
+    ${g5.note ? `<p>${esc(g5.note)}</p>` : ''}<div class="foot"><button class="big" data-g="cancel">Cancel</button></div></div>`,
+  done: g5done,
+  no: () => `<div class="box"><h1>This can't be added to GTA VI.</h1><p>${esc(g5.why)}</p><div class="foot"><button class="primary big" data-g="start">Try another file</button></div></div>`,
+  failed: () => `<div class="box"><h1>${esc(g5.title || 'It was not added.')}</h1><p>${esc(g5.why)}</p><div class="foot">${g5.replace ? '<button class="primary big" data-g="replace">Replace it</button>' : '<button class="primary big" data-g="again">Try again</button>'}
+    ${g5.details ? `<button class="big" data-c="${esc(g5.details)}">Copy the details</button>` : ''}<button class="big" data-g="start">Cancel</button></div></div>`,
+};
+// a file, or everything in a folder with its place in it
+async function g5files(entry, at = '') {
+  if (entry.isFile) return [[at + entry.name, await new Promise((ok, no) => entry.file(ok, no))]];
+  const all = [], dir = entry.createReader();
+  // a reader gives a hundred at a time, and then none
+  for (let some; (some = await new Promise((ok, no) => dir.readEntries(ok, no))).length;) for (const e of some) all.push(...await g5files(e, at + entry.name + '/'));
+  return all;
+}
+const g5post = (what, more = '', body) => api(`/api/gta5/${what}?set=${enc(g5.set ?? '')}${more}`, { method: 'POST', body }).then(r => r.json());
+const g5fail = e => g5show({ ...g5, at: 'failed', why: 'Something went wrong, and nothing was changed.', details: e.message });
+// what was dropped, folders too. The browser forgets the drop at the first wait, so all of it is asked for before that
+async function g5drop(from) {
+  document.querySelectorAll('.drop').forEach(x => x.classList.remove('drop'));
+  const all = [...from.items].filter(i => i.kind === 'file').map(i => [i.webkitGetAsEntry?.(), i.getAsFile()]), files = [];
+  try { for (const [entry, f] of all) files.push(...entry?.isDirectory ? await g5files(entry) : [[f.name, f]]); } catch (e) { return toast('It could not be read: ' + e.message, 9000); }
+  if (files.length) g5take(files); else toast('That folder is empty.', 5000);
+}
+async function g5take(files) {
+  if (['reading', 'working'].includes(g5.at)) return toast('One moment, vicerpf is still busy with the mod before this one.', 5000);
+  g5show({ at: 'reading', file: files.length > 1 ? files[0][0].includes('/') ? files[0][0].split('/')[0] : `${files.length} files` : files[0][0] });
+  try {
+    g5.set = (await g5post('new')).set;
+    for (const [path, f] of files) await g5post('file', '&path=' + enc(path), f);
+    const s = await g5post('find');
+    if (s.at === 'gtavi') {
+      // made for GTA VI already: the Changes panel installs it
+      g5show({ at: 'start' });
+      const zips = files.filter(([path]) => /^[^/]+\.zip$/i.test(path)).map(x => x[1]);
+      if (zips.length) return installZips(zips, files.map(x => x[1]).filter(f => !zips.includes(f)).map(f => f.name));
+      return toast('This mod is made for GTA VI already. Drop its .zip to install it.', 9000);
+    }
+    // there is room for one map
+    s.items?.filter(m => m.kind === 'map' && !m.why).slice(1).forEach(m => m.on = false);
+    // the only launcher there is needs no question
+    const there = launcher?.choices.filter(c => c.found) ?? [];
+    if (s.items && launcher && !launcher.chosen && there.length === 1) await pickLauncher(there[0]);
+    g5show({ ...g5, ...s });
+  } catch (e) { g5fail(e); }
+}
+// Shows how far the server is until `work`, the request that does it, is answered. Without one, or when it was cut off, the server's
+// state says when it is over. While it works another entry can be looked at; what came of it is shown over that
+async function g5watch(work) {
+  const set = g5.set;
+  let end, lost;
+  work?.then(s => end = s, e => lost = e);
+  while (!end) {
+    await new Promise(ok => setTimeout(ok, 400));
+    const s = await api('/api/gta5/state?set=' + enc(set)).then(r => r.json()).catch(() => null);
+    if (end) break;
+    if (s?.at === 'working') { g5 = { ...g5, ...s }; g5draw(); }
+    else if (lost || !work) end = s && s.at !== 'found' ? s : { at: 'failed', why: 'Something went wrong, and nothing was changed.', details: lost?.message };
+  }
+  g5show(end.at === 'start' ? end : { ...g5, ...end });
+  loader(); installed();
+}
+function g5add(more = '') {
+  const items = g5picked().map(m => ({ ...m, at: m.own ? m.at : null }));
+  g5show({ ...g5, at: 'working', name: items[0].title, i: 1, of: items.length, step: 0, note: null });
+  g5watch(g5post('add', `&root=${enc(launcher.root ?? modsShown ?? '')}${more}`, JSON.stringify(items)));
+}
+const G5_ACTS = {
+  start: () => g5show({ at: 'start' }),
+  pick: () => pick('.zip,.rar,.7z,.oiv,.rpf,.yft,.ydd,.ydr,.ytd,.ymap,.ytyp,.ybn,.meta', fs => g5take(fs.map(f => [f.name, f])), true),
+  add: () => g5add(),
+  // what could not be taken out goes first
+  again: () => g5.undo ? G5_ACTS.undo() : g5.items ? g5add() : g5show({ at: 'start' }),
+  replace: () => g5add('&replace=1'),
+  cancel: () => g5post('cancel').catch(g5fail),
+  undo: () => { document.querySelectorAll('#g5 button').forEach(b => b.disabled = true); g5watch(g5post('undo')); },
+  launcher: () => { g5.asks = true; g5draw(); },
+};
+function g5draw() {
+  const el = $('#g5');
+  if (!el) return;
+  el.innerHTML = G5_SCREENS[g5.at]();
+  const item = e => g5.items.find(m => m.n === +e.closest('[data-n]').dataset.n);
+  el.querySelectorAll('[data-g]').forEach(b => b.onclick = () => G5_ACTS[b.dataset.g]());
+  el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.c).then(() => { b.textContent = 'Copied'; }, () => toast('It could not be copied. Select it and press Ctrl+C.', 5000)));
+  el.querySelectorAll('[data-t]').forEach(b => b.onchange = () => {
+    const it = g5.items.find(m => m.n === +b.dataset.t);
+    if (b.checked && it.kind === 'map') g5.items.filter(m => m.kind === 'map').forEach(m => m.on = false);
+    it.on = b.checked; g5draw();
+  });
+  el.querySelectorAll('[data-o]').forEach(b => b.onchange = () => { item(b)[b.dataset.o] = b.type === 'checkbox' ? b.checked : b.value.trim(); if (!b.closest('.ask')) g5draw(); });
+  // the button waits for a whole spot
+  el.querySelectorAll('[data-o=at]').forEach(b => b.oninput = () => { item(b).at = b.value.trim(); el.querySelector('[data-g=add]').disabled = !g5ready(); });
+  el.querySelectorAll('input[type=radio]').forEach(b => b.onchange = () => { item(b).own = !!b.value; g5draw(); });
+  el.querySelectorAll('[data-l]').forEach(b => b.onclick = async () => {
+    const c = launcher.choices.find(x => x.id === b.dataset.l);
+    // away from Windows VODKA's folder is typed, in the panel that has the box for it
+    if (c.id === 'vodka' && !navigator.platform.startsWith('Win')) await launcherReady(); else await pickLauncher(c);
+    g5.asks = false; g5draw();
+  });
+  const more = el.querySelector('details');
+  if (more) more.ontoggle = () => { g5.open = more.open; };
+}
+$('#g5-btn').onclick = () => { showPage('files'); g5show(['done', 'no', 'failed'].includes(g5.at) ? { at: 'start' } : g5); };
+g5draw();
+// the window calls this when it is closed while the installed mods change (gui.rs, `window`)
+function closing() { toast('vicerpf is finishing the change to your mods. This window closes when it is done.', 1e9); }
+$('#changes-btn').onclick = () => { if (onPlayer()) showPage('files'); const c = $('#changes'); c.style.display = c.style.display === 'block' ? 'none' : 'block'; $('#tools').style.display = 'none'; if (c.style.display === 'none') launcherDone(false); loadLauncher().catch(e => toast('The launcher could not be read: ' + e.message, 9000)).then(loader); installed(); };
 $('#build').onclick = async () => {
+  const ready = await launcherReady();
+  if (!ready || $('#build').disabled) return;
   const b = $('#build'); b.disabled = true; b.textContent = 'Building…';
   try {
     const f = id => enc($(id).value.trim());
-    const r = await (await api(`/api/build?name=${f('#modname')}&version=${f('#modver')}&author=${f('#modauthor')}&description=${f('#moddesc')}`, { method: 'POST' })).json();
-    toast(`Installed ${r.installed} in ${r.mods}. ` + (r.warning ? 'The game opens it only with the mod loader (vicerpf_mods.dll), which is not in that folder yet: the Changes panel copies it there; then start the game as usual.' : 'The mod loader (vicerpf_mods.dll) in that folder makes the game open it: start the game as usual.'), r.warning ? 20000 : 8000);
+    const r = await (await api(`/api/build?name=${f('#modname')}&version=${f('#modver')}&author=${f('#modauthor')}&description=${f('#moddesc')}&root=${enc(ready === true ? modsShown ?? '' : ready)}`, { method: 'POST' })).json();
+    toast(`Installed ${r.installed} in ${r.mods}. ` + (r.warning ? 'The game opens it only with the mod loader (vicerpf_mods.dll), which is not in that folder yet: the Changes panel copies it there' + (r.old ? '.' : '; then start the game as usual.') : r.old ? '' : 'The mod loader (vicerpf_mods.dll) in that folder makes the game open it: start the game as usual.') + (r.old ? ' Warning: ' + r.old : ''), r.warning || r.old ? 20000 : 8000);
+    if (notesOf(r).length) { if (!waiting) $('#modmsgs').innerHTML = ''; openChanges(); modMsg(['Installed ' + r.installed + '.', ...notesOf(r)].join('\n'), true); }
     loader(); installed();
-  } catch (e) { toast('Build failed: ' + e.message, 9000); }
+  } catch (e) { toast('Build failed: ' + e.message, 9000); refused(e); }
   b.textContent = 'Build and install'; b.disabled = !staged.length;
 };
 $('#check').onclick = () => startJob('mod-check');
-$('#redeploy').onclick = () => startJob('redeploy');
+$('#redeploy').onclick = () => startJob('redeploy', undefined, modsShown ?? '');
 let liveOn = false;
 $('#live').onclick = async () => {
-  if (!liveOn) return startJob('live').then(installed);
+  if (!liveOn) {
+    const ready = await launcherReady();
+    return ready && startJob('live', undefined, ready === true ? modsShown ?? '' : ready).then(installed);
+  }
   const j = (await (await api('/api/jobs')).json()).find(j => j.kind === 'live' && j.running);
   if (j) { await api('/api/job-stop?id=' + j.id, { method: 'POST' }); toast('Live stopping: the installed mods get their own archives back.', 6000); }
   setTimeout(installed, 1500);
 };
 
 // ---- jobs: vicerpf run in the background for the page (Tools panel, Check, Redeploy, Live) ----
-let shownJob = null, logNext = 0, jobTimer = null;
-async function startJob(kind, other) {
+let shownJob = null, logNext = 0, jobTimer = null, redeploys = 0;
+let jobsRun = false, jobWait = 1000;   // a job runs, as far as the page knows; the wait after a request that failed
+async function startJob(kind, other, root) {
   try {
-    const r = await (await api(`/api/job?kind=${kind}` + (other !== undefined ? '&other=' + enc(other) : ''), { method: 'POST' })).json();
+    const r = await (await api(`/api/job?kind=${kind}` + (other !== undefined ? '&other=' + enc(other) : '') + (root !== undefined ? '&root=' + enc(root) : ''), { method: 'POST' })).json();
     if (r.cancelled) return;
     $('#tools').style.display = 'block'; showJob(r.id);
-  } catch (e) { toast('Not started: ' + e.message, 9000); }
+  } catch (e) { toast('Not started: ' + e.message, 9000); refused(e); }
 }
-function showJob(id) { shownJob = id; logNext = 0; $('#joblog').textContent = ''; $('#joblog').hidden = false; $('#jobbar').hidden = false; pollJobs(); }
+function showJob(id) { shownJob = id; logNext = 0; $('#joblog').textContent = ''; $('#joblog').hidden = false; $('#jobbar').hidden = false; jobsRun = true; pollJobs(); }
 async function pollJobs() {
   clearTimeout(jobTimer);
-  const jobs = await (await api('/api/jobs')).json();
+  const id = shownJob, from = logNext;
+  let jobs, r;
+  try {
+    jobs = await (await api('/api/jobs')).json();
+    if (id !== null) r = await (await api(`/api/job-log?id=${id}&from=${from}`)).json();
+  } catch (e) {   // one failed request is not the end of a job: ask again
+    if (id !== null) $('#jobname').textContent = 'No answer about this job, asking again: ' + e.message;
+    clearTimeout(jobTimer);
+    // only while someone waits for the answer, and less often each time: the server may be gone
+    if (jobsRun || $('#tools').style.display === 'block') { jobTimer = setTimeout(pollJobs, jobWait); jobWait = Math.min(jobWait * 2, 10000); }
+    return;
+  }
+  jobWait = 1000;
+  if (id !== shownJob || from !== logNext) return;   // another job was picked meanwhile, or this part of the log is shown already
+  jobsRun = jobs.some(j => j.running);
   const ul = $('#jobs'); ul.innerHTML = '';
   for (const j of jobs.slice().reverse()) {
     const li = document.createElement('li');
@@ -356,8 +944,7 @@ async function pollJobs() {
     li.onclick = () => showJob(j.id);
     ul.append(li);
   }
-  if (shownJob !== null) {
-    const r = await (await api(`/api/job-log?id=${shownJob}&from=${logNext}`)).json();
+  if (r) {
     const pre = $('#joblog'), atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
     if (r.lines.length) { pre.textContent += r.lines.join('\n') + '\n'; if (atEnd) pre.scrollTop = pre.scrollHeight; }
     logNext = r.next;
@@ -365,11 +952,14 @@ async function pollJobs() {
     $('#jobname').textContent = j ? `${j.kind}: ${j.running ? 'running' : j.ended}` : '';
     $('#jobstop').hidden = !(j && j.running);
   }
-  if (jobs.some(j => j.running) || $('#tools').style.display === 'block') jobTimer = setTimeout(pollJobs, 1000);
-  if (!jobs.some(j => j.running && j.kind === 'live') && liveOn) installed();
+  if (jobsRun || $('#tools').style.display === 'block') { clearTimeout(jobTimer); jobTimer = setTimeout(pollJobs, 1000); }
+  // a redeploy that ended may have cleared what the list warns of
+  const ended = jobs.filter(j => !j.running && j.kind === 'redeploy').length;
+  if (ended !== redeploys) { redeploys = ended; installed(); }
+  else if (!jobs.some(j => j.running && j.kind === 'live') && liveOn) installed();
 }
 $('#jobstop').onclick = () => shownJob !== null && api('/api/job-stop?id=' + shownJob, { method: 'POST' }).then(pollJobs);
-$('#tools-btn').onclick = () => { const t = $('#tools'); t.style.display = t.style.display === 'block' ? 'none' : 'block'; $('#changes').style.display = 'none'; pollJobs(); };
+$('#tools-btn').onclick = () => { if (onPlayer()) showPage('files'); const t = $('#tools'); t.style.display = t.style.display === 'block' ? 'none' : 'block'; $('#changes').style.display = 'none'; launcherDone(false); pollJobs(); };
 document.querySelectorAll('[data-job]').forEach(b => b.onclick = () => startJob(b.dataset.job));
 // the other build: the system's folder dialog (on Windows, from the server), or a path typed in
 $('#diff').onclick = () => {
@@ -379,7 +969,8 @@ $('#diff').onclick = () => {
 };
 
 // ---- entry view ----
-async function select(row, path) {
+// `only`: what the filter of its textures starts with
+async function select(row, path, only = '') {
   document.querySelectorAll('.row.sel').forEach(r => r.classList.remove('sel'));
   row.classList.add('sel'); selected = path;
   history.replaceState(null, '', '#' + path);
@@ -387,8 +978,12 @@ async function select(row, path) {
   v.innerHTML = `<h2>${esc(path.slice(1))}</h2><div class="meta">Reading…</div>`;
   let info;
   try { info = await (await api('/api/info?p=' + enc(path))).json(); }
-  catch (e) { v.querySelector('.meta').textContent = e.message; return; }
+  catch (e) {
+    if (selected === path) v.querySelector('.meta').textContent = e.message;
+    return;
+  }
   if (selected !== path) return;
+  info.only = only;
   const name = path.split('/').pop();
   const store = info.what === 'texture store';   // its bytes are not served and it is not replaced whole: no Extract, Hex, Replace or drop zone
   const kinds = { xml: 'game data', table: 'text table', textures: 'texture dictionary', audio: 'audio (AWC)', model: 'model', text: 'text', binary: 'binary' };
@@ -418,11 +1013,14 @@ async function select(row, path) {
 
 // a preview that fails says why, rather than staying on "Decoding…"
 async function preview(path, info) {
-  try { await showPreview(path, info); }
-  catch (e) { const pane = $('#pane'); if (pane) pane.innerHTML = `<div class="meta">Not shown: ${esc(e.message)}</div>`; }
-}
-async function showPreview(path, info) {
+  if (selected !== path) return;
   const pane = $('#pane');
+  try { await showPreview(path, info, pane); }
+  catch (e) { if (pane) pane.innerHTML = `<div class="meta">Not shown: ${esc(e.message)}</div>`; }
+}
+async function showPreview(path, info, pane) {
+  // another entry can be picked while this one loads: its buttons must not send this one's text
+  const left = () => selected !== path || !pane.isConnected;
   pane.innerHTML = '<div class="meta">Decoding…</div>';
   if (info.kind === 'textures') {
     // a replaced texture's card shows the staged file (&staged=, new each time); its PNG button the game's texture
@@ -431,11 +1029,11 @@ async function showPreview(path, info) {
     const hdr = t => [95, 96, 10, 34, 41, 54].includes(t.dxgi) && !rep(t);
     const src = (t, ev) => u('/api/tex?p=' + enc(path) + '&i=' + t.i + (rep(t) ? '&staged=' + Date.now() : '') + (hdr(t) ? '&ev=' + ev : ''));
     const anyHdr = info.textures.some(hdr);
-    pane.innerHTML = `${anyHdr ? '<div class="meta">Exposure <input id="ev" type="range" min="-8" max="8" step="0.5" value="0"> <span id="evn">0</span> stops (HDR textures)</div>' : ''}<div class="grid">${info.textures.map(t => `
+    pane.innerHTML = `${info.textures.length > 1 ? `<div class="bar"><input id="xf" placeholder="Filter ${info.textures.length} textures by name${info.textures[0].hash ? ' or hash' : ''}…" style="flex:1"></div><div class="meta" id="xfn" hidden></div>` : ''}${anyHdr ? '<div class="meta">Exposure <input id="ev" type="range" min="-8" max="8" step="0.5" value="0"> <span id="evn">0</span> stops (HDR textures)</div>' : ''}<div class="grid">${info.textures.map(t => `
       <div class="card" data-i="${t.i}">
         <img loading="lazy" src="${src(t, 0)}" alt="">
         <div class="n">${esc(t.name)}</div>
-        <div class="d">${t.w}×${t.h} · DXGI ${t.dxgi} · ${t.levels} mip${t.levels > 1 ? 's' : ''}${rep(t) ? ' · <span class="staged">replaced</span>' : ''}</div>
+        <div class="d">${t.w}×${t.h} · DXGI ${t.dxgi} · ${t.levels} mip${t.levels > 1 ? 's' : ''}${t.hash && !t.name.includes(t.hash) ? ' · ' + t.hash : ''}${rep(t) ? ' · <span class="staged">replaced</span>' : ''}</div>
         <div class="acts"><a href="${u('/api/tex?p=' + enc(path) + '&i=' + t.i)}" download="${esc(t.file)}.png"><button>PNG</button></a><button class="rep">Replace…</button></div>
       </div>`).join('')}</div>`;
     pane.querySelectorAll('.card').forEach(c => {
@@ -445,20 +1043,36 @@ async function showPreview(path, info) {
       c.querySelector('.rep').onclick = () => pick('.png,.dds,image/png', go);
       dropTarget(c, go);
     });
-    if (anyHdr) $('#ev').onchange = e => {
-      $('#evn').textContent = e.target.value;
+    const xf = pane.querySelector('#xf');
+    if (xf) {
+      const show = () => {
+        info.only = xf.value;   // a replaced texture draws the pane again: it keeps the filter
+        const q = xf.value.trim().toLowerCase(), h = q.replace(/^0x/, '');
+        let n = 0;
+        pane.querySelectorAll('.card').forEach(c => {
+          const t = info.textures[c.dataset.i], on = !h || t.name.toLowerCase().includes(q) || t.file.toLowerCase().includes(q) || (t.hash ?? t.name.toLowerCase()).includes(h);
+          c.style.display = on ? '' : 'none'; n += on;
+        });
+        const said = pane.querySelector('#xfn');
+        said.hidden = !h; said.textContent = n ? `${n} of ${info.textures.length} textures` : `No texture here has that in its name${info.textures[0].hash ? ' or hash' : ''}.`;
+      };
+      xf.value = info.only ?? ''; xf.oninput = show; show();
+    }
+    if (anyHdr) pane.querySelector('#ev').onchange = e => {
+      pane.querySelector('#evn').textContent = e.target.value;
       pane.querySelectorAll('.card').forEach(c => { const t = info.textures[c.dataset.i]; if (hdr(t)) c.querySelector('img').src = src(t, e.target.value); });
     };
   } else if (info.kind === 'audio') {
     const one = info.streams.length === 1;
-    const pcm = s => s.codec === 0, ext = s => pcm(s) ? 'wav' : 'opus';
+    const pcm = s => s.codec === 0, reverb = s => s.codec === 2, xma = s => s.codec === 5;
+    const known = s => pcm(s) || reverb(s) || xma(s) || s.codec === 11, ext = s => pcm(s) || reverb(s) ? 'wav' : xma(s) ? 'xma' : 'opus';
     pane.innerHTML = `<div class="grid">${info.streams.map(s => `
       <div class="card" data-i="${s.i}">
         <div class="n">${String(s.i).padStart(3, '0')} · ${s.hash}</div>
-        <div class="d">${s.samples && (pcm(s) || s.codec === 11) ? (s.samples / (pcm(s) ? s.rate : 48000)).toFixed(2) + ' s · ' : ''}${pcm(s) ? '16-bit PCM' : s.codec === 11 ? s.packets + ' packets' : 'codec 0x' + s.codec.toString(16).padStart(2, '0') + ', not decoded'}${s.music ? ' · music channel' : ''}</div>
-        ${pcm(s) || s.codec === 11 ? `<audio controls preload="none" src="${u('/api/audio?p=' + enc(path) + '&i=' + s.i)}"></audio>
-        <div class="acts"><a href="${u('/api/audio?p=' + enc(path) + '&i=' + s.i)}" download="${String(s.i).padStart(3, '0')}_${s.hash}.${ext(s)}"><button>${pcm(s) ? 'WAV' : 'Ogg Opus'}</button></a>
-        <button class="rep">Replace…</button></div>` : ''}
+        <div class="d">${s.samples && known(s) ? (s.samples / (s.codec === 11 ? 48000 : s.rate)).toFixed(2) + ' s · ' : ''}${pcm(s) ? '16-bit PCM' : reverb(s) ? 'reverb (impulse response), can\'t be replaced yet' : xma(s) ? 'XMA2, can be saved, not played or replaced here' : s.codec === 11 ? s.packets + ' packets' : 'codec 0x' + s.codec.toString(16).padStart(2, '0') + ', not decoded'}${s.music ? ' · music channel' : ''}</div>
+        ${known(s) ? `${xma(s) ? '' : `<audio controls preload="none" src="${u('/api/audio?p=' + enc(path) + '&i=' + s.i)}"></audio>`}
+        <div class="acts"><a href="${u('/api/audio?p=' + enc(path) + '&i=' + s.i)}" download="${String(s.i).padStart(3, '0')}_${s.hash}.${ext(s)}"><button>${pcm(s) || reverb(s) ? 'WAV' : xma(s) ? 'XMA' : 'Ogg Opus'}</button></a>
+        ${pcm(s) || s.codec === 11 ? '<button class="rep">Replace…</button>' : ''}</div>` : ''}
       </div>`).join('')}</div>`;
     pane.querySelectorAll('.card').forEach(c => {
       const s = info.streams[c.dataset.i];
@@ -470,10 +1084,20 @@ async function showPreview(path, info) {
     });
   } else if (info.kind === 'table') {
     const map = await (await api('/api/text?p=' + enc(path))).json();
-    const keys = Object.keys(map);
-    pane.innerHTML = `<div class="bar"><input id="tf" placeholder="Filter ${keys.length} labels…"><button id="tadd" title="A label this table does not have yet: by its name (hashed as the game's scripts hash it) or 0x and 8 hex digits">Add a label…</button><button class="primary" id="tsave" disabled>Stage edits</button></div>
+    const mine = await stagedText(path.slice(1) + '.json');
+    if (left()) return;
+    const keys = Object.keys(map), edits = {};
+    if (mine !== null) {   // a staged edit goes on: its labels may be spelled another way (a name, a letter case, or 0x and the hash)
+      const spelled = new Map(keys.map(k => [labelHash(k), k]));
+      for (const [k, t] of Object.entries(JSON.parse(mine))) {
+        const h = labelHash(k), known = spelled.get(h) ?? k;
+        if (!spelled.has(h)) { spelled.set(h, k); keys.unshift(k); map[k] = ''; edits[k] = t; }
+        else if (t !== map[known] || known in edits) edits[known] = t;
+      }
+    }
+    pane.innerHTML = `<div class="bar"><input id="tf" placeholder="Filter ${keys.length} labels…"><button id="tadd" title="A label this table does not have yet: by its name (hashed as the game's scripts hash it) or 0x and 8 hex digits">Add a label…</button><button class="primary" id="tsave" disabled>Stage edits</button>${mine !== null ? '<span class="staged">Showing your staged edit.</span>' : ''}</div>
       <table><thead><tr><th>Label</th><th>Text (click to edit)</th></tr></thead><tbody></tbody></table>`;
-    const tb = pane.querySelector('tbody'); const edits = {};
+    const tb = pane.querySelector('tbody'), find = pane.querySelector('#tf'), save = pane.querySelector('#tsave');
     const draw = f => {
       tb.innerHTML = '';
       let n = 0;
@@ -484,34 +1108,37 @@ async function showPreview(path, info) {
         const tr = document.createElement('tr');
         tr.innerHTML = `<td class="k">${esc(k)}</td><td contenteditable="plaintext-only" class="${k in edits ? 'edited' : ''}">${esc(t)}</td>`;
         const td = tr.lastChild;
-        td.oninput = () => { edits[k] = td.textContent; td.classList.add('edited'); $('#tsave').disabled = false; };
+        td.oninput = () => { edits[k] = td.textContent; td.classList.add('edited'); save.disabled = false; };
         tb.append(tr);
       }
     };
     draw('');
-    $('#tf').oninput = e => draw(e.target.value.toLowerCase());
-    $('#tadd').onclick = () => {
+    find.oninput = e => draw(e.target.value.toLowerCase());
+    pane.querySelector('#tadd').onclick = () => {
       const k = (prompt('The new label\'s name (for example MY_MOD_TITLE), or 0x and its 8-digit hash:') || '').trim();
       if (!k) return;
-      if (k in map || k in edits) return toast(`${k} is in this table already: filter for it and edit its text.`, 6000);
+      // the same label can be there by its hash, or in other letter case
+      const hash = labelHash(k), was = keys.find(x => labelHash(x) === hash);
+      if (was !== undefined) return toast(`${was} is in this table already: filter for it and edit its text.`, 6000);
       const t = prompt(`The text of ${k}:`);
       if (t === null) return;
-      keys.unshift(k); map[k] = ''; edits[k] = t; $('#tsave').disabled = false;
-      $('#tf').value = k; draw(k.toLowerCase());
+      keys.unshift(k); map[k] = ''; edits[k] = t; save.disabled = false;
+      find.value = k; draw(k.toLowerCase());
     };
-    $('#tsave').onclick = () => stageFile(path, '.json', new Blob([JSON.stringify({ ...map, ...edits }, null, 1)]));
+    save.onclick = () => stageTyped(save, path, '.json', new Blob([JSON.stringify({ ...map, ...edits }, null, 1)]));
   } else if (info.kind === 'xml') {
     // the XML convert writes, edited here: Stage takes it back as mod pack does (values; items added at the end of an array)
     const t = await (await api('/api/text?p=' + enc(path))).text();
-    const mine = staged.includes(path.slice(1) + '.xml') ? await fetch(u('/api/staged-file?f=' + enc(path.slice(1) + '.xml'))).then(r => r.ok ? r.text() : null) : null;
+    const mine = await stagedText(path.slice(1) + '.xml');
+    if (left()) return;
     if (t.length > 8 << 20) { pane.innerHTML = '<div class="meta">Too long to edit here: Extract as XML, edit it, and drop it below.</div><pre></pre>'; pane.lastChild.textContent = t.slice(0, 400000) + '\n…'; return; }
     pane.innerHTML = `<div class="bar"><button class="primary" id="xsave" disabled>Stage edits</button><button id="xreset">Back to the game's</button>
       <span class="meta" style="margin:0">Values can change; in an array, copy the last &lt;Item&gt; to add one and raise n.${mine !== null ? ' <span class="staged">Showing your staged edit.</span>' : ''}</span></div><textarea class="xml" spellcheck="false"></textarea>`;
-    const ta = pane.querySelector('textarea'); ta.value = mine ?? t;
-    ta.oninput = () => { ta.classList.add('edited'); $('#xsave').disabled = false; };
+    const ta = pane.querySelector('textarea'), save = pane.querySelector('#xsave'); ta.value = mine ?? t;
+    ta.oninput = () => { ta.classList.add('edited'); save.disabled = false; };
     ta.onkeydown = e => { if (e.key === 'Tab') { e.preventDefault(); ta.setRangeText('  ', ta.selectionStart, ta.selectionEnd, 'end'); ta.oninput(); } };
-    $('#xsave').onclick = async () => { await stageFile(path, '.xml', new Blob([ta.value])); if (staged.includes(path.slice(1) + '.xml')) { ta.classList.remove('edited'); $('#xsave').disabled = true; } };
-    $('#xreset').onclick = () => { ta.value = t; ta.oninput(); };
+    save.onclick = async () => { ta.classList.remove('edited'); if (!await stageTyped(save, path, '.xml', new Blob([ta.value]))) ta.classList.add('edited'); };
+    pane.querySelector('#xreset').onclick = () => { ta.value = t; ta.oninput(); };
   } else if (info.kind === 'model') {
     pane.innerHTML = '<div class="meta">Drag to turn, wheel to zoom.</div><canvas class="model"></canvas>';
     try { await viewModel(pane.querySelector('canvas'), await (await api('/api/glb?p=' + enc(path))).arrayBuffer()); }
@@ -522,7 +1149,7 @@ async function showPreview(path, info) {
   } else hex(path);
 }
 
-// ---- model viewer: the glTF binary convert writes, drawn with WebGL2 (every mesh, its base-colour texture, lit by its faces) ----
+// ---- model viewer: the glTF binary convert writes, drawn with WebGL2 (every mesh, its base-colour texture and its normal map) ----
 const M4 = {
   mul: (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; },
   id: () => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
@@ -541,6 +1168,23 @@ const M4 = {
   },
   apply: (m, p) => [0, 1, 2].map(i => m[i] * p[0] + m[4 + i] * p[1] + m[8 + i] * p[2] + m[12 + i]),
 };
+
+// which way the right of a picture runs on the model at each vertex, and 1 or -1 (mirrored) for the side its top is on: x, y, z and side
+// for each, from the places `pos`, the coordinates `uv` and the triangles `idx`
+function rightward(pos, uv, idx) {
+  const out = new Float32Array(pos.length / 3 * 4), way = [0, 0, 0];
+  for (let t = 0; t + 2 < idx.length; t += 3) {
+    const a = idx[t], b = idx[t + 1], c = idx[t + 2], v1 = uv[2 * b + 1] - uv[2 * a + 1], v2 = uv[2 * c + 1] - uv[2 * a + 1];
+    const side = Math.sign((uv[2 * b] - uv[2 * a]) * v2 - (uv[2 * c] - uv[2 * a]) * v1);
+    for (let k = 0; k < 3; k++) way[k] = ((pos[3 * b + k] - pos[3 * a + k]) * v2 - (pos[3 * c + k] - pos[3 * a + k]) * v1) * side;
+    const long = Math.sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+    // v runs down the picture: its top is to the left of its right where the triangle's corners go round the other way in it
+    if (long > 0) for (let i = 0; i < 3; i++) { const v = 4 * idx[t + i]; for (let k = 0; k < 3; k++) out[v + k] += way[k] / long; out[v + 3] -= side; }
+  }
+  for (let v = 3; v < out.length; v += 4) out[v] = out[v] < 0 ? -1 : 1;
+  return out;
+}
+
 async function viewModel(canvas, buf) {
   const dv = new DataView(buf);
   if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('not a glTF binary');
@@ -566,24 +1210,33 @@ async function viewModel(canvas, buf) {
     return out;
   };
   const vs = `#version 300 es
-    in vec3 p; in vec2 t; uniform mat4 mvp, model; out vec3 w; out vec2 uv;
-    void main() { w = (model * vec4(p, 1.0)).xyz; uv = t; gl_Position = mvp * vec4(p, 1.0); }`;
+    in vec3 p, n; in vec2 t; in vec4 r; uniform mat4 mvp, model; out vec3 w, out_of; out vec4 right; out vec2 uv;
+    void main() { w = (model * vec4(p, 1.0)).xyz; out_of = mat3(model) * n; right = vec4(mat3(model) * r.xyz, r.w); uv = t; gl_Position = mvp * vec4(p, 1.0); }`;
   const fs = `#version 300 es
-    precision highp float; in vec3 w; in vec2 uv; uniform sampler2D tex; uniform vec4 col; uniform bool hasTex; out vec4 o;
+    precision highp float; in vec3 w, out_of; in vec4 right; in vec2 uv; uniform sampler2D tex, bump; uniform vec4 col; uniform vec3 sun; uniform bool hasTex, hasBump; out vec4 o;
     void main() {
-      vec3 n = normalize(cross(dFdx(w), dFdy(w)));
+      // the triangle's own direction, which is towards the eye; the model's, where it has one, is smooth from a triangle to the next
+      vec3 face = normalize(cross(dFdx(w), dFdy(w))), n = dot(out_of, out_of) > 0.0 ? normalize(out_of) : face;
+      float seen = dot(n, face);
+      if (hasBump) {
+        // the normal map's folds and seams: its red goes to its right, its green up
+        vec3 x = right.xyz - n * dot(n, right.xyz), m = texture(bump, uv).xyz * 2.0 - 1.0;
+        if (dot(x, x) > 0.0) { x = normalize(x); n = normalize(x * m.x + cross(n, x) * right.w * m.y + n * m.z); }
+      }
+      if (seen < -0.5) n = -n; // seen from behind; at a hem the two are only at an angle
       vec4 c = col * (hasTex ? texture(tex, uv) : vec4(1.0));
       if (c.a < 0.3) discard;
-      float l = 0.35 + 0.65 * abs(dot(n, normalize(vec3(0.4, 0.8, 0.5))));
+      float l = 0.25 + 0.75 * pow(0.5 + 0.5 * dot(n, sun), 1.5);
       o = vec4(c.rgb * l, 1.0);
     }`;
   const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
   const prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(prog);
   const U = n => gl.getUniformLocation(prog, n);
-  // the base-colour images, decoded by the browser from the PNGs in the file
-  const images = await Promise.all((json.images || []).map(im => {
+  // the images, decoded by the browser from the PNGs in the file: base colours, and normal maps, whose values are kept as they are
+  const bumps = new Set((json.materials || []).filter(m => m.normalTexture).map(m => json.textures[m.normalTexture.index].source));
+  const images = await Promise.all((json.images || []).map((im, i) => {
     const v = json.bufferViews[im.bufferView];
-    return createImageBitmap(new Blob([bin.subarray(v.byteOffset || 0, (v.byteOffset || 0) + v.byteLength)], { type: im.mimeType })).then(b => {
+    return createImageBitmap(new Blob([bin.subarray(v.byteOffset || 0, (v.byteOffset || 0) + v.byteLength)], { type: im.mimeType }), bumps.has(i) ? { premultiplyAlpha: 'none', colorSpaceConversion: 'none' } : {}).then(b => {
       const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, b); gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
@@ -601,11 +1254,14 @@ async function viewModel(canvas, buf) {
       const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
       const attr = (name, data, n) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); const l = gl.getAttribLocation(prog, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, 0, 0); };
       attr('p', pos, 3); attr('t', uv, 2);
+      if (pr.attributes.NORMAL !== undefined) attr('n', read(pr.attributes.NORMAL), 3);
       const idx = pr.indices !== undefined ? read(pr.indices, true) : Uint32Array.from({ length: pos.length / 3 }, (_, i) => i);
       const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
       const mat = pr.material !== undefined ? json.materials[pr.material] : {}, pbr = mat.pbrMetallicRoughness || {};
       const ti = pbr.baseColorTexture ? json.textures[pbr.baseColorTexture.index].source : undefined;
-      draws.push({ vao, n: idx.length, m, tex: ti !== undefined ? images[ti] : null, col: pbr.baseColorFactor || [0.8, 0.8, 0.82, 1] });
+      const bump = mat.normalTexture && pr.attributes.TEXCOORD_0 !== undefined && pr.attributes.NORMAL !== undefined ? images[json.textures[mat.normalTexture.index].source] : null;
+      if (bump) attr('r', rightward(pos, uv, idx), 4);
+      draws.push({ vao, n: idx.length, m, tex: ti !== undefined ? images[ti] : null, bump, col: pbr.baseColorFactor || [0.8, 0.8, 0.82, 1] });
     }
     for (const c of nd.children || []) visit(c, m);
   };
@@ -621,10 +1277,15 @@ async function viewModel(canvas, buf) {
     const eye = [centre[0] + dist * Math.cos(pitch) * Math.sin(yaw), centre[1] + dist * Math.sin(pitch), centre[2] + dist * Math.cos(pitch) * Math.cos(yaw)];
     const vp = M4.mul(M4.persp(0.8, w / h, radius / 100, radius * 50), M4.look(eye, centre, [0, 1, 0]));
     gl.useProgram(prog);
+    // the light is above the eye, a little to its right
+    const sun = [Math.cos(pitch) * Math.sin(yaw) + 0.5 * Math.cos(yaw), Math.sin(pitch) + 0.7, Math.cos(pitch) * Math.cos(yaw) - 0.5 * Math.sin(yaw)], far = Math.hypot(...sun);
+    gl.uniform3fv(U('sun'), sun.map(c => c / far));
     for (const d of draws) {
       gl.uniformMatrix4fv(U('mvp'), false, M4.mul(vp, d.m)); gl.uniformMatrix4fv(U('model'), false, d.m);
       gl.uniform4fv(U('col'), d.col); gl.uniform1i(U('hasTex'), d.tex ? 1 : 0);
       if (d.tex) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, d.tex); gl.uniform1i(U('tex'), 0); }
+      gl.uniform1i(U('bump'), 2); gl.uniform1i(U('hasBump'), d.bump ? 1 : 0);
+      if (d.bump) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, d.bump); gl.activeTexture(gl.TEXTURE0); }
       gl.bindVertexArray(d.vao); gl.drawElements(gl.TRIANGLES, d.n, gl.UNSIGNED_INT, 0);
     }
   };
@@ -669,8 +1330,55 @@ async function hex(path) {
   pane.innerHTML = '<pre></pre>'; pane.firstChild.textContent = lines.join('\n');
 }
 
+// ---- the name list: made in the background, while the window works ----
+let namesTimer = null;
+async function names() {
+  clearTimeout(namesTimer);
+  const s = await api('/api/names').then(r => r.json()).catch(() => null);
+  if (!s) { namesTimer = setTimeout(names, 10000); return; }
+  const box = $('#names'), [text, button] = box.children;
+  const get = ['Get the names', () => namesJob('names-build-quick')];
+  const last = s.finishing ? ' vicerpf is still finding the last few. If your game feels slow, you can close this window, and it finishes another time.' : '';
+  const [say, act] =
+    s.state === 'building' ? [`Getting the names of the game's files${s.line ? ': ' + s.line : ''}${s.secs < 60 ? '' : `, ${Math.floor(s.secs / 60)} min so far`}. This takes a few minutes. ` + (s.ready ? 'The first names are ready. ' : s.n ? '' : 'Until then files show as codes. ') + 'You can install mods now. Keep this window open.', s.ready && ['Show them', showNames]] :
+    s.ready ? [(s.n ? 'More names are ready.' : 'The names are ready to use.') + last, ['Show them', showNames]] :
+    last ? ['The names are ready to use.' + last] :
+    s.state === 'failed' ? [`The names could not be made: ${s.line || 'the job stopped'}`, ['Try again', get[1]]] :
+    s.state === 'none' ? ["The game's files show as codes, because there is no name list yet.", get] :
+    s.part ? [`Some names are missing: ${s.part}.`, ['Try again', get[1]]] : [];
+  box.hidden = !say;
+  text.textContent = say || '';
+  button.hidden = !act;
+  if (act) { button.textContent = act[0]; button.onclick = act[1]; }
+  // a job started under Tools is seen too, a little later
+  namesTimer = setTimeout(names, s.state === 'building' ? 2000 : 10000);
+}
+async function namesJob(kind) {
+  try { await api('/api/job?kind=' + kind, { method: 'POST' }); } catch (e) { toast('Not started: ' + e.message, 9000); }
+  names();
+}
+async function showNames() {
+  // the page is loaded again for them: typed text that is not staged and the answers for a mod that is not added yet would be gone
+  if (unstagedText()) return toast('Your typed text is not staged yet. Click Stage edits first, then Show them.', 9000);
+  if (['reading', 'found'].includes(g5.at)) return toast('A GTA V mod is waiting for your answer. Add it or cancel it first, then click Show them.', 9000);
+  const [text, button] = $('#names').children;
+  clearTimeout(namesTimer);
+  button.hidden = true; text.textContent = 'Reading the names…';
+  try { await api('/api/names/show', { method: 'POST' }); location.reload(); }
+  catch (e) { toast(e.message, 9000); names(); }
+}
+
+names();
 loadRoot();
-loader();
+showPage(location.hash.startsWith('#/') ? 'files' : document.body.dataset.page);
+loadLauncher().then(async () => {
+  loader();
+  if (onPlayer()) installed();
+  // the page was opened again while a mod was added, or after it
+  const s = await api('/api/gta5/state').then(r => r.json()).catch(() => null);
+  if (g5.at === 'start' && ['working', 'done'].includes(s?.at)) { g5 = s; showPage('files'); if (s.at === 'working') g5watch(); }
+  g5draw();
+});
 // #/path/to/entry opens that entry, once the staged list is known (a replaced texture is drawn as one)
 api('/api/staged').then(r => r.json()).then(s => { staged = s; renderStaged(); }).finally(() => {
   if (location.hash.startsWith('#/')) select(document.createElement('div'), decodeURIComponent(location.hash.slice(1)));

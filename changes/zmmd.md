@@ -1,0 +1,1 @@
+- `vicerpf convert` writes motion matchers (`.zmmd`) and pose sets (`.zpmd`) as JSON: which clips the game picks a movement from, and which bones it compares to pick one. All 143 files of the game read.

@@ -1,0 +1,1 @@
+The solid middle some GTA V cars have in their rear lamps now comes along. Before this you could see through the lamp into the car. It has the color of the stock car's trim, and it doesn't light up. We haven't checked it in the game yet.

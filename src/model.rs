@@ -11,8 +11,8 @@
 //!   formats) and meshlets (+0x40: buffer with a header, 16-byte meshlets, 32-bit triangles of three
 //!   7-bit local indices, and u16 vertex references).
 //! - positions: 64 bits a vertex (fields of 24, 24 and 16 bits, offset and scale in the stream
-//!   header, axis order by header +0x6C) or three floats; UV set 0 (stream 28): 16-bit integers,
-//!   8192 a texture.
+//!   header, axis order by header +0x6C) or three floats; UV sets 0 to 7 (streams 28 to 35):
+//!   16-bit integers, 8192 a texture, or two floats.
 //! - normals (stream 4): in 32 bits, an octahedral map of two 10-bit fields (bit 31 set) or of two
 //!   8-bit fields (bit 31 clear; the bits above the fields are not decoded), or three 10-bit
 //!   fields, or three floats.
@@ -40,9 +40,13 @@ const BUMP: u32 = 0x1E77_BF4C;
 /// The texture hash a shader names for "no texture" (docs/FORMAT.md, "Models").
 pub const NO_TEXTURE: u64 = 0x5D7A_3A87_CC19_967D;
 
+#[derive(Clone)]
 pub struct Geometry {
     pub positions: Vec<[f32; 3]>,
     pub uvs: Option<Vec<[f32; 2]>>,
+    /// The UV sets after the first, streams 29 to 35, one pair a vertex; `None` where a geometry
+    /// skips a set, so that a set keeps its number.
+    pub more_uvs: Vec<Option<Vec<[f32; 2]>>>,
     /// Unit vectors in the model's own space, one a vertex; empty when the geometry has none.
     pub normals: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
@@ -53,13 +57,17 @@ pub struct Geometry {
     pub weights: Vec<[u8; 8]>,
 }
 
+#[derive(Clone)]
 pub struct Bone {
     /// The name the entry gives; empty for a bone a model names by hash alone.
     pub name: String,
     /// joaat of the name.
     pub hash: u32,
     pub parent: Option<usize>,
-    /// Relative to the parent, in the game's axes; the rotation is a quaternion (x, y, z, w).
+    /// In a ped's part: joaat of the name of the ped's bone that this bone hangs on, or the top bone it is under; else 0.
+    pub on: u32,
+    /// Relative to the parent, in the game's axes; the rotation is a quaternion (x, y, z, w). A bone without a parent
+    /// is relative to the bone `on`.
     pub translation: [f32; 3],
     pub rotation: [f32; 4],
     pub scale: [f32; 3],
@@ -111,21 +119,35 @@ impl R<'_> {
     fn geometry_like(&self, g: usize) -> bool {
         (|| Some(self.p(self.v(g + 8)? + 0x18)? > 0 && self.v(self.v(g + 8)? + 0x40).is_some() && self.p(self.v(self.v(g + 0x40)?)? + 0x18).is_some()))().unwrap_or(false)
     }
-    /// The models of the model list at `l`, when it is one.
+    /// The models of the model list at `l`, when it is one. The longest of the game's own holds 89, the Ferris wheel's
+    /// (`prefab_am_ferris_wheel_hd`), and only its three files have more than 64. 256 leaves room for a mod's.
     pub(crate) fn models(&self, l: usize) -> Option<Vec<usize>> {
         let (a, n) = (self.v(l)?, self.u16(l + 8).ok()? as usize);
-        if n == 0 || n > 64 {
+        if n == 0 || n > 256 {
             return None;
         }
         let ms: Option<Vec<usize>> = (0..n).map(|i| self.v(a + 8 * i)).collect();
-        let ms = ms?;
-        for &m in &ms {
-            let (ga, gn) = (self.v(m + 8)?, self.u16(m + 0x36).ok()? as usize);
-            if gn == 0 || gn > 1024 || !(0..gn).all(|i| self.v(ga + 8 * i).is_some_and(|g| self.geometry_like(g))) {
-                return None;
-            }
+        ms.filter(|ms| ms.iter().all(|&m| self.model_like(m)))
+    }
+    fn model_like(&self, m: usize) -> bool {
+        let (Some(ga), Ok(gn)) = (self.v(m + 8), self.u16(m + 0x36)) else { return false };
+        (1..=1024).contains(&gn) && (0..gn as usize).all(|i| self.v(ga + 8 * i).is_some_and(|g| self.geometry_like(g)))
+    }
+    /// The models of the nearest level of a drawable at `o`; none when no drawable is there. An error for a list whose first
+    /// model reads but not the whole list. The third level of a drawable also looks like the nearest of one 0x10 bytes on: an
+    /// error when the real nearest one doesn't read, so that a far level never stands in for it.
+    pub(crate) fn nearest(&self, o: usize) -> Result<Option<Vec<usize>>> {
+        let Some(l) = self.v(o + 0x50) else { return Ok(None) };
+        let list = self.models(l);
+        if list.is_none() {
+            // only the first: other data with a number at +8 that is no count often leads to a model further on
+            let (first, n) = (self.v(l).and_then(|a| self.v(a)), self.u16(l + 8).unwrap_or(0));
+            ensure!(n == 0 || !first.is_some_and(|m| self.model_like(m)), "the model list at 0x{l:x} does not read ({n} models, at most 256)");
+        } else if (0x5000_0000..0x6000_0000).contains(&self.u64(o + 0x40)?) {
+            let near = self.v(o + 0x40).and_then(|l| self.models(l));
+            ensure!(near.is_some(), "the model list of the nearest level (named at 0x{:x}) does not read", o + 0x40);
         }
-        Some(ms)
+        Ok(list)
     }
 }
 
@@ -136,7 +158,7 @@ pub fn drawables(d: &[u8], virt: usize) -> Result<Vec<Drawable>> {
     let mut out = Vec::new();
     let mut first_shaders: Option<(Vec<Option<u64>>, Vec<Option<u64>>)> = None;
     for o in (0..virt.saturating_sub(0x60)).step_by(16) {
-        let Some(models) = r.v(o + 0x50).and_then(|l| r.models(l)) else { continue };
+        let Some(models) = r.nearest(o)? else { continue };
         let sg = r.u64(o + 0x10)?;
         let (diffuse, bump) = match r.v(o + 0x10) {
             Some(sg) => (shaders(&r, sg, DIFFUSE)?, shaders(&r, sg, BUMP)?.into_iter().map(|h| h.filter(|&h| h != NO_TEXTURE)).collect()),
@@ -151,6 +173,9 @@ pub fn drawables(d: &[u8], virt: usize) -> Result<Vec<Drawable>> {
             }),
             None => Vec::new(),
         };
+        if models.iter().any(|&m| bone_list(&r, m).is_some()) {
+            more_bones(&r, o, &mut bones).unwrap_or_else(|e| eprintln!("the other skeletons of the drawable at 0x{o:x}: {e:#}"));
+        }
         let mut geometries = Vec::new();
         for m in models {
             let (ga, gn) = (r.v(m + 8).unwrap(), r.u16(m + 0x36)? as usize);
@@ -186,7 +211,7 @@ pub(crate) fn locate(d: &[u8], virt: usize) -> Result<Vec<(usize, Vec<(usize, us
     let r = R { d, virt };
     let mut out = Vec::new();
     for o in (0..virt.saturating_sub(0x60)).step_by(16) {
-        let Some(models) = r.v(o + 0x50).and_then(|l| r.models(l)) else { continue };
+        let Some(models) = r.nearest(o)? else { continue };
         if r.v(o + 0x10).is_none() && r.u64(o + 0x10)? != 0 {
             continue;
         }
@@ -198,6 +223,53 @@ pub(crate) fn locate(d: &[u8], virt: usize) -> Result<Vec<(usize, Vec<(usize, us
             }
         }
         out.push((o, geos));
+    }
+    Ok(out)
+}
+
+/// The vertices and meshlets of a decoded model, of every level of detail, or the vertices of a vertex buffer
+/// dictionary when `buffers`: each one's kind, place in `d` and length. The game maps each as one piece, so none may
+/// lie across two memory blocks.
+pub(crate) fn data_parts(d: &[u8], virt: usize, buffers: bool) -> Result<Vec<(&'static str, usize, usize)>> {
+    ensure!(virt <= d.len(), "virtual block past the end");
+    let r = R { d, virt };
+    let vertices = |vb: usize| -> Result<_> {
+        let at = r.p(vb + 0x18).context("vertex data not in the physical block")?;
+        Ok(("vertices", at, r.u32(vb + 8)? as usize * (r.u16(vb + 0xC)? & 0xFFF) as usize))
+    };
+    let (mut out, mut seen) = (Vec::new(), std::collections::HashSet::new());
+    if buffers {
+        let a = r.v(0x10).context("not a vertex buffer dictionary")?;
+        for i in 0..r.u16(0x18)? as usize {
+            out.push(vertices(r.v(a + 8 * i).context("vertex buffer pointer")?)?);
+        }
+    }
+    for (o, _) in if buffers { Vec::new() } else { locate(d, virt)? } {
+        // the levels of detail, nearest first: a list of models each, which two levels may share
+        let mut models = Vec::new();
+        for l in [0x50, 0x58, 0x60, 0x68] {
+            // the game leaves 0, or a value that is no address, where a drawable has no such level
+            if (0x5000_0000..0x6000_0000).contains(&r.u64(o + l)?) {
+                models.extend(r.v(o + l).and_then(|l| r.models(l)).with_context(|| format!("the model list at 0x{:x} is not one", o + l))?);
+            }
+        }
+        for m in models {
+            let ga = r.v(m + 8).context("model without geometries")?;
+            for i in 0..r.u16(m + 0x36)? as usize {
+                let g = r.v(ga + 8 * i).context("geometry pointer")?;
+                if !seen.insert(g) {
+                    continue;
+                }
+                out.extend(r.v(g + 8).and_then(|vb| vertices(vb).ok()));
+                let ml = r.v(g + 0x40).and_then(|l| r.v(l));
+                if let Some((ml, at)) = ml.and_then(|ml| Some((ml, r.p(ml + 0x18)?))) {
+                    out.push(("meshlets", at, r.u32(ml + 8)? as usize * (r.u16(ml + 0xC)? & 0xFFF) as usize));
+                }
+            }
+        }
+    }
+    for (what, at, len) in &out {
+        ensure!(at.checked_add(*len).is_some_and(|end| end <= d.len()), "its {what} (0x{len:x} bytes at 0x{at:x}) run past the end of the file");
     }
     Ok(out)
 }
@@ -215,7 +287,7 @@ pub(crate) fn material_name(d: &Drawable, di: usize, gi: usize) -> Option<String
 
 /// The bones of the skeleton at `s`: 0x50 bytes each at +0x28, their count at +0x6C, and at +0x30 a
 /// 4x4 inverse bind matrix for each.
-fn skeleton(r: &R, s: usize) -> Result<Vec<Bone>> {
+pub(crate) fn skeleton(r: &R, s: usize) -> Result<Vec<Bone>> {
     let (bones, inverse) = (r.v(s + 0x28).context("no bones")?, r.v(s + 0x30).context("no inverse bind matrices")?);
     let floats = |o: usize, n: usize| (0..n).map(|k| r.f32(o + 4 * k)).collect::<Result<Vec<f32>>>();
     let mut out = Vec::new();
@@ -231,6 +303,7 @@ fn skeleton(r: &R, s: usize) -> Result<Vec<Bone>> {
             name,
             hash: r.u32(b + 0x1C)?,
             parent: usize::try_from(parent).ok(),
+            on: r.u32(b + 0x2C)?,
             translation: floats(b + 0x10, 3)?.try_into().unwrap(),
             rotation: floats(b, 4)?.try_into().unwrap(),
             scale: floats(b + 0x20, 3)?.try_into().unwrap(),
@@ -240,17 +313,40 @@ fn skeleton(r: &R, s: usize) -> Result<Vec<Bone>> {
     Ok(out)
 }
 
+/// Adds the bones of the other skeletons of the drawable at `o`, a ped's part: +0xA0 points to their pointers and u32
+/// +0x9C is how many there are. A skeleton is read once: a broken file can name one over and over, the drawable's own too. None
+/// is added when one cannot be read, or when there would be more than 65,536 bones, the most `join` takes.
+fn more_bones(r: &R, o: usize, bones: &mut Vec<Bone>) -> Result<()> {
+    let Some(list) = r.v(o + 0xA0) else { return Ok(()) };
+    let mut more = Vec::new();
+    let mut seen: std::collections::HashSet<usize> = r.v(o + 0x18).into_iter().collect();
+    for i in 0..r.u32(o + 0x9C)? as usize {
+        let s = r.v(list + 8 * i).with_context(|| format!("no skeleton {i}"))?;
+        if !seen.insert(s) {
+            continue;
+        }
+        let first = bones.len() + more.len();
+        let next = skeleton(r, s)?;
+        ensure!(first + next.len() <= 1 << 16, "more than 65,536 bones");
+        more.extend(next.into_iter().map(|b| Bone { parent: b.parent.map(|p| first + p), ..b }));
+    }
+    bones.append(&mut more);
+    Ok(())
+}
+
+/// The list of name hashes (their count at +0x14) of a model that names its bones by hash: +0x28 points to it when +0x31
+/// has bit 2 and neither bit 4 nor 5 (0x05 and 0x0D: the parts of peds); with bit 4 the pointer leads to something else,
+/// and with bit 5 alone it is null.
+fn bone_list(r: &R, m: usize) -> Option<usize> {
+    r.d.get(m + 0x31).filter(|f| *f & 0x34 == 4).and_then(|_| r.v(m + 0x28))
+}
+
 /// Turns the bone numbers of a geometry of the model at `m` into indices of `bones`. They are the
-/// skeleton's own, except in a model that names its bones by hash: +0x28 then points to a sorted
-/// list of name hashes (their count at +0x14) and a number is a place in that list. Such a list is
-/// there when +0x31 has bit 2 and neither bit 4 nor 5 (0x05 and 0x0D: the parts of peds); with bit
-/// 4 the pointer leads to something else, and with bit 5 alone it is null. A hash the skeleton
-/// lacks (a ped's skeleton is in another entry) becomes a bone without a place.
-fn bind(r: &R, m: usize, bones: &mut Vec<Bone>, g: &mut Geometry) -> Result<()> {
-    let list = match r.d.get(m + 0x31) {
-        Some(f) if f & 0x34 == 4 => r.v(m + 0x28),
-        _ => None,
-    };
+/// skeleton's own, except in a model that names its bones by hash, where a number is a place in the
+/// sorted list of them (`bone_list`). A hash the skeleton lacks (a ped's skeleton is in another
+/// entry) becomes a bone without a place.
+pub(crate) fn bind(r: &R, m: usize, bones: &mut Vec<Bone>, g: &mut Geometry) -> Result<()> {
+    let list = bone_list(r, m);
     if list.is_none() && bones.is_empty() {
         // no skeleton to count in: a drawable without one, or a lower level of detail that the
         // search took for a drawable (its skeleton is not at +0x18)
@@ -269,7 +365,7 @@ fn bind(r: &R, m: usize, bones: &mut Vec<Bone>, g: &mut Geometry) -> Result<()> 
                 let hash = r.u32(list + 4 * *j as usize)?;
                 *place = Some(bones.iter().position(|b| b.hash == hash).unwrap_or_else(|| {
                     let unit = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
-                    bones.push(Bone { name: String::new(), hash, parent: None, translation: [0.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3], inverse_bind: unit });
+                    bones.push(Bone { name: String::new(), hash, parent: None, on: 0, translation: [0.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3], inverse_bind: unit });
                     bones.len() - 1
                 }));
             }
@@ -296,7 +392,7 @@ pub fn shader_names(d: &[u8], virt: usize) -> Result<Vec<Vec<u32>>> {
     let r = R { d, virt };
     let mut out: Vec<Vec<u32>> = Vec::new();
     for o in (0..virt.saturating_sub(0x60)).step_by(16) {
-        if r.v(o + 0x50).and_then(|l| r.models(l)).is_none() {
+        if r.nearest(o)?.is_none() {
             continue;
         }
         let names = match r.v(o + 0x10) {
@@ -355,6 +451,16 @@ fn shader_maps(r: &R, sg: usize) -> Vec<(u32, u64)> {
     out
 }
 
+/// The shader parameter whose texture is the model's own, in no store: 18,581 of the 18,775 textures under it that a
+/// sampled seventh of the package's models name are not in the model's texture list (measured 2026-12-21).
+const OWN_TEXTURE: u32 = 0x2C8D_7182;
+
+/// The textures an archive lists for a model entry (`COL_TEXTURES`; the game makes them ready for its far levels, and
+/// draws a model without the list with no textures from about 10 m): every one its shaders name but `OWN_TEXTURE`'s.
+pub fn listed_textures(d: &[u8], virt: usize) -> Result<Vec<u64>> {
+    Ok(maps(d, virt)?.into_iter().filter(|m| m.1.iter().any(|&p| p != OWN_TEXTURE)).map(|m| m.0).collect())
+}
+
 /// The textures the shaders of a `.zdr`, `.zdd` or `.zft` entry (virtual block `virt` bytes) name, every map
 /// (DiffuseTex, BumpTex, SpecularTex, the rest of a shader's texture entries), each texture once in the order
 /// met with the parameters that name it. The geometry is not read.
@@ -363,7 +469,7 @@ pub fn maps(d: &[u8], virt: usize) -> Result<Vec<(u64, Vec<u32>)>> {
     let r = R { d, virt };
     let mut out: Vec<(u64, Vec<u32>)> = Vec::new();
     for o in (0..virt.saturating_sub(0x60)).step_by(16) {
-        let (Some(_), Some(sg)) = (r.v(o + 0x50).and_then(|l| r.models(l)), r.v(o + 0x10)) else { continue };
+        let (Some(_), Some(sg)) = (r.nearest(o)?, r.v(o + 0x10)) else { continue };
         for (p, t) in shader_maps(&r, sg) {
             match out.iter_mut().find(|m| m.0 == t) {
                 Some(m) if !m.1.contains(&p) => m.1.push(p),
@@ -375,7 +481,7 @@ pub fn maps(d: &[u8], virt: usize) -> Result<Vec<(u64, Vec<u32>)>> {
     Ok(out)
 }
 
-fn geometry(r: &R, g: usize, shader: usize) -> Result<Geometry> {
+pub(crate) fn geometry(r: &R, g: usize, shader: usize) -> Result<Geometry> {
     let vb = r.v(g + 8).context("no vertex buffer")?;
     let vd = r.p(vb + 0x18).context("vertex data not in the physical block")?;
     let decl = r.v(vb + 0x40).context("no vertex declaration")?;
@@ -387,6 +493,7 @@ fn geometry(r: &R, g: usize, shader: usize) -> Result<Geometry> {
     let (cnt, ntri, nref) = (r.u16(md)? as usize, r.u32(md + 4)? as usize, r.u32(md + 8)? as usize);
     let tris = md + 12 + 16 * cnt;
     let refs = tris + 4 * ntri;
+    ensure!(refs + 2 * nref <= r.d.len(), "its {ntri} triangles and {nref} references run past the end of the file");
     let wide = 12 + 16 * cnt + 4 * ntri + 2 * nref > md_len.max(1) && md_len > 0;
     let rf = |i: usize| -> Result<u32> { if wide { r.u32(refs + 4 * i) } else { Ok(r.u16(refs + 2 * i)? as u32) } };
     // a meshlet's first reference and triangle, as u16s that wrap
@@ -413,13 +520,19 @@ fn geometry(r: &R, g: usize, shader: usize) -> Result<Geometry> {
     }
     let n = indices.iter().max().map_or(0, |&m| m as usize + 1);
     let positions = positions(r, vd, decl, n)?;
-    let (usize_, uty) = (r.d[decl + 0xD0 + 28], r.d[decl + 0x104 + 28]);
-    let uv0 = vd + r.u32(decl + 4 * 28)? as usize;
-    let uvs = match (usize_, uty) {
-        (4, 0x26) => Some((0..n).map(|i| Ok([r.u16(uv0 + 4 * i)? as i16 as f32 / 8192.0, r.u16(uv0 + 4 * i + 2)? as i16 as f32 / 8192.0])).collect::<Result<Vec<_>>>()?),
-        (8, 0x10) => Some((0..n).map(|i| Ok([r.f32(uv0 + 8 * i)?, r.f32(uv0 + 8 * i + 4)?])).collect::<Result<Vec<_>>>()?),
-        _ => None,
-    };
+    let uvs = uv_set(r, vd, decl, n, 0)?;
+    // a set that can't be read is no reason to lose the model
+    let mut more_uvs: Vec<_> = (1..UV_SETS)
+        .map(|set| {
+            uv_set(r, vd, decl, n, set).unwrap_or_else(|e| {
+                eprintln!("geometry at 0x{g:x}: UV set {set}: {e:#}");
+                None
+            })
+        })
+        .collect();
+    while more_uvs.last().is_some_and(Option::is_none) {
+        more_uvs.pop();
+    }
     let normals = normals(r, vd, decl, n).unwrap_or_else(|e| {
         eprintln!("geometry at 0x{g:x}: {e:#}");
         Default::default()
@@ -428,15 +541,30 @@ fn geometry(r: &R, g: usize, shader: usize) -> Result<Geometry> {
         eprintln!("geometry at 0x{g:x}: {e:#}");
         Default::default()
     });
-    Ok(Geometry { positions, uvs, normals, indices, shader, joints, weights })
+    Ok(Geometry { positions, uvs, more_uvs, normals, indices, shader, joints, weights })
+}
+
+/// How many UV sets a vertex declaration has room for: streams 28 to 35.
+pub const UV_SETS: usize = 8;
+
+/// The first `n` pairs of UV set `set` of the vertex data at `vd`, `None` when the declaration at
+/// `decl` has no such stream or has it in a format that isn't known.
+fn uv_set(r: &R, vd: usize, decl: usize, n: usize, set: usize) -> Result<Option<Vec<[f32; 2]>>> {
+    let s = 28 + set;
+    let at = vd + r.u32(decl + 4 * s)? as usize;
+    Ok(match (r.d[decl + 0xD0 + s], r.d[decl + 0x104 + s]) {
+        (4, 0x26) => Some((0..n).map(|i| Ok([r.u16(at + 4 * i)? as i16 as f32 / 8192.0, r.u16(at + 4 * i + 2)? as i16 as f32 / 8192.0])).collect::<Result<_>>()?),
+        (8, 0x10) => Some((0..n).map(|i| Ok([r.f32(at + 8 * i)?, r.f32(at + 8 * i + 4)?])).collect::<Result<_>>()?),
+        _ => None,
+    })
 }
 
 /// The first `n` normals of the vertex data at `vd` (stream 4 of the declaration at `decl`), as unit
 /// vectors; none when the declaration has no such stream. The 32-bit form (format 0x29) is an
 /// octahedral map: two fields, each `v / max * 2 - 1`, are x and y; z is `1 - |x| - |y|`, and where
 /// that is negative x and y are folded over the diagonals. The fields are 10 bits wide, at bits 0
-/// and 10, when bit 31 is set, and 8 bits wide, at bits 0 and 8, when it is clear; the other bits
-/// are not decoded. With format 0x18 the three 10-bit fields are x, y and z.
+/// and 10, when bit 31 is set, and 8 bits wide, at bits 0 and 8, when it is clear; the bits above are
+/// not read (`modeledit::encode_tangent` writes them). With format 0x18 the three 10-bit fields are x, y and z.
 fn normals(r: &R, vd: usize, decl: usize, n: usize) -> Result<Vec<[f32; 3]>> {
     let (size, ty) = (r.d[decl + 0xD0 + 4], r.d[decl + 0x104 + 4]);
     let at = vd + r.u32(decl + 4 * 4)? as usize;
@@ -513,6 +641,7 @@ pub(crate) fn positions(r: &R, vd: usize, decl: usize, n: usize) -> Result<Vec<[
     ensure!(decl + 0x138 <= r.virt, "vertex declaration past the virtual block");
     let (psize, pty) = (r.d[decl + 0xD0], r.d[decl + 0x104]);
     let pos = vd + r.u32(decl)? as usize;
+    ensure!(n <= r.d.len().saturating_sub(pos) / (psize as usize).max(1), "its {n} vertices run past the end of the file");
     let mut positions = Vec::with_capacity(n);
     match (psize, pty) {
         (8, 0x10) => {
@@ -559,7 +688,7 @@ pub fn vertex_sets(d: &[u8], virt: usize) -> Result<Vec<Drawable>> {
         let end = (1..52).filter(|&s| r.d[decl + 0xD0 + s] != 0).filter_map(|s| r.u32(decl + 4 * s).ok()).map(|o| o as usize).filter(|&o| o > start).min().unwrap_or(bytes);
         let size = r.d[decl + 0xD0].max(1) as usize;
         let positions = positions(&r, vd, decl, end.saturating_sub(start) / size).with_context(|| format!("vertex buffer {i}"))?;
-        out.push(Drawable { geometries: vec![Geometry { positions, uvs: None, normals: Vec::new(), indices: Vec::new(), shader: usize::MAX, joints: Vec::new(), weights: Vec::new() }], diffuse: Vec::new(), bump: Vec::new(), bones: Vec::new(), name: String::new() });
+        out.push(Drawable { geometries: vec![Geometry { positions, uvs: None, more_uvs: Vec::new(), normals: Vec::new(), indices: Vec::new(), shader: usize::MAX, joints: Vec::new(), weights: Vec::new() }], diffuse: Vec::new(), bump: Vec::new(), bones: Vec::new(), name: String::new() });
     }
     Ok(out)
 }
@@ -569,8 +698,8 @@ pub fn vertex_sets(d: &[u8], virt: usize) -> Result<Vec<Drawable>> {
 /// of a part is the skeleton's bone of the same name hash; the game's skeletons hold a table from
 /// that hash to the bone (+0x20). A bone the skeleton lacks is added after the skeleton's, with
 /// the place and the parent the part gives it, or without a place when no part has it in a
-/// skeleton of its own. The face rig's top bone, which no part gives a parent, is hung on the head
-/// bone (`FACE_ROOT`).
+/// skeleton of its own. One that no part gives a parent (a garment's bones, the top of a face rig)
+/// is hung on the bone of the skeleton that it names (`Bone::on`).
 pub fn join(mut bones: Vec<Bone>, mut parts: Vec<Drawable>) -> Result<Vec<Drawable>> {
     let skeleton = bones.len();
     for d in &mut parts {
@@ -601,23 +730,25 @@ pub fn join(mut bones: Vec<Bone>, mut parts: Vec<Drawable>) -> Result<Vec<Drawab
             }
         }
     }
-    let (face, head) = (FACE_ROOT.0, FACE_ROOT.1);
-    if let (Some(f), Some(h)) = (bones.iter().position(|b| b.hash == face && b.parent.is_none()), bones[..skeleton].iter().position(|b| b.hash == head)) {
-        // the rig is given in the head bone's frame: its model space is the head bone's space
-        let to_head = bones[h].inverse_bind;
-        bones[f].parent = Some(h);
-        let rig: Vec<usize> = (0..bones.len()).filter(|&i| under(&bones, i, f)).collect();
-        for i in rig {
-            bones[i].inverse_bind = affine(&bones[i].inverse_bind, &to_head);
+    let (body, own) = bones.split_at(skeleton);
+    let holders: Vec<Option<usize>> = own.iter().map(|b| body.iter().position(|s| b.parent.is_none() && b.on != 0 && s.hash == b.on)).collect();
+    for i in skeleton..bones.len() {
+        // the parents here are still the part's: the walk ends at the top bone
+        let mut top = i;
+        while let Some(p) = bones[top].parent {
+            top = p;
         }
+        if let Some(h) = top.checked_sub(skeleton).and_then(|t| holders[t]) {
+            // the part gives its bones in that bone's frame: their model space is its space
+            bones[i].inverse_bind = affine(&bones[i].inverse_bind, &bones[h].inverse_bind);
+        }
+    }
+    for (b, h) in bones[skeleton..].iter_mut().zip(holders).filter(|(_, h)| h.is_some()) {
+        b.parent = h;
     }
     parts.insert(0, Drawable { geometries: Vec::new(), diffuse: Vec::new(), bump: Vec::new(), bones, name: String::new() });
     Ok(parts)
 }
-
-/// joaat of the face rig's top bone and of the head bone, its parent in the 45 fragments that hold
-/// it; the eye bones lie 0.001 from their vertices hung there (docs/FORMAT.md, "A ped's skeleton").
-const FACE_ROOT: (u32, u32) = (0x5453_2D85, 0x34C5_3E77);
 
 /// Whether bone `i` is `top` or under it.
 fn under(bones: &[Bone], mut i: usize, top: usize) -> bool {
@@ -673,7 +804,9 @@ pub fn part_albedo(name: &str, data: &[u8]) -> Option<u64> {
 /// component's +0x60 texture where 0x140293C10 sets DiffuseTex); that +0x60 is the kit's +0x08 was
 /// not traced in the executable.
 pub fn kit_albedo(kits: &[u8], name: &str, data: &[u8]) -> Option<u64> {
-    let part = vicerpf_core::hash::name64(part_stem(name)).to_le_bytes();
+    let stem = part_stem(name);
+    // an entry with no name in the list is shown as its name64
+    let part = u64::from_str_radix(stem, 16).ok().filter(|_| stem.len() == 16).unwrap_or_else(|| vicerpf_core::hash::name64(stem)).to_le_bytes();
     let word = |i: usize| kits.get(8 * i..8 * i + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
     let entries: Vec<(u64, u64)> = kits.chunks_exact(8).enumerate().filter(|(_, c)| *c == part).filter_map(|(i, _)| Some((word(i + 1)?, word(i + 2)?))).filter(|&(a, n)| a != 0 && n != 0).collect();
     entries.iter().find(|&&(_, n)| names(data, n)).or(entries.first()).map(|&(a, _)| a)
@@ -736,14 +869,9 @@ impl Stores {
         Stores { files, index, stores, png: HashMap::new(), alias: HashMap::new() }
     }
 
-    /// Adds a duplicates table (`ttdb/globalduplicates.ztdup` of an archive): `EDUP`, a u32 count, that
-    /// many `{ u64 duplicate hash, u64 hash the stores hold }` sorted by the first (the game's reader is
-    /// 0x141ACD830). More data follows the pairs, which that reader does not use.
+    /// Adds a duplicates table (`ttdb/globalduplicates.ztdup` of an archive; src/tables.rs reads it).
     pub fn duplicates(&mut self, d: &[u8]) -> Result<()> {
-        ensure!(d.starts_with(b"EDUP"), "not a duplicates table");
-        let n = u32::from_le_bytes(d.get(4..8).context("duplicates table: cut short")?.try_into()?) as usize;
-        let pairs = n.checked_mul(16).and_then(|b| d.get(8..8usize.checked_add(b)?)).context("duplicates table: cut short")?;
-        self.alias.extend(pairs.chunks_exact(16).map(|p| (u64::from_le_bytes(p[..8].try_into().unwrap()), u64::from_le_bytes(p[8..].try_into().unwrap()))));
+        self.alias.extend(crate::tables::duplicates(d)?);
         Ok(())
     }
 
@@ -755,6 +883,12 @@ impl Stores {
     /// The store file that holds a texture.
     pub fn file(&self, hash: u64) -> Option<&Path> {
         self.index.get(&hash).map(|&i| self.files[i].as_path())
+    }
+
+    /// Every store file that holds a texture, and the texture's entry there. A few are in two or more.
+    pub fn all(&self, hash: u64) -> Vec<(&Path, &bcpack::ttpf::Texture)> {
+        let entry = |i: usize| self.stores.get(&i)?.textures.iter().find(|t| t.hash == hash);
+        self.files.iter().enumerate().filter_map(|(i, f)| Some((f.as_path(), entry(i)?))).collect()
     }
 
     /// A texture as PNG, when a store has it and it decodes.
@@ -774,7 +908,7 @@ impl Stores {
     }
 
     /// The hash the stores hold the texture `hash` under: its own, else the one a duplicates table names.
-    fn stored(&self, hash: u64) -> u64 {
+    pub(crate) fn stored(&self, hash: u64) -> u64 {
         if self.index.contains_key(&hash) { hash } else { self.alias.get(&hash).copied().unwrap_or(hash) }
     }
 
@@ -786,24 +920,27 @@ impl Stores {
     }
 }
 
-/// A normal map whose blue is 0 everywhere (BC5: x and y only) with its z made, sqrt(1 - x^2 - y^2), as glTF
-/// wants it; None for one that has its z (BC1 and BC7 ones hold it in blue, about 255 on flat parts).
-/// shortcut: green is kept as the game stores it; not checked against glTF's +Y (flip it if bumps look inverted)
-fn with_z(png: &[u8]) -> Option<Vec<u8>> {
-    let img = crate::texture::read_png(png).ok()?;
-    if img.kind != crate::texture::Px::Rgba8 || img.px.chunks_exact(4).any(|p| p[2] != 0) {
-        return None;
-    }
-    let mut px = img.px.clone();
-    for p in px.chunks_exact_mut(4) {
-        let (x, y) = (p[0] as f32 / 127.5 - 1.0, p[1] as f32 / 127.5 - 1.0);
-        p[2] = (((1.0 - x * x - y * y).max(0.0).sqrt() + 1.0) * 127.5).round() as u8;
+/// A normal map as glTF wants it. The game's green points down the picture (docs/FORMAT.md, "Models") and glTF's up, so it is turned
+/// over (`turn`): left as it is, what stands out would go in. GTA V's stay as they are, as which way theirs points was not checked. One
+/// whose blue is 0 everywhere (BC5: x and y only) gets its z too, sqrt(1 - x^2 - y^2). BC1 and BC7 ones hold it in blue, about 255 on
+/// flat parts.
+fn for_gltf(png: &[u8], turn: bool) -> Option<Vec<u8>> {
+    let mut img = crate::texture::read_png(png).ok().filter(|i| i.kind == crate::texture::Px::Rgba8)?;
+    let bare = img.px.chunks_exact(4).all(|p| p[2] == 0);
+    for p in img.px.chunks_exact_mut(4) {
+        if turn {
+            p[1] = 255 - p[1];
+        }
+        if bare {
+            let (x, y) = (p[0] as f32 / 127.5 - 1.0, p[1] as f32 / 127.5 - 1.0);
+            p[2] = (((1.0 - x * x - y * y).max(0.0).sqrt() + 1.0) * 127.5).round() as u8;
+        }
     }
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, img.width, img.height);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
-    enc.write_header().ok()?.write_image_data(&px).ok()?;
+    enc.write_header().ok()?.write_image_data(&img.px).ok()?;
     Some(out)
 }
 
@@ -814,11 +951,20 @@ fn with_z(png: &[u8]) -> Option<Vec<u8>> {
 /// node with that skin (glTF wants every primitive of a skinned mesh to have joints). A drawable
 /// without bones whose geometries follow some takes the skin before it: a ped's part after `join`.
 pub fn glb(name: &str, ds: &[Drawable], tex: &mut dyn FnMut(u64) -> Option<Vec<u8>>) -> Result<Vec<u8>> {
+    glb_of(name, ds, tex, true)
+}
+
+/// `glb` for GTA V's drawables, whose normal maps keep their green (`for_gltf`).
+pub fn glb_gta5(name: &str, ds: &[Drawable], tex: &mut dyn FnMut(u64) -> Option<Vec<u8>>) -> Result<Vec<u8>> {
+    glb_of(name, ds, tex, false)
+}
+
+fn glb_of(name: &str, ds: &[Drawable], tex: &mut dyn FnMut(u64) -> Option<Vec<u8>>, turn: bool) -> Result<Vec<u8>> {
     let mut bin: Vec<u8> = Vec::new();
     let (mut skins, mut roots) = (Vec::new(), Vec::new());
     let (mut views, mut accessors, mut meshes, mut nodes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let (mut materials, mut textures, mut images) = (Vec::new(), Vec::new(), Vec::new());
-    // a texture's image, by its hash and whether it is a normal map (whose PNG gets its z made when it lacks one)
+    // a texture's image, by its hash and whether it is a normal map (`for_gltf`)
     let mut image_of: HashMap<(u64, bool), Option<usize>> = HashMap::new();
     let mut view = |bin: &mut Vec<u8>, bytes: &[u8], target: Option<u32>| -> usize {
         while bin.len() % 4 != 0 {
@@ -845,7 +991,7 @@ pub fn glb(name: &str, ds: &[Drawable], tex: &mut dyn FnMut(u64) -> Option<Vec<u
             for (h, normal) in maps {
                 let Some(h) = h else { continue };
                 let img = *image_of.entry((h, normal)).or_insert_with(|| {
-                    tex(h).map(|png| if normal { with_z(&png).unwrap_or(png) } else { png }).map(|png| {
+                    tex(h).map(|png| if normal { for_gltf(&png, turn).unwrap_or(png) } else { png }).map(|png| {
                         let v = view(&mut bin, &png, None);
                         images.push(json!({ "name": format!("{h:016x}"), "bufferView": v, "mimeType": "image/png" }));
                         images.len() - 1
@@ -885,10 +1031,13 @@ pub fn glb(name: &str, ds: &[Drawable], tex: &mut dyn FnMut(u64) -> Option<Vec<u
                 accessors.push(json!({ "bufferView": nv, "componentType": 5126, "count": pos.len(), "type": "VEC3" }));
                 attrs["NORMAL"] = (accessors.len() - 1).into();
             }
-            if let Some(uv) = &g.uvs {
+            // glTF wants the sets numbered without a gap, so a skipped one goes out as zeros
+            let none = vec![[0.0f32; 2]; pos.len()];
+            let first = if g.more_uvs.is_empty() { g.uvs.as_ref() } else { Some(g.uvs.as_ref().unwrap_or(&none)) };
+            for (set, uv) in first.into_iter().chain(g.more_uvs.iter().map(|s| s.as_ref().unwrap_or(&none))).enumerate() {
                 let uvv = view(&mut bin, &uv.iter().flatten().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>(), Some(34962));
                 accessors.push(json!({ "bufferView": uvv, "componentType": 5126, "count": uv.len(), "type": "VEC2" }));
-                attrs["TEXCOORD_0"] = (accessors.len() - 1).into();
+                attrs[format!("TEXCOORD_{set}")] = (accessors.len() - 1).into();
             }
             let follows = !g.joints.is_empty() && !(d.bones.is_empty() && skins.is_empty());
             for set in 0..if follows { sets } else { 0 } {
@@ -1008,8 +1157,158 @@ pub fn glb(name: &str, ds: &[Drawable], tex: &mut dyn FnMut(u64) -> Option<Vec<u
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A model built by hand, one triangle whose shader names the texture `tex` as its diffuse map, and its virtual
+    /// block's size. The physical block is `phys` bytes, with the vertices (36 bytes) at `at` and the meshlet (40)
+    /// 0x80 after them.
+    pub(crate) fn textured_model(tex: u64, phys: usize, at: usize) -> (Vec<u8>, usize) {
+        const VIRT: usize = 0x700;
+        let (v, p) = (|o: u64| (0x5000_0000 + o).to_le_bytes(), |o: usize| (0x6000_0000 + o as u64).to_le_bytes());
+        let mut d = vec![0u8; VIRT + phys];
+        // drawable -> models -> model -> geometry -> vertex buffer and meshlets; drawable -> shaders -> shader -> maps
+        for (o, to) in [(0x50, 0x100), (0x100, 0x110), (0x110, 0x120), (0x128, 0x158), (0x158, 0x160), (0x168, 0x1C0), (0x1A0, 0x210), (0x200, 0x440), (0x210, 0x220), (0x10, 0x600), (0x610, 0x620), (0x620, 0x640), (0x650, 0x680), (0x660, 0x690), (0x680, 0x6A0), (0x6D0, 0x6E0)] {
+            put(&mut d, o, &v(to));
+        }
+        for o in [0x108, 0x130, 0x156, 0x618] {
+            put(&mut d, o, &1u16.to_le_bytes());
+        }
+        put(&mut d, 0x1C8, &3u32.to_le_bytes());
+        put(&mut d, 0x1CC, &12u16.to_le_bytes());
+        put(&mut d, 0x1D8, &p(at));
+        put(&mut d, 0x228, &10u32.to_le_bytes());
+        put(&mut d, 0x22C, &4u16.to_le_bytes());
+        put(&mut d, 0x238, &p(at + 0x80));
+        (d[0x440 + 0xD0], d[0x440 + 0x104]) = (12, 6);
+        d[0x691] = 1;
+        put(&mut d, 0x698, &DIFFUSE.to_le_bytes());
+        put(&mut d, 0x6E8, &tex.to_le_bytes());
+        for (i, x) in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.].iter().enumerate() {
+            put(&mut d, VIRT + at + 4 * i, &x.to_le_bytes());
+        }
+        let m = VIRT + at + 0x80;
+        put(&mut d, m, &1u16.to_le_bytes());
+        put(&mut d, m + 4, &1u32.to_le_bytes());
+        put(&mut d, m + 8, &3u32.to_le_bytes());
+        put(&mut d, m + 28, &(1u32 << 7 | 2 << 14).to_le_bytes());
+        for i in 0..3u16 {
+            put(&mut d, m + 32 + 2 * i as usize, &i.to_le_bytes());
+        }
+        (d, VIRT)
+    }
+
+    #[test]
+    fn a_model_built_by_hand_reads() {
+        let (d, virt) = textured_model(0xABCD, 0x100, 0);
+        let m = drawables(&d, virt).unwrap();
+        assert_eq!((m.len(), m[0].geometries.len(), m[0].geometries[0].positions.len(), &m[0].geometries[0].indices[..]), (1, 1, 3, &[0, 1, 2][..]));
+        assert_eq!(listed_textures(&d, virt).unwrap(), [0xABCD]);
+        assert_eq!(data_parts(&d, virt, false).unwrap(), [("vertices", virt, 36), ("meshlets", virt + 0x80, 40)]);
+    }
+
+    /// A level of detail with more than 64 models, as three of the game's own files have, reads whole. One with more than
+    /// `models` takes, or with a pointer that leads nowhere, is an error, also with a far level that reads: that one never
+    /// stands in for it.
+    #[test]
+    fn a_long_model_list_reads() {
+        let (d, virt) = textured_model(0xABCD, 0x100, 0);
+        // the pointers of the list go behind the virtual block, all to the one model
+        let list = |n: usize| {
+            let mut d = [&d[..virt], &0x5000_0120u64.to_le_bytes().repeat(n), &d[virt..]].concat();
+            put(&mut d, 0x100, &(0x5000_0000 + virt as u64).to_le_bytes());
+            put(&mut d, 0x108, &(n as u16).to_le_bytes());
+            (d, virt + 8 * n)
+        };
+        for n in [1, 64, 65, 89, 256] {
+            let (d, virt) = list(n);
+            let m = drawables(&d, virt).unwrap();
+            assert_eq!((m.len(), m[0].geometries.len()), (1, n));
+            assert_eq!(data_parts(&d, virt, false).unwrap(), [("vertices", virt, 36), ("meshlets", virt + 0x80, 40)], "{n}");
+        }
+        // every reader of a file's drawables says so, and none gives the far level (its list of one goes in at 0x6F0)
+        let refused = |mut d: Vec<u8>, virt: usize, what: &str| {
+            for far in [false, true] {
+                if far {
+                    for (at, to) in [(0x60, 0x6F0), (0x6F0, 0x110)] {
+                        put(&mut d, at, &(0x5000_0000u64 + to).to_le_bytes());
+                    }
+                    put(&mut d, 0x6F8, &1u16.to_le_bytes());
+                    assert!(R { d: &d, virt }.models(0x6F0).is_some());
+                }
+                for e in [drawables(&d, virt).err(), locate(&d, virt).err(), shader_names(&d, virt).err(), maps(&d, virt).err(), data_parts(&d, virt, false).err()] {
+                    let e = format!("{:#}", e.unwrap_or_else(|| panic!("{what}, far {far}: read")));
+                    assert!(e.contains("the model list"), "{what}: {e}");
+                }
+            }
+        };
+        let (d, virt) = list(257);
+        refused(d, virt, "257 models");
+        // the last of 89, or the count: the pointer after them is the vertices' first bytes
+        let (mut d, virt) = list(89);
+        put(&mut d, 0x108, &90u16.to_le_bytes());
+        refused(d.clone(), virt, "a count of 90");
+        put(&mut d, 0x108, &89u16.to_le_bytes());
+        put(&mut d, virt - 8, &(0x5000_0000 + virt as u64).to_le_bytes());
+        refused(d, virt, "a bad last pointer");
+        // a list without one model that reads is only known by the far level behind it
+        for to in [0x5000_0700u64, 0x5FFF_FFF0] {
+            let (mut d, virt) = textured_model(0xABCD, 0x100, 0);
+            for (at, to) in [(0x50, to), (0x60, 0x5000_06F0), (0x6F0, 0x5000_0110)] {
+                put(&mut d, at, &to.to_le_bytes());
+            }
+            put(&mut d, 0x6F8, &1u16.to_le_bytes());
+            assert!(R { d: &d, virt }.models(0x6F0).is_some());
+            assert!(format!("{:#}", drawables(&d, virt).err().unwrap()).contains("the nearest level"));
+        }
+    }
+
+    /// The parts of a lower level of detail are listed too, once when two levels share them.
+    #[test]
+    fn every_level_of_detail_has_its_parts() {
+        let (near, virt) = textured_model(0xABCD, 0x100, 0);
+        let (far, _) = textured_model(0xABCD, 0x100, 0x40);
+        // `far` behind `near` in the virtual block, its pointers moved along; its models are level `l`
+        let mut both = [&near[..virt], &far[..virt], &near[virt..]].concat();
+        for o in (virt..2 * virt).step_by(8) {
+            let p = u64::from_le_bytes(both[o..o + 8].try_into().unwrap());
+            if (0x5000_0000..0x5000_0000 + virt as u64).contains(&p) {
+                put(&mut both, o, &(p + virt as u64).to_le_bytes());
+            }
+        }
+        // only the levels lead to it, not a drawable of its own
+        put(&mut both, virt + 0x50, &[0; 8]);
+        let parts = |at: usize| [("vertices", 2 * virt + at, 36), ("meshlets", 2 * virt + at + 0x80, 40)];
+        for l in [0x58, 0x60, 0x68] {
+            let mut d = both.clone();
+            put(&mut d, l, &(0x5000_0100 + virt as u64).to_le_bytes());
+            assert_eq!(data_parts(&d, 2 * virt, false).unwrap(), [parts(0), parts(0x40)].concat(), "{l:#x}");
+            put(&mut d, l, &0x5000_0100u64.to_le_bytes());
+            assert_eq!(data_parts(&d, 2 * virt, false).unwrap(), parts(0), "{l:#x}");
+        }
+    }
+
+    /// Counts that ask for more than the file holds are an error before any memory is set aside for them.
+    #[test]
+    fn a_count_past_the_file_is_an_error() {
+        let (d, virt) = textured_model(0xABCD, 0x100, 0);
+        // the triangles and the references of the meshlets
+        for o in [4, 8] {
+            let mut bad = d.clone();
+            put(&mut bad, virt + 0x80 + o, &0x4000_0000u32.to_le_bytes());
+            let e = format!("{:#}", drawables(&bad, virt).err().unwrap());
+            assert!(e.contains("references run past the end of the file"), "{e}");
+        }
+        // a dictionary of the one vertex buffer
+        let mut d = d;
+        put(&mut d, 0x10, &0x5000_0168u64.to_le_bytes());
+        put(&mut d, 0x18, &1u16.to_le_bytes());
+        put(&mut d, 0x168, &0x5000_01C0u64.to_le_bytes());
+        assert_eq!(vertex_sets(&d, virt).unwrap().len(), 1);
+        put(&mut d, 0x1C8, &u32::MAX.to_le_bytes());
+        let e = format!("{:#}", vertex_sets(&d, virt).err().unwrap());
+        assert!(e.contains("4294967295 vertices run past the end of the file"), "{e}");
+    }
 
     /// Every map of every shader is read, not the diffuse one alone; "no texture" is left out.
     #[test]
@@ -1171,13 +1470,14 @@ mod tests {
             name: name.into(),
             hash,
             parent,
+            on: 0,
             translation: [x, 0.0, 0.0],
             rotation: [0.0, 0.0, 0.0, 1.0],
             scale: [1.0; 3],
             inverse_bind: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -x, 0.0, 0.0, 1.0],
         };
         let part = |name: &str, bones: Vec<Bone>, joints: [u16; 8]| Drawable {
-            geometries: vec![Geometry { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], uvs: None, normals: Vec::new(), indices: vec![0, 1, 2], shader: 0, joints: vec![joints; 3], weights: vec![[128, 127, 0, 0, 0, 0, 0, 0]; 3] }],
+            geometries: vec![Geometry { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], uvs: None, more_uvs: Vec::new(), normals: Vec::new(), indices: vec![0, 1, 2], shader: 0, joints: vec![joints; 3], weights: vec![[128, 127, 0, 0, 0, 0, 0, 0]; 3] }],
             diffuse: vec![None],
             bump: Vec::new(),
             bones,
@@ -1209,12 +1509,14 @@ mod tests {
         let bad = part("bad", vec![bone("", 2, None, 0.0)], [1, 0, 0, 0, 0, 0, 0, 0]);
         assert!(join(vec![bone("root", 1, None, 0.0)], vec![bad]).is_err());
 
-        // the face rig's top bone hangs on the head bone, and the rig's inverse bind matrices take the head's
-        let skeleton = vec![bone("root", 1, None, 0.0), bone("head", FACE_ROOT.1, Some(0), 1.0)];
-        let eyes = part("eyes", vec![bone("face", FACE_ROOT.0, None, 0.0), bone("eye", 5, Some(0), 2.0)], [1, 0, 0, 0, 0, 0, 0, 0]);
+        // a part's top bone hangs on the skeleton's bone it names, and the inverse bind matrices of the bones under it
+        // take that bone's; one that names a bone the skeleton lacks stays
+        let skeleton = vec![bone("root", 1, None, 0.0), bone("head", 2, Some(0), 1.0)];
+        let on = |on: u32, b: Bone| Bone { on, ..b };
+        let eyes = part("eyes", vec![on(2, bone("face", 3, None, 0.0)), on(2, bone("eye", 5, Some(0), 2.0)), on(9, bone("tail", 6, None, 4.0))], [1, 0, 0, 0, 0, 0, 0, 0]);
         let ds = join(skeleton, vec![eyes]).unwrap();
-        assert_eq!(ds[0].bones.iter().map(|b| b.parent).collect::<Vec<_>>(), [None, Some(0), Some(1), Some(2)]);
-        assert_eq!((ds[0].bones[2].inverse_bind[12], ds[0].bones[3].inverse_bind[12]), (-1.0, -3.0));
+        assert_eq!(ds[0].bones.iter().map(|b| b.parent).collect::<Vec<_>>(), [None, Some(0), Some(1), Some(2), None]);
+        assert_eq!([2, 3, 4].map(|i| ds[0].bones[i].inverse_bind[12]), [-1.0, -3.0, -4.0]);
 
         // a later part's parent under the bone it would place is not taken: that would be a loop
         let a = part("a", vec![bone("", 4, None, 0.0), bone("c", 6, Some(0), 1.0)], [0; 8]);
@@ -1229,11 +1531,100 @@ mod tests {
         assert_eq!(&affine(&turn, &step)[..3], &[0.0, 1.0, 0.0]);
     }
 
+    /// A drawable whose own skeleton is at 0x200, with a list at 0xB0 of the skeletons `names` counts from there. The skeletons
+    /// are 0x80 bytes apart and share their `n` bones at 0x400, which are read as their matrices too.
+    fn listed(names: &[u64], n: u16) -> Vec<u8> {
+        let mut d = vec![0u8; 0x400 + 0x50 * n as usize];
+        let mut put = |at: usize, b: &[u8]| d[at..at + b.len()].copy_from_slice(b);
+        let v = |o: u64| (0x5000_0000 + o).to_le_bytes();
+        put(0x18, &v(0x200));
+        put(0x9C, &(names.len() as u32).to_le_bytes());
+        put(0xA0, &v(0xB0));
+        for (i, s) in names.iter().enumerate() {
+            put(0xB0 + 8 * i, &v(0x200 + 0x80 * s));
+        }
+        for s in (0x200..0x400).step_by(0x80) {
+            put(s + 0x28, &v(0x400));
+            put(s + 0x30, &v(0x400));
+            put(s + 0x6C, &n.to_le_bytes());
+        }
+        for i in 0..n as usize {
+            put(0x400 + 0x50 * i + 0x46, &(-1i16).to_le_bytes());
+        }
+        d
+    }
+
+    /// A skeleton that a drawable names over and over is read once, and its own is not read again.
+    #[test]
+    fn a_skeleton_named_over_and_over_is_read_once() {
+        let d = listed(&[0, 1, 1, 0, 2, 1, 2], 10);
+        let r = R { d: &d, virt: d.len() };
+        let mut bones = skeleton(&r, 0x200).unwrap();
+        more_bones(&r, 0, &mut bones).unwrap();
+        assert_eq!(bones.len(), 30);
+    }
+
+    /// Two other skeletons of 30,000 bones are added. With a third there would be more than 65,536 bones, and none is.
+    #[test]
+    fn skeletons_of_too_many_bones_are_left_out() {
+        let read = |names: &[u64]| {
+            let (d, mut bones) = (listed(names, 30_000), Vec::new());
+            let done = more_bones(&R { d: &d, virt: d.len() }, 0, &mut bones);
+            (bones.len(), done.map_err(|e| e.to_string()))
+        };
+        assert_eq!(read(&[1, 2]), (60_000, Ok(())));
+        assert_eq!(read(&[1, 2, 3]), (0, Err("more than 65,536 bones".into())));
+    }
+
+    /// Each bone of a ped's part names a bone of a ped's skeleton, the same one as the bone it is under, and the bones
+    /// of those skeletons name none.
+    #[test]
+    #[ignore = "reads the package: VICERPF_GAME_DIR=... cargo test --release -- --ignored --nocapture"]
+    fn a_part_names_the_bone_it_hangs_on() {
+        use rayon::prelude::*;
+        let Some((dir, ctx)) = crate::tests::game() else { return };
+        let read = |archive: &str| -> Vec<Vec<Bone>> {
+            let (a, _) = ctx.open(&format!("{}/packs.rpf/packs/base/models/{archive}.rpf", dir.display())).unwrap();
+            let entries: Vec<_> = a.entries.iter().filter(|e| !a.is_archive(e) && e.virt > 0 && ["dr", "dd", "ft"].iter().any(|x| ctx.name(e).ends_with(&ctx.exe.platform.ext(x)))).collect();
+            entries.par_iter().flat_map_iter(|e| {
+                let d = a.read(&ctx.exe, e).unwrap();
+                let r = R { d: &d, virt: e.virt as usize };
+                locate(&d, r.virt).unwrap().into_iter().map(|(o, _)| {
+                    let mut bones = r.v(o + 0x18).map(|s| skeleton(&r, s).unwrap()).unwrap_or_default();
+                    more_bones(&r, o, &mut bones).unwrap();
+                    bones
+                }).filter(|b| !b.is_empty()).collect::<Vec<_>>()
+            }).collect()
+        };
+        let bodies = read("metaped_fragments");
+        assert!(bodies.iter().flatten().all(|b| b.on == 0));
+        let names: std::collections::HashSet<u32> = bodies.iter().flatten().map(|b| b.hash).collect();
+        let (mut skeletons, mut tops, mut under) = (0, 0, 0);
+        for letter in "a b c d e f g h j l m n p r s t u v w hair hand player animals head_fb head_fo head_fr head_mb head_mo head_mr cutscene_a_f cutscene_g_l cutscene_m_r cutscene_s_z".split(' ') {
+            for bones in read(&format!("metapeds_{letter}")) {
+                skeletons += 1;
+                for b in &bones {
+                    match b.parent {
+                        Some(p) => {
+                            assert_eq!(b.on, bones[p].on, "{letter}: {}", b.name);
+                            under += 1;
+                        }
+                        None => {
+                            assert!(names.contains(&b.on), "{letter}: {} {:08x} is on {:08x}", b.name, b.hash, b.on);
+                            tops += 1;
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("{skeletons} parts with bones of their own: {tops} top bones on a bone of the {} skeletons of peds, {under} bones under them", bodies.len());
+    }
+
     /// A drawable writes a material for each shader a primitive uses (named by the shader's place), and
     /// each primitive names its own; the shaders of the group that no primitive uses get none.
     #[test]
     fn only_the_materials_a_primitive_uses_are_written() {
-        let tri = |shader| Geometry { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], uvs: None, normals: Vec::new(), indices: vec![0, 1, 2], shader, joints: Vec::new(), weights: Vec::new() };
+        let tri = |shader| Geometry { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], uvs: None, more_uvs: Vec::new(), normals: Vec::new(), indices: vec![0, 1, 2], shader, joints: Vec::new(), weights: Vec::new() };
         let d = Drawable { geometries: vec![tri(2), tri(0)], diffuse: vec![None, Some(NO_TEXTURE), None], bump: Vec::new(), bones: Vec::new(), name: "d".into() };
         let glb = glb("t", &[d], &mut |_| None).unwrap();
         let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
@@ -1248,7 +1639,7 @@ mod tests {
     /// geometry on one shader gets a material of its own, named for it, so Blender keeps the meshes apart.
     #[test]
     fn primitives_name_their_geometry_and_share_no_material() {
-        let tri = |shader| Geometry { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], uvs: None, normals: Vec::new(), indices: vec![0, 1, 2], shader, joints: Vec::new(), weights: Vec::new() };
+        let tri = |shader| Geometry { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], uvs: None, more_uvs: Vec::new(), normals: Vec::new(), indices: vec![0, 1, 2], shader, joints: Vec::new(), weights: Vec::new() };
         let d = Drawable { geometries: vec![tri(1), tri(1), tri(0), tri(1)], diffuse: vec![None, None], bump: Vec::new(), bones: Vec::new(), name: "d".into() };
         assert_eq!((0..4).map(|g| material_name(&d, 7, g).unwrap()).collect::<Vec<_>>(), ["drawable7_shader1", "drawable7_shader1_1", "drawable7_shader0", "drawable7_shader1_3"]);
         assert_eq!(material_name(&Drawable { diffuse: Vec::new(), ..d }, 0, 0), None);
@@ -1270,6 +1661,7 @@ mod tests {
             geometries: vec![Geometry {
                 positions: (0..24).map(|i| [if i & 1 == 0 { -h } else { h }, if i & 2 == 0 { -h } else { h }, if i & 4 == 0 { -h } else { h }]).collect(),
                 uvs: None,
+                more_uvs: Vec::new(),
                 normals: Vec::new(),
                 indices: (0..36).map(|i| i % 24).collect(),
                 shader: 0,
@@ -1325,6 +1717,8 @@ mod tests {
         assert_eq!(kit_albedo(&kits, "hand_mr1_000_nude_cull.zdd", &part(99)), Some(10));
         assert_eq!(kit_albedo(&kits, "hand_mr1_000_nude_cull.zdd", &part(3)), Some(10)); // its albedo is 0
         assert_eq!(kit_albedo(&kits, "head.zdd", &part(2)), None);
+        let unnamed = format!("{:016x}.zdd", vicerpf_core::hash::name64("hand_mr1_000_nude_cull"));
+        assert_eq!(kit_albedo(&kits, &unnamed, &part(21)), Some(20));
     }
 
     /// A drawable built by hand (one model, one geometry, one meshlet of one triangle, positions
@@ -1392,6 +1786,28 @@ mod tests {
         assert_eq!(g.positions[0], [2.0, 0x1234 as f32 * 0.25 + 2.0, 17.0]);
         assert_eq!(g.positions[2], [0xFF_FFFF as f32 * 0.5 + 1.0, 0xFF_FFFF as f32 * 0.25 + 2.0, 65535.0 * 2.0 + 3.0]);
         assert_eq!(g.uvs.as_ref().unwrap()[1], [0.5, -1.0]);
+        assert!(g.more_uvs.is_empty());
+        assert!(!String::from_utf8_lossy(&glb("d", &ds, &mut |_| None).unwrap()).contains("TEXCOORD_1"));
+        // a second set as floats, no third, and a fourth in the first one's bytes
+        let mut four = d.clone();
+        put(&mut four, 0x240 + 4 * 29, &0x80u32.to_le_bytes());
+        put(&mut four, 0x240 + 4 * 31, &0x98u32.to_le_bytes());
+        (four[0x240 + 0xD0 + 29], four[0x240 + 0x104 + 29]) = (8, 0x10);
+        (four[0x240 + 0xD0 + 31], four[0x240 + 0x104 + 31]) = (4, 0x26);
+        put(&mut four, vd + 0x80 + 8, &0.5f32.to_le_bytes());
+        put(&mut four, vd + 0x80 + 12, &3.0f32.to_le_bytes());
+        let more = drawables(&four, VIRT).unwrap();
+        let h = &more[0].geometries[0];
+        assert_eq!(h.uvs, g.uvs);
+        assert_eq!(h.more_uvs.len(), 3);
+        assert_eq!(h.more_uvs[0].as_ref().unwrap()[1], [0.5, 3.0]);
+        assert!(h.more_uvs[1].is_none());
+        assert_eq!(h.more_uvs[2], g.uvs);
+        let text = String::from_utf8_lossy(&glb("d", &more, &mut |_| None).unwrap()).into_owned();
+        assert!((0..4).all(|s| text.contains(&format!("TEXCOORD_{s}"))) && !text.contains("TEXCOORD_4"));
+        // a set past the end of the file is left out, the rest stays
+        put(&mut four, 0x240 + 4 * 31, &0xFFFF_0000u32.to_le_bytes());
+        assert_eq!(drawables(&four, VIRT).unwrap()[0].geometries[0].more_uvs.len(), 1);
         let want = [[0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
         for (n, w) in g.normals.iter().zip(want) {
             assert!(n.iter().zip(w).all(|(a, b)| (a - b).abs() < 0.01) && (n.iter().map(|a| a * a).sum::<f32>() - 1.0).abs() < 1e-5, "{n:?} is not {w:?}");
@@ -1499,10 +1915,10 @@ mod tests {
         assert!(!forms.is_empty());
     }
 
-    /// A two-channel normal map gets its z: flat (128, 128) becomes blue 255, an x of 0.71 (218, 128) z 0.70,
-    /// 217; a map that has its z (blue not 0) is left as it is.
+    /// A normal map's green is turned over. A two-channel one gets its z: flat (128, 128) becomes blue 255, an x of 0.71
+    /// (218, 128) z 0.70, 217; a map that has its z (blue not 0) keeps it.
     #[test]
-    fn a_normal_map_without_z_gets_one() {
+    fn a_normal_map_is_turned_to_gltf() {
         let enc = |px: &[u8]| {
             let mut out = Vec::new();
             {
@@ -1512,9 +1928,12 @@ mod tests {
             }
             out
         };
-        let got = crate::texture::read_png(&with_z(&enc(&[128, 128, 0, 255, 218, 128, 0, 255])).unwrap()).unwrap();
-        assert_eq!((got.px[2], got.px[6]), (255, 217));
-        assert!(with_z(&enc(&[128, 128, 255, 255, 128, 128, 0, 255])).is_none());
+        let made = |px: &[u8], turn| crate::texture::read_png(&for_gltf(&enc(px), turn).unwrap()).unwrap().px;
+        assert_eq!(made(&[128, 128, 0, 255, 218, 128, 0, 255], true), [128, 127, 255, 255, 218, 127, 217, 255]);
+        assert_eq!(made(&[128, 200, 250, 255, 128, 55, 0, 90], true), [128, 55, 250, 255, 128, 200, 0, 90]);
+        // GTA V's: the z alone
+        assert_eq!(made(&[128, 128, 0, 255, 218, 128, 0, 255], false), [128, 128, 255, 255, 218, 128, 217, 255]);
+        assert_eq!(made(&[128, 200, 250, 255, 128, 55, 0, 90], false), [128, 200, 250, 255, 128, 55, 0, 90]);
     }
 
     /// The formats of the textures models name as their normal (BumpTex) and specular (SpecularTex) maps.

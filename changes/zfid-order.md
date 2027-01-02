@@ -1,0 +1,2 @@
+- Face shapes (`.zfid`): `docs/FORMAT.md` now says which vertex of a head each offset moves. It holds for all 1,627 heads compared.
+- `vicerpf convert` writes face normals (`.ztsl`) as JSON: the places a face's normals are made from. All five of the game read.

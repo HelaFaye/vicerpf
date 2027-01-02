@@ -1,0 +1,1 @@
+- `vicerpf convert` writes compute graphs (`.zcg`) and compute schemes (`.zcps`) as JSON: the commands that turn face animation into how far each point of a head moves, and which track goes into which value. All 518 graphs, 518 constant files and 98 schemes of the game read.

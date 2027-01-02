@@ -1,0 +1,1 @@
+- Installing an add-on car takes less time. The files it writes are the same.

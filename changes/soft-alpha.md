@@ -1,0 +1,1 @@
+- `mod check` and `mod pack` warn when a half see-through picture (glass, smoke) goes into a texture store as BC1, which can only store solid or clear pixels. The warning names a size that keeps them, if the store has one.

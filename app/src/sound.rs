@@ -2,10 +2,13 @@
 //! The streams come decoded from the backend's /api/pcm (16-bit WAV) and play through cpal.
 
 use crate::backend::{enc, Backend};
+use crate::browse::{strings, WARN};
 use crate::Texts;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui;
+use serde_json::Value;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 const NO_DEVICE: &str = "No audio device was found, so sound cannot play here.";
@@ -204,10 +207,96 @@ impl Player {
     }
 }
 
+/// The extension of the file one sound of a pack is kept as: none for a codec vicerpf doesn't read.
+fn ext(s: &Value) -> Option<&'static str> {
+    match s["codec"].as_u64()? {
+        0 | 2 => Some("wav"),
+        5 => Some("xma"),
+        11 => Some("opus"),
+        _ => None,
+    }
+}
+
+/// One sound's file, named as `vicerpf convert` names it.
+fn file(s: &Value) -> Option<String> {
+    Some(format!("{:03}_{}.{}", s["i"].as_u64()?, s["hash"].as_str()?, ext(s)?))
+}
+
+/// The `as` one sound's replacement is staged with: none for an impulse response, an XMA2 sound or an unknown codec.
+pub(crate) fn staged_as(s: &Value) -> Option<String> {
+    if !matches!(s["codec"].as_u64(), Some(0 | 11)) {
+        return None;
+    }
+    // (a pack of one sound is replaced under its own name)
+    if s["n"] == 1 { ext(s).map(|x| format!(".{x}")) } else { file(s).map(|f| format!("/{f}")) }
+}
+
+/// A sound's length, what it is, and whether it can be replaced.
+fn about(s: &Value, t: &Texts) -> String {
+    let codec = s["codec"].as_u64().unwrap_or(0);
+    let mut d = String::new();
+    if let (Some(n), true) = (s["samples"].as_u64().filter(|&n| n > 0), ext(s).is_some()) {
+        let rate = if codec == 11 { 48_000 } else { s["rate"].as_u64().unwrap_or(48_000).max(1) };
+        d += &format!("{:.2} s · ", n as f64 / rate as f64);
+    }
+    d += &match codec {
+        0 => t.t("16-bit PCM").to_string(),
+        2 => format!("{}, {}", t.t("impulse response"), t.t("can't be replaced")),
+        5 => format!("XMA2, {}", t.t("can't be replaced")),
+        11 => format!("{} {}", s["packets"].as_u64().unwrap_or(0), t.t("packets")),
+        c => format!("{} 0x{c:02x}, {}", t.t("codec"), t.t("not decoded")),
+    };
+    if s["music"] == true {
+        d += &format!(" · {}", t.t("music channel"));
+    }
+    d
+}
+
+/// What the buttons of one sound ask for.
+pub(crate) enum Ask {
+    /// GET the address and save it under this name: the game's own file, not what is played
+    Save(String, String),
+    /// a file for this `as`
+    Replace(String),
+}
+
+/// One sound of the pack `path` on a line: its number and hash, the button that saves it, Replace…, and what it is.
+pub(crate) fn line(ui: &mut egui::Ui, path: &str, s: &Value, staged: &[String], t: &Texts) -> Option<Ask> {
+    let mut ask = None;
+    ui.monospace(format!("{:03} · {}", s["i"].as_u64().unwrap_or(0), s["hash"].as_str().unwrap_or("")));
+    if let (Some(x), Some(name)) = (ext(s), file(s)) {
+        let label = match x {
+            "wav" => "WAV",
+            "xma" => "XMA",
+            _ => "Ogg Opus",
+        };
+        if ui.button(label).clicked() {
+            ask = Some(Ask::Save(format!("/api/audio?p={}&i={}", enc(path), s["i"]), name));
+        }
+    }
+    if let Some(as_) = staged_as(s) {
+        let mine = format!("{}{as_}", path.trim_start_matches('/'));
+        if ui.button(t.t("Replace…")).clicked() {
+            ask = Some(Ask::Replace(as_));
+        }
+        if staged.contains(&mine) {
+            ui.colored_label(WARN, t.t("replaced"));
+        }
+    }
+    ui.label(about(s, t));
+    ask
+}
+
+/// Asks for a file to replace the sound staged as `as_`.
+pub(crate) fn pick(as_: &str) -> Option<PathBuf> {
+    let d = rfd::FileDialog::new();
+    if as_.ends_with(".wav") { d.add_filter("WAV", &["wav"]) } else { d.add_filter("Ogg Opus", &["opus", "ogg"]) }.pick_file()
+}
+
 /// A pack shown: its /api/info, the streams decoded so far and their pictures, which layers are ticked.
 struct Pack {
     path: String,
-    info: serde_json::Value,
+    info: Value,
     pcm: HashMap<usize, Arc<Pcm>>,
     pics: HashMap<usize, egui::TextureHandle>,
     on: HashMap<usize, bool>,
@@ -234,7 +323,7 @@ impl Pack {
         if l.len() > 1 { l } else { Vec::new() }
     }
 
-    fn streams(&self) -> &[serde_json::Value] {
+    fn streams(&self) -> &[Value] {
         self.info["streams"].as_array().map_or(&[], Vec::as_slice)
     }
 }
@@ -244,6 +333,10 @@ enum Job {
     Picture(usize),
     Play(usize),
     Layers,
+    /// the address and the file it goes to
+    Save(String, PathBuf),
+    /// the `as` and the file
+    Replace(String, PathBuf),
 }
 
 #[derive(Default)]
@@ -254,6 +347,8 @@ pub struct SoundView {
     pack: Option<Pack>,
     player: Option<Player>,
     job: Option<Job>,
+    /// what was saved or staged last
+    note: Option<String>,
     /// VICERPF_APP_SOUND (a pack's path) was looked at: it opens that pack and draws its first stream, for checks
     started: bool,
 }
@@ -265,9 +360,10 @@ fn is_pack(path: &str) -> bool {
 }
 
 impl SoundView {
-    pub fn ui(&mut self, ui: &mut egui::Ui, b: &Backend, t: &Texts) {
+    /// `staged`: the staged files, Browse's list.
+    pub fn ui(&mut self, ui: &mut egui::Ui, b: &Backend, t: &Texts, staged: &mut Vec<String>) {
         if let Some(job) = self.job.take() {
-            self.run(job, b, t, ui.ctx());
+            self.run(job, b, t, ui.ctx(), staged);
         }
         if self.player.as_ref().is_some_and(|p| p.at().is_none()) {
             self.player = None;
@@ -301,9 +397,14 @@ impl SoundView {
         if let Some(p) = open {
             self.player = None;
             self.pack = None;
+            self.note = None;
             match b.json(&format!("/api/info?p={}", enc(&p))) {
                 Ok(info) if info["kind"] == "audio" => {
                     self.err = None;
+                    match b.json("/api/staged") {
+                        Ok(v) => *staged = strings(&v),
+                        Err(e) => self.err = Some(e),
+                    }
                     self.pack = Some(Pack { path: p, info, pcm: HashMap::new(), pics: HashMap::new(), on: HashMap::new() });
                     if first {
                         self.job = Some(Job::Picture(0));
@@ -315,6 +416,9 @@ impl SoundView {
         }
         if let Some(e) = &self.err {
             ui.colored_label(egui::Color32::LIGHT_RED, e);
+        }
+        if let Some(n) = &self.note {
+            ui.label(n);
         }
         if self.job.is_some() {
             ui.horizontal(|ui| {
@@ -358,22 +462,13 @@ impl SoundView {
                 let i = s["i"].as_u64().unwrap_or(0) as usize;
                 let codec = s["codec"].as_u64().unwrap_or(0);
                 let decoded = codec == 0 || codec == 11;
-                let mut d = String::new();
-                if let (Some(n), true) = (s["samples"].as_u64().filter(|&n| n > 0), decoded) {
-                    let rate = if codec == 0 { s["rate"].as_u64().unwrap_or(48_000).max(1) } else { 48_000 };
-                    d += &format!("{:.2} s · ", n as f64 / rate as f64);
-                }
-                d += &match codec {
-                    0 => t.t("16-bit PCM").to_string(),
-                    11 => format!("{} {}", s["packets"].as_u64().unwrap_or(0), t.t("packets")),
-                    c => format!("{} 0x{c:02x}, {}", t.t("codec"), t.t("not decoded")),
-                };
-                if s["music"] == true {
-                    d += &format!(" · {}", t.t("music channel"));
-                }
-                ui.horizontal(|ui| {
-                    ui.monospace(format!("{i:03} · {}", s["hash"].as_str().unwrap_or("")));
-                    ui.label(d);
+                // (wrapped: in some languages the buttons are wider than a small window)
+                ui.horizontal_wrapped(|ui| {
+                    match line(ui, &pack.path, s, staged, t) {
+                        Some(Ask::Save(url, name)) => job = rfd::FileDialog::new().set_file_name(&name).save_file().map(|to| Job::Save(url, to)),
+                        Some(Ask::Replace(as_)) => job = pick(&as_).map(|f| Job::Replace(as_, f)),
+                        None => {}
+                    }
                     if layers.contains(&i) {
                         let on = pack.on.entry(i).or_insert(true);
                         if ui.checkbox(on, t.t("layer")).changed() {
@@ -408,9 +503,9 @@ impl SoundView {
         }
     }
 
-    fn run(&mut self, job: Job, b: &Backend, t: &Texts, ctx: &egui::Context) {
+    fn run(&mut self, job: Job, b: &Backend, t: &Texts, ctx: &egui::Context, staged: &mut Vec<String>) {
         let Some(pack) = &mut self.pack else { return };
-        self.err = None;
+        (self.err, self.note) = (None, None);
         let r = match job {
             Job::Picture(i) => pack.load(b, &[i]).map(|p| {
                 let tex = ctx.load_texture(format!("sound{i}"), picture(&p[0], 512, 128), egui::TextureOptions::LINEAR);
@@ -419,6 +514,20 @@ impl SoundView {
             Job::Play(i) => {
                 self.player = None;
                 pack.load(b, &[i]).and_then(|p| Player::start(vec![(p[0].clone(), 1.0)], Some(i))).map(|p| self.player = Some(p))
+            }
+            Job::Save(url, to) => match b.get(&url).and_then(|d| crate::put(&to, &d).map_err(|e| e.to_string())) {
+                Ok(()) => Ok(self.note = Some(format!("{} {}", t.t("Saved:"), to.display()))),
+                Err(e) => Err(format!("{} {e}", t.t("Not saved:"))),
+            },
+            Job::Replace(as_, f) => {
+                let list = std::fs::read(&f).map_err(|e| e.to_string()).and_then(|d| b.api()?.post(&format!("/api/stage?p={}&as={}", enc(&pack.path), enc(&as_)), &d));
+                match list {
+                    Ok(v) => {
+                        *staged = strings(&v);
+                        Ok(self.note = Some(format!("{} {}{as_}", t.t("Staged:"), pack.path.trim_start_matches('/'))))
+                    }
+                    Err(e) => Err(format!("{} {e}", t.t("Not staged:"))),
+                }
             }
             Job::Layers => {
                 self.player = None;
@@ -463,5 +572,83 @@ mod tests {
         let p = wav(&w).unwrap();
         assert_eq!((p.rate, p.ch, p.frames(), p.data), (48_000, 2, 2, vec![1, 2, 3, -1]));
         assert!(wav(b"RIFF\0\0\0\0WAVE").is_err());
+    }
+
+    /// Each codec's file name and `as`: PCM and Opus can be replaced, an impulse response and XMA2 only saved, others neither.
+    #[test]
+    fn a_sound_is_saved_and_staged_under_its_name() {
+        let s = |codec: u64, n: u64| serde_json::json!({ "i": 7, "hash": "0badcafe", "codec": codec, "n": n });
+        let names = |codec, n| (file(&s(codec, n)), staged_as(&s(codec, n)));
+        let is = |x: &str| Some(x.to_string());
+        assert_eq!(names(0, 9), (is("007_0badcafe.wav"), is("/007_0badcafe.wav")));
+        assert_eq!(names(11, 9), (is("007_0badcafe.opus"), is("/007_0badcafe.opus")));
+        assert_eq!((names(0, 1).1, names(11, 1).1), (is(".wav"), is(".opus")));
+        assert_eq!(names(2, 9), (is("007_0badcafe.wav"), None));
+        assert_eq!(names(5, 9), (is("007_0badcafe.xma"), None));
+        assert_eq!(names(3, 9), (None, None));
+    }
+
+    /// In a narrow window the buttons of a sound go on under it: none of them is out of the window.
+    #[test]
+    fn the_buttons_of_a_sound_stay_in_a_narrow_window() {
+        let info = r#"{"kind":"audio","streams":[{"i":0,"hash":"0000000a","samples":48000,"codec":11,"rate":48000,"packets":50,"n":1}]}"#;
+        let (b, _) = crate::browse::tests::server(&[]);
+        let mut v = SoundView { started: true, pack: Some(Pack { path: "/p.awc".into(), info: serde_json::from_str(info).unwrap(), pcm: HashMap::new(), pics: HashMap::new(), on: HashMap::new() }), ..Default::default() };
+        let (ctx, t) = (egui::Context::default(), Texts::default());
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 600.0));
+        let mut shown = Vec::new();
+        for _ in 0..3 {
+            let mut o = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| v.ui(ui, &b, &t, &mut vec![]));
+            o.textures_delta.clear();
+            shown = o.shapes.iter().filter_map(|c| if let egui::Shape::Text(x) = &c.shape { Some((x.galley.text().to_string(), x.visual_bounding_rect())) } else { None }).collect();
+        }
+        for label in ["Ogg Opus", "Replace…", "Play", "Waveform"] {
+            let r = shown.iter().find(|(l, _)| l == label).unwrap_or_else(|| panic!("no {label}: {shown:?}")).1;
+            assert!(screen.contains_rect(r), "{label} is at {r:?}");
+        }
+    }
+
+    /// The Sound tab saves the game's own file of a sound (/api/audio, not the decoded /api/pcm) and stages a replacement.
+    #[test]
+    fn the_sound_tab_saves_and_replaces_one_sound() {
+        let info = r#"{"kind":"audio","streams":[{"i":0,"hash":"0000000a","samples":48000,"codec":11,"rate":48000,"packets":50,"n":2},{"i":1,"hash":"0000000b","samples":48000,"codec":11,"rate":48000,"packets":50,"n":2}]}"#;
+        let (b, _) = crate::browse::tests::server(&[("/api/audio?p=/p.awc&i=1", 200, "OggS"), ("/api/stage?p=/p.awc&as=/001_0000000b.opus", 200, r#"["p.awc/001_0000000b.opus"]"#)]);
+        let mut v = SoundView { started: true, pack: Some(Pack { path: "/p.awc".into(), info: serde_json::from_str(info).unwrap(), pcm: HashMap::new(), pics: HashMap::new(), on: HashMap::new() }), ..Default::default() };
+        let (ctx, t, mut staged) = (egui::Context::default(), Texts::default(), Vec::new());
+        // the buttons of the second sound ask for it
+        let s = v.pack.as_ref().unwrap().streams()[1].clone();
+        let ask = |label: &str| {
+            let mut at = None;
+            for step in 0..4 {
+                let button = |pressed| egui::Event::PointerButton { pos: at.unwrap(), button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                let events = match step {
+                    0 => vec![],
+                    1 => vec![egui::Event::PointerMoved(at.unwrap())],
+                    _ => vec![button(step == 2)],
+                };
+                let mut got = None;
+                let mut o = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| got = got.take().or(line(ui, "/p.awc", &s, &[], &t)));
+                o.textures_delta.clear();
+                at = at.or_else(|| o.shapes.iter().find_map(|c| if let egui::Shape::Text(x) = &c.shape { (x.galley.text() == label).then(|| x.visual_bounding_rect().center()) } else { None }));
+                if got.is_some() {
+                    return got;
+                }
+            }
+            None
+        };
+        let Some(Ask::Save(url, name)) = ask("Ogg Opus") else { panic!("no Save") };
+        assert_eq!(name, "001_0000000b.opus");
+        let Some(Ask::Replace(as_)) = ask("Replace…") else { panic!("no Replace") };
+        let to = std::env::temp_dir().join(format!("vicerpf-app-sound-{}.opus", std::process::id()));
+        v.run(Job::Save(url, to.clone()), &b, &t, &ctx, &mut staged);
+        assert_eq!((v.err.clone(), v.note.take()), (None, Some(format!("Saved: {}", to.display()))));
+        assert_eq!(std::fs::read(&to).unwrap(), b"OggS");
+        v.run(Job::Replace(as_, to.clone()), &b, &t, &ctx, &mut staged);
+        assert_eq!((v.err.clone(), v.note.take()), (None, Some("Staged: p.awc/001_0000000b.opus".into())));
+        assert_eq!(staged, ["p.awc/001_0000000b.opus"]);
+        // a refusal is said, and the list stays
+        v.run(Job::Replace("/no".into(), to.clone()), &b, &t, &ctx, &mut staged);
+        assert!(v.err.as_ref().is_some_and(|e| e.starts_with("Not staged: ")) && v.note.is_none() && staged.len() == 1, "{:?}", v.err);
+        let _ = std::fs::remove_file(&to);
     }
 }

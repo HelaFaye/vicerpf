@@ -1,0 +1,1 @@
+- The Turkish texts of the window and the app were read and corrected by a Turkish speaker, so Turkish is no longer marked "machine-made".

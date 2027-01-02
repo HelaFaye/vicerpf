@@ -28,11 +28,13 @@ const BLOB_LEN: u64 = 4340;
 const EXT_TYPES: usize = 0x13;
 
 /// One direction's tables: 16 x 256 input bytes and the 16 T-tables after them.
+#[derive(Clone)]
 pub struct TableSet {
     pub inb: [[u8; 256]; 16],
     pub t: Vec<[u32; 256]>,
 }
 
+#[derive(Clone)]
 pub struct Key {
     pub magic: u32,
     pub rk: [u32; 60],
@@ -40,6 +42,7 @@ pub struct Key {
 }
 
 /// An RSA public key: big-endian modulus and exponent.
+#[derive(Clone)]
 pub struct Rsa {
     pub n: Vec<u8>,
     pub e: Vec<u8>,
@@ -56,6 +59,22 @@ pub struct Exe {
     exts: Vec<String>,
     /// The platform the executable is built for, named by its extension table.
     pub platform: &'static Platform,
+}
+
+impl Clone for Exe {
+    fn clone(&self) -> Exe {
+        Exe {
+            rdata: self.rdata.clone(),
+            sets: self.sets.clone(),
+            dec: self.dec.clone(),
+            enc: self.enc.clone(),
+            ivs: Mutex::new(self.ivs.lock().unwrap_or_else(|e| e.into_inner()).clone()),
+            keys: self.keys.clone(),
+            rsa: self.rsa.clone(),
+            exts: self.exts.clone(),
+            platform: self.platform,
+        }
+    }
 }
 
 fn u32le(b: &[u8], o: usize) -> u32 {
@@ -496,7 +515,7 @@ impl Exe {
             }
             dir = d.parent();
         }
-        bail!("{} not found in {} or a folder above it: name a file or folder inside the game folder, or pass --exe <path to the executable>", PLATFORMS.map(|p| p.exe).join(" or "), start.display())
+        bail!("{} not found in {} or a folder above it: pick the game folder, the one with that file in it (on the command line you can also pass --exe <path to the executable>)", PLATFORMS.map(|p| p.exe).join(" or "), start.display())
     }
 }
 

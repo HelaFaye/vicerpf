@@ -1,0 +1,2 @@
+- A GTA V map too large for `gta5 addon-map` to look for its rooms gets a spot to go to now, from one of the four 100 m by 100 m parts that show the most. It can be a roof. Not tried in the game yet. Before, the window gave a spot beside the map, and the command none.
+- When floors of a map have nothing under them and `--skip` left out a `.ybn`, a note names that file.

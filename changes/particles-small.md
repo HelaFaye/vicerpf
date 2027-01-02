@@ -1,0 +1,1 @@
+- `vicerpf mod pack` now says so when a new number in a particle effect (`.zpt`) is too big for the baked copy of its curve, or when two keys of a curve are too close together. Before, the baked copy stopped at 65504 while the keys had your number.

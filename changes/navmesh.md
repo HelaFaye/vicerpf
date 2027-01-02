@@ -1,0 +1,1 @@
+- `vicerpf convert` writes what each polygon of a navmesh (`.znv`) is (road, pavement, water, shelter, interior and more), how much room there is at its edges, the ladders, climbs, drops and jumps between polygons and the outlines of the objects that can move. The glTF has one part for each kind of ground. All 27,644 navmeshes of the game read.

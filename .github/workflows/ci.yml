@@ -2,7 +2,8 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    # merge/ branches: the checks main asks for have to pass on a commit before main moves to it
+    branches: [main, 'merge/**']
   pull_request:
 
 jobs:
@@ -22,6 +23,12 @@ jobs:
           python-version: '3.12'
       - run: python tools/doccheck.py selftest
       - run: python tools/doccheck.py --need-exe
+      # the script of the window's page: an error in it stops the whole window, and no cargo test runs it
+      - shell: bash
+        run: node -e 'new (require("vm").Script)(require("fs").readFileSync("src/gui.html","utf8").match(/<script>([^]*?)<\/script>/)[1])'
+      - run: node tools/view_test.mjs
+      - run: python tools/wiki.py selftest
+      - run: python tools/wiki.py check --exe target/release/vicerpf
 
 
   # the native app (app/, a workspace of its own): it builds and its tests pass on x64 and arm64
@@ -35,15 +42,20 @@ jobs:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
           - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin, cross: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      # cpal (sound) needs ALSA's headers on Linux
+      # cpal (sound) needs ALSA's headers on Linux, and the test of the languages' characters needs the fonts
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev fonts-noto-cjk
       - run: cargo build --release --manifest-path app/Cargo.toml --target ${{ matrix.target }}
+      # the release packs this list: a library without a license text stops it here, not at the tag
+      - run: python3 tools/licenses.py ${{ matrix.target }} LICENSES.md Cargo.toml app/Cargo.toml
       - if: ${{ !matrix.cross }}
         run: cargo test --release --manifest-path app/Cargo.toml --target ${{ matrix.target }}
+        env:
+          VICERPF_APP_ALL_FONTS: ${{ runner.os == 'Linux' && '1' || '0' }}

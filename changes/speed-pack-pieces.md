@@ -1,0 +1,1 @@
+- Packing a large file uses up to four processor cores. What is written is the same.

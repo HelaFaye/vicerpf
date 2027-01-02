@@ -1,0 +1,1 @@
+- Docs: FORMAT.md says what the timing tags in a text (`~sl:0.41:0.7~`) look like they mean, and that 0xBD markers in a sound are not rare.

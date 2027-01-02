@@ -1,0 +1,2 @@
+- `vicerpf convert` now reads the cutscenes' animations (`.zad`) and writes them as JSON, with the values of every bone in every frame. Clips (`.zcd`) go to JSON the same way, where before `convert` wrote nothing for them. `--clip` takes a `.zad` too, so you can play one on a ped in Blender, and an edited `.zad.glb` packs back like a clip. An edited `.zad` has not been tried in the game yet.
+- Clips with raw or four-lane channels now read. Before this `vicerpf` stopped on them with an error.

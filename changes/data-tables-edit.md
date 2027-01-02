@@ -1,0 +1,1 @@
+- `vicerpf mod pack` takes an edited `<entry>.json` of the two `.zdatb` files back. You can change the names of the car parts, and the place, the script and the other bytes of the story's shops, activities and events. Not tried in the game yet.

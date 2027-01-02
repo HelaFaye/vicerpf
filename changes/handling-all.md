@@ -1,0 +1,4 @@
+- `vicerpf gta5 handling handling.meta --game <game folder> -o mymod` converts every car of a GTA V handling.meta that GTA VI has too. It lists each car, and the ones it left out with why.
+- A car with no GTA VI car of the same name can go on one with a name that is alike. The list calls that a guess. `--exact` leaves the guesses out, and `--pair dominator2=dominator7` picks a car yourself.
+- Some GTA VI cars take their values from another car. If you change that one they change too, and the list names them.
+- Only one car, the banshee, was looked at in the game, and that was with `--to`. A whole file, and a guess, were only checked in the packed file.

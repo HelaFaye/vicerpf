@@ -1,0 +1,1 @@
+- `mod check`, `mod pack`, `add`, `replace` and `verify --deep` now read clips (`.zcd`) and animation dictionaries (`.zad`) to their last value, and refuse a damaged one. Before this a new clip went in without that check.

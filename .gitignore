@@ -5,3 +5,4 @@ tools/rpfdump/build
 tools/modloader/build
 web/vicerpf_web.wasm
 /app/target
+__pycache__/

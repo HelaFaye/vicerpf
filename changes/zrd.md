@@ -1,0 +1,1 @@
+- `vicerpf convert` writes animation rigs (`.zrd`) as JSON: the 3,897 small programs that move extra joints of peds, vehicles, weapons and props (a sleeve, a suspension, a roller door), with the names of what goes in and comes out. All 4 files of the game read. What each instruction does is not known.

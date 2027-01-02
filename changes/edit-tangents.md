@@ -1,0 +1,1 @@
+- A normal you edited in a model now turns its tangent with it, in models that keep both in one word (most props). Before, the tangent kept its old angle and pointed another way.

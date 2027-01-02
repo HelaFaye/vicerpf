@@ -199,10 +199,7 @@ pub fn path() -> Option<PathBuf> {
 pub fn save(labels: &HashMap<u64, String>, p: &Path) -> Result<()> {
     let sorted: BTreeMap<u64, &String> = labels.iter().map(|(k, v)| (*k, v)).collect();
     let text: String = sorted.into_iter().map(|(k, v)| format!("{k:016x}\t{v}\n")).collect();
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    std::fs::write(p, text).with_context(|| format!("writing {}", p.display()))
+    crate::put_new(p, text.as_bytes(), true)
 }
 
 /// The labels `names textures` wrote, read once (none when there is no file).

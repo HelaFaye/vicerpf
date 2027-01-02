@@ -1,0 +1,1 @@
+- The docs say what happens to the face when you replace a spoken line. The line's face animation stays the original one, so keep your line about as long. FORMAT.md describes the animation (AWC tag 0x5C).

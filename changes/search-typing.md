@@ -1,0 +1,1 @@
+- The window's search answers sooner while you type, and an answer to an older word no longer replaces the newer one.

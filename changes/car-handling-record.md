@@ -1,0 +1,1 @@
+- `car copy` now takes the handling record the stock car uses, not the one with the car's name. 18 stock cars that stopped with "it has no handling record" can be copied now. A copy of `train` got another record's values and now gets those of the stock car.

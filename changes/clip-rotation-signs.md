@@ -1,0 +1,1 @@
+- An edited animation clip (`.zcd.glb` or `.zad.glb`) no longer has bones that can snap for one frame. Since 0.6.0 this could happen where a bone, or the ped itself, turns past half a turn, also in tracks you didn't edit. To repair a clip from those versions, put its `.glb` on the game's own clip again. This was checked on the files, not in the game yet.

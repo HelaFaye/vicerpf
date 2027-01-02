@@ -1,0 +1,3 @@
+- `gta5 addon-map` now places GTA V's `.yft` props, the ones that can break, such as barriers, lights and parasols with their cloth. They stand still in GTA VI and don't break. Props in a `.ydr` with bones come in the same way. Tested offline only, not tried in the game yet.
+- `gta5 model` now converts a `.ydr` with bones, as it stands. It stopped with an error before.
+- On a map with no floor of its own, `gta5 addon-map` now gives a low spot to go to and not the top of a mast.

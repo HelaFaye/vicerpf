@@ -1,0 +1,1 @@
+- The list of files in `mod check --json` now has the streamed files of mods that are no longer installed, which the next install removes. When an earlier upgrade left an old copy behind, `writes` is null and `writes_unknown` says how to remove it.

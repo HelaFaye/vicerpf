@@ -82,7 +82,8 @@ impl App<'_> {
     /// Extracts the marked entries (or the selected one) under `out`, at their paths in the tree.
     fn extract(&mut self) {
         let targets: Vec<usize> = if self.marked.is_empty() { self.selected().map(|s| s.1).into_iter().collect() } else { self.marked.iter().copied().collect() };
-        let (mut ok, mut failed) = (0, 0);
+        let overwrite = self.ctx.overwrite.load(std::sync::atomic::Ordering::Relaxed);
+        let (mut ok, mut failed, mut first) = (0, 0, None);
         for n in targets {
             let Node::File { archive, entry, .. } = self.tree.nodes[n] else { continue };
             let (a, e) = self.tree.entry(archive, entry);
@@ -90,15 +91,16 @@ impl App<'_> {
             for part in a.label.split('/').chain(self.ctx.name(e).split('/')) {
                 p.push(crate::safe(part));
             }
-            let r = a.read(&self.ctx.exe, e).and_then(|d| {
-                std::fs::create_dir_all(p.parent().unwrap())?;
-                std::fs::write(&p, d)?;
-                Ok(())
-            });
-            if r.is_ok() { ok += 1 } else { failed += 1 }
+            match a.read(&self.ctx.exe, e).and_then(|d| crate::put_new(&p, &d, overwrite)) {
+                Ok(()) => ok += 1,
+                Err(err) => {
+                    failed += 1;
+                    first.get_or_insert_with(|| format!(": {err:#}"));
+                }
+            }
         }
         self.marked.clear();
-        self.status = format!("{ok} extracted to {}, {failed} failed", self.out.display());
+        self.status = format!("{ok} extracted to {}, {failed} failed{}", self.out.display(), first.unwrap_or_default());
     }
 
     fn draw(&mut self, f: &mut ratatui::Frame) {
@@ -184,7 +186,16 @@ impl App<'_> {
     }
 }
 
-pub fn run(ctx: &Ctx, root: &Path, out: PathBuf) -> Result<()> {
+/// Where `x` writes when `root` was opened: the paths in the tree start at `root`, so what it writes needs the folder
+/// `root` has in the game folder in front (`placed`).
+fn out_for(exe: &Path, root: &Path, out: &Path) -> PathBuf {
+    // `placed` takes a file in the folder
+    crate::placed(exe, &if root.is_dir() { root.join("_") } else { root.to_path_buf() }, out)
+}
+
+/// `exe` is the game's executable, which tells where the game folder is.
+pub fn run(ctx: &Ctx, exe: &Path, root: &Path, out: &Path) -> Result<()> {
+    let out = out_for(exe, root, out);
     eprintln!("reading {} ...", root.display());
     let archives = if root.is_dir() {
         ctx.archives(root)?
@@ -220,13 +231,31 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use vicerpf_core::{exe::Exe, hash, names::Names, rpf::{Archive, COL_LOC, COL_NAME}, write};
 
+    /// An archive or a folder below the game folder is written with its folder in front, as `mod pack` takes it; the
+    /// game folder itself and one outside it have none.
+    #[test]
+    fn what_is_opened_keeps_its_folder() {
+        let dir = std::env::temp_dir().join(format!("vicerpf-tuiout-{}", std::process::id()));
+        let game = dir.join("game");
+        std::fs::create_dir_all(game.join("pack/story000")).unwrap();
+        for f in ["g.exe", "top.rpf", "pack/story000/t.rpf"] {
+            std::fs::write(game.join(f), b"").unwrap();
+        }
+        let (exe, out) = (game.join("g.exe"), dir.join("out"));
+        for (root, want) in [("game/pack/story000/t.rpf", "out/pack/story000"), ("game/pack/story000", "out/pack/story000"), ("game/pack", "out/pack"),
+            ("game", "out"), ("game/top.rpf", "out"), ("", "out")] {
+            assert_eq!(out_for(&exe, &dir.join(root), &out), dir.join(want), "{root}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn browses_previews_filters_and_extracts() {
         let dir = std::env::temp_dir().join(format!("vicerpf-tui-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (p0, p1) = (dir.join("empty.rpf"), dir.join("t.rpf"));
         write::empty_archive(&p0, &[(COL_LOC, 24), (COL_NAME, 8)]);
-        let mut ctx = Ctx { exe: Exe::empty(), names: Names::default(), failed: AtomicUsize::new(0), json: false, plugins: Vec::new() };
+        let mut ctx = Ctx { exe: Exe::empty(), names: Names::default(), failed: AtomicUsize::new(0), json: false, plugins: Vec::new(), overwrite: Default::default(), models: Default::default() };
         let change = |n: &str, b: &[u8]| write::Change { virt: None, name: hash::name64(n), hash32: None, ty: None, bytes: b.to_vec(), raw: false };
         let a0 = Archive::open(&ctx.exe, &p0).unwrap();
         write::rebuild(&ctx.exe, &a0, vec![change("data/hello.txt", b"hi there"), change("readme", b"\x00\x01binary")], &mut std::fs::File::create(&p1).unwrap()).unwrap();
@@ -251,6 +280,11 @@ mod tests {
         assert!(screen(&mut term, &mut app).contains("hi there"));
         app.key(KeyCode::Char('x'));
         assert_eq!(std::fs::read(dir.join("out/t.rpf/data/hello.txt")).unwrap(), b"hi there");
+        // a file with other contents stays, and the status says so
+        std::fs::write(dir.join("out/t.rpf/data/hello.txt"), "my work").unwrap();
+        app.key(KeyCode::Char('x'));
+        assert_eq!(std::fs::read(dir.join("out/t.rpf/data/hello.txt")).unwrap(), b"my work");
+        assert!(app.status.contains("0 extracted") && app.status.contains("other contents"), "{}", app.status);
         app.key(KeyCode::Left);
         app.key(KeyCode::Char('/'));
         app.key(KeyCode::Char('z'));

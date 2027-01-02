@@ -1,0 +1,1 @@
+- `vicerpf mod pack` takes an edited `<entry>.json` of a fragment (`.zft`) back. You can change what it takes to break a piece off, its health, the least damage that counts, how much of a force goes on to the next piece, and how far a door or a bonnet turns or slides. It can go in beside an edited `.glb`. Not tried in the game yet.

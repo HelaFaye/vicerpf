@@ -1,12 +1,10 @@
 [package]
 name = "vicerpf"
-version = "0.9.6"
+version = "0.19.0"
 edition = "2021"
 description = "OpenIV-style command line tool for GTA VI RPF9 archives: list, extract, name, verify, rebuild, mount"
 repository = "https://github.com/0x000NULL/vicerpf"
 license = "MIT"
-# the published name list stays in the repository, out of the crate
-exclude = ["names/vicerpf-names.tsv.gz"]
 
 [workspace]
 members = [".", "core", "py", "web"]
@@ -14,7 +12,7 @@ exclude = ["fuzz"]
 default-members = [".", "core"]
 
 [dependencies]
-vicerpf-core = { path = "core", version = "0.9.6" }
+vicerpf-core = { path = "core", version = "0.19.0" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 rayon = "1.12.0"
@@ -39,6 +37,10 @@ claxon = "0.4.3"
 puremp3 = "0.1.0"
 # other tools' packages: forge9's mod.toml
 toml = "1"
+
+# two paths to one folder or file (Unix has the device and inode numbers in std)
+[target.'cfg(windows)'.dependencies]
+same-file = "1"
 
 # the gui window: the system WebView (WebView2, WKWebView); elsewhere the gui opens in the browser
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

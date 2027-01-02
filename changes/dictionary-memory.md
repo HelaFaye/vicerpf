@@ -1,0 +1,1 @@
+A texture dictionary whose headers name the same pixels over and over is now refused once they add up to more than 8 times the file. Before, a damaged file of 1 MB could ask for many gigabytes of memory.

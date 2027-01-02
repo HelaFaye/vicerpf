@@ -1,0 +1,1 @@
+`vicerpf mod loader` and the window's Download button now get mod loader v0.2.7. You need it for loose files on Coroq, and [its release page](https://github.com/0x000NULL/vicerpf-modloader/releases/tag/v0.2.7) says how to put it there. For everything else v0.2.6 is enough. Rebuilt archives and mods made from GTA V files haven't been tried on Coroq.

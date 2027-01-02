@@ -77,7 +77,7 @@ pub fn placement(e: &Entry) -> Option<String> {
 /// overlapping, resources the game cannot place, names that disagree with their joaat column.
 pub fn toc(names: &Names, a: &Archive) -> Vec<String> {
     let mut bad = Vec::new();
-    let mut spans: Vec<(u64, u64, u64)> = a.entries.iter().filter(|e| e.stored > 0).map(|e| (e.offset, e.offset + e.stored, e.name)).collect();
+    let mut spans: Vec<(u64, u64, u64)> = a.entries.iter().filter(|e| e.stored > 0).map(|e| (e.offset, e.offset.saturating_add(e.stored), e.name)).collect();
     spans.sort_unstable();
     for (i, &(start, end, name)) in spans.iter().enumerate() {
         if end > a.len {
@@ -105,6 +105,7 @@ pub fn toc(names: &Names, a: &Archive) -> Vec<String> {
 
 /// Problems found in `a`, one line each, and notes: facts that are not faults (the signature of an archive
 /// vicerpf wrote, whose TOC is in the clear, never matches).
+/// An entry typed as an archive that does not start as one is a problem.
 /// With `data`, every entry is also decoded and given to it, which says why it does not read, if it does not.
 pub fn archive(exe: &Exe, names: &Names, a: &Archive, data: Option<&(dyn Fn(&Entry, &[u8]) -> Option<String> + Sync)>) -> (Vec<String>, Vec<String>) {
     let (mut bad, mut notes) = (Vec::new(), Vec::new());
@@ -136,10 +137,12 @@ pub fn archive(exe: &Exe, names: &Names, a: &Archive, data: Option<&(dyn Fn(&Ent
         }
     }
     bad.extend(toc(names, a));
+    // nothing else looks into these: the walk opens only what starts as an archive
+    bad.extend(a.entries.iter().filter(|e| e.ty == Some(0) && !a.is_archive(e)).map(|e| format!("{:016x}: its type says it is an archive, but it does not start as one", e.name)));
     if let Some(read) = data {
         let budget = Budget::default();
         bad.extend(a.entries.par_iter().filter(|e| e.ty != Some(0) && !a.is_archive(e)).filter_map(|e| {
-            let _held = budget.take(e.size + e.stored);
+            let _held = budget.take(e.size.saturating_add(e.stored));
             match a.read(exe, e) {
                 Ok(d) if d.len() as u64 == e.size => read(e, &d).map(|p| format!("{:016x}: {p}", e.name)),
                 Ok(d) => Some(format!("{:016x}: decodes to {} bytes, not {}", e.name, d.len(), e.size)),
@@ -195,6 +198,29 @@ mod tests {
 
     use super::*;
     use crate::rpf::Chunk;
+
+    /// An entry typed as an archive that does not start as one is a problem, also without `data`.
+    #[test]
+    fn a_nested_archive_that_is_none_is_a_problem() {
+        struct Mem(Vec<u8>);
+        impl crate::rpf::Source for Mem {
+            fn read_at(&self, off: u64, len: usize) -> anyhow::Result<Vec<u8>> {
+                Ok(self.0[off as usize..off as usize + len].to_vec())
+            }
+        }
+        let entry = |name: u64, offset: u64| Entry { name, hash32: None, ty: Some(0), offset, size: 0x40, stored: 0x40, cipher: None, chunks: Vec::new(), chunk_fmt: 0, digest: None, virt: 0 };
+        let mut data = vec![0; 0x80];
+        data[..4].copy_from_slice(b"9FPR");
+        let a = Archive {
+            path: Default::default(), src: std::sync::Arc::new(Mem(data)), base: 0, label: "t.rpf".into(), header: crate::rpf::Header { raw: [0; 0x40] },
+            entries: vec![entry(0xA, 0), entry(0xB, 0x40)], columns: Vec::new(), len: 0x80, toc_chunks: Vec::new(), platform: &crate::platform::XBOX_SERIES, depth: 0,
+        };
+        for data in [None, Some(&(|_: &Entry, _: &[u8]| None) as &(dyn Fn(&Entry, &[u8]) -> Option<String> + Sync))] {
+            let bad = archive(&Exe::empty(), &Names::default(), &a, data).0;
+            assert!(bad.iter().any(|p| p.starts_with("000000000000000b: ") && p.contains("archive")), "{bad:?}");
+            assert!(!bad.iter().any(|p| p.starts_with("000000000000000a")), "{bad:?}");
+        }
+    }
 
     #[test]
     fn resources_must_fill_their_memory_blocks() {

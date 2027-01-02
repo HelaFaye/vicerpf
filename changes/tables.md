@@ -1,0 +1,2 @@
+- `vicerpf convert` writes the game's small tables as JSON: which textures stand for which (`globalduplicates.ztdup`), the shader presets (`.spsdb`), the far away plants (`imposterextents.dat`) and both `.zdatb` files. One of those lists the shops, activities, events and secrets of the story with their place on the map.
+- `vicerpf convert` writes the pause map's two height maps and the one of the whole world as PNG.
