@@ -1497,7 +1497,17 @@ mod tests {
             ReadRange { start: 100, end: 150, completion_ms: Some(1006), elapsed_ms: Some(7), completion_ns: None, elapsed_ns: None },
             ReadRange { start: 175, end: 225, completion_ms: Some(1008), elapsed_ms: Some(9), completion_ns: None, elapsed_ns: None },
         ];
-        let result = entry_read("nested/item".into(), false, 125, 210, &ranges).unwrap();
+        let result = entry_read(
+            "levels.rpf/hash-container/item".into(),
+            vec!["hash-container".into()],
+            "item".into(),
+            false,
+            125,
+            210,
+            &ranges,
+        ).unwrap();
+        assert_eq!(result.container_chain, ["hash-container"]);
+        assert_eq!(result.entry_path, "item");
         assert_eq!(result.request_count, 3);
         assert_eq!(result.source_bytes, 135);
         assert_eq!(result.unique_bytes, 85);
