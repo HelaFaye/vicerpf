@@ -1928,9 +1928,17 @@ folder, so unrelated system-wide reads are ignored. It reports the same cumulati
 accounting and VFS read-call p50/p95/max nanoseconds plus the first-to-last monotonic completion window.
 These timings are VFS call durations (including cache hits), not physical device latency. The VFS trace is
 a separate input from `--dstorage`; the two options are mutually exclusive and should be analyzed as
-separate sources. VFS tracing does not cover mmap faults or every asynchronous I/O path. For a rebuilt
-texture store, the DirectStorage path still says which textures mods added or replaced were read, at which
-bytes, by name when a mod's file names them:
+separate sources. VFS tracing does not cover mmap faults or every asynchronous I/O path. With the read-only
+`rpf` symlink under the mods folder pointing at the original game package, the VFS trace can map ordinary
+file reads to the original package's RPF entries:
+
+```
+vicerpf --exe game_scarlett_master.exe mod reads <game-folder> --mods <map-root> --vfs-read <vfs-reads.tsv> --all
+```
+
+The DirectStorage path remains the one that attributes DirectStorage requests and texture-store reads.
+For a rebuilt texture store, it says which textures mods added or replaced were read, at which bytes, by
+name when a mod's file names them:
 
 ```
 data/ttdb/ui/ttdb_ui.ttpf: 203 reads, 192 textures read, 4 of them changed by mods
