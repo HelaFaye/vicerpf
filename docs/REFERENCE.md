@@ -1915,13 +1915,39 @@ load order, on top of what the mods before did:
 after the game ran. It lists, for each rebuilt archive, how many entries the game read and which of them
 mods changed. `--dstorage <file>` adds VIctory's DirectStorage request log (`--set
 VICTORY_DSTORAGE_LOG=<file>`). For RPF entries, each `--all` line also reports the number of intersecting
-requests, the sum of source bytes that overlapped the entry (repeated reads counted again), and the unique
-offset coverage (overlap counted once). When the VIctory record has timing fields, it reports p50/p95/max
-source-worker elapsed milliseconds and the first-to-last completion epoch-millisecond range. These are
-source-worker timings, not physical SSD service latency. Older short request records still map byte ranges
-but have no timing statistics. Nested RPFs are walked recursively; only leaf entries are counted, so a
-nested archive is not double-counted as both its parent and its contents. For a rebuilt texture store, it
-says which textures mods added or replaced were read, at which bytes, by name when a mod's file names them:
+requests, the sum of observed bytes that overlapped the entry (repeated reads counted again), and the
+unique offset coverage (overlap counted once). When the VIctory record has timing fields, it reports
+p50/p95/max source-worker elapsed milliseconds and the first-to-last completion epoch-millisecond range.
+These are source-worker timings, not physical SSD service latency. Older short request records still map
+byte ranges but have no timing statistics. Nested RPFs are walked recursively; only leaf entries are
+counted, so a nested archive is not double-counted as both its parent and its contents.
+
+For ordinary synchronous Linux file reads, `--vfs-read <file>` accepts the TSV output of
+`scripts/linux/trace-vfs-reads.bt`. It maps only successfully resolved `.rpf` files beneath the supplied game
+folder, so unrelated system-wide reads and non-RPF files are ignored. It reports the same cumulative-vs-unique byte
+accounting and VFS read-call p50/p95/max nanoseconds plus the first-to-last monotonic completion window.
+These timings are VFS call durations (including cache hits), not physical device latency. The VFS trace is
+a separate input from `--dstorage`; the two options are mutually exclusive and should be analyzed as
+separate sources. VFS tracing does not cover mmap faults or every asynchronous I/O path. With the read-only
+`rpf` symlink under the mods folder pointing at the original game package, the VFS trace can map ordinary
+file reads to the original package's RPF entries:
+
+```
+vicerpf --exe game_scarlett_master.exe mod reads <game-folder> --mods <map-root> --vfs-read <vfs-reads.tsv> --all
+```
+
+The DirectStorage path remains the one that attributes DirectStorage requests and texture-store reads.
+Use the global `--json` option before `mod reads` to emit newline-delimited JSON summary and leaf-entry
+records. Each leaf record contains the top-level `archive`, the parser-provided `container_chain` (each
+nested archive entry on the route to the leaf), and its `entry_path` within the deepest container, as well
+as request counts, overlapping bytes, unique coverage and source-specific timing fields. The container chain
+comes from RPF entry metadata, not filename suffixes, so unnamed/hash-named nested archives remain
+unambiguous. Each archive summary also reports the unique requested, leaf-mapped and unclassified byte
+counts, plus the unclassified offset intervals. Unclassified bytes may be archive headers, TOCs, padding or
+other data not attributed to a leaf entry; they are intentionally not guessed into an entry. A downstream
+minimal-bundle planner must preserve the original RPF whenever any observed bytes remain unclassified.
+This is intended for local, task-scoped analysis and selection; keep those records off public CI artifacts. For a rebuilt texture store, it says which textures mods added or replaced were read, at which
+bytes, by name when a mod's file names them:
 
 ```
 data/ttdb/ui/ttdb_ui.ttpf: 203 reads, 192 textures read, 4 of them changed by mods

@@ -1029,6 +1029,8 @@ struct ReadRange {
     end: u64,
     completion_ms: Option<u64>,
     elapsed_ms: Option<u64>,
+    completion_ns: Option<u64>,
+    elapsed_ns: Option<u64>,
 }
 
 fn dstorage_reads(log: &Path) -> Result<Vec<(String, ReadRange)>> {
@@ -1050,11 +1052,50 @@ fn dstorage_reads(log: &Path) -> Result<Vec<(String, ReadRange)>> {
                     let started_ms = fields.get(10).and_then(|v| v.parse::<u64>().ok());
                     let completion_ms = fields.get(11).and_then(|v| v.parse::<u64>().ok());
                     let elapsed_ms = started_ms.zip(completion_ms).and_then(|(start, done)| done.checked_sub(start));
-                    out.push((path.clone(), ReadRange { start, end, completion_ms, elapsed_ms }));
+                    out.push((path.clone(), ReadRange { start, end, completion_ms, elapsed_ms, completion_ns: None, elapsed_ns: None }));
                 }
             }
             _ => {}
         }
+    }
+    Ok(out)
+}
+
+fn vfs_read_ranges(log: &Path, game: &Path) -> Result<Vec<(String, ReadRange)>> {
+    let text = std::fs::read_to_string(log).with_context(|| format!("reading {}", log.display()))?;
+    let game_root = std::fs::canonicalize(game).with_context(|| format!("resolving game folder {}", game.display()))?;
+    let mut out = Vec::new();
+    for (line_no, line) in text.lines().enumerate() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.first() != Some(&"R") {
+            continue;
+        }
+        ensure!(fields.len() >= 10, "VFS read trace line {} has {} fields; expected at least 10", line_no + 1, fields.len());
+        let (completion_ns, path, offset, bytes, elapsed_ns) =
+            (fields[1], fields[5], fields[6], fields[8], fields[9]);
+        let completion_ns = completion_ns.parse::<u64>().with_context(|| format!("invalid VFS completion timestamp on line {}", line_no + 1))?;
+        let offset = offset.parse::<u64>().with_context(|| format!("invalid VFS file offset on line {}", line_no + 1))?;
+        let bytes = bytes.parse::<u64>().with_context(|| format!("invalid VFS returned byte count on line {}", line_no + 1))?;
+        let elapsed_ns = elapsed_ns.parse::<u64>().with_context(|| format!("invalid VFS elapsed time on line {}", line_no + 1))?;
+        if bytes == 0 {
+            continue;
+        }
+        let path = Path::new(path);
+        let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let Ok(relative) = resolved.strip_prefix(&game_root) else { continue };
+        if relative.as_os_str().is_empty() || relative.components().any(|part| !matches!(part, std::path::Component::Normal(_))) {
+            continue;
+        }
+        let relative = relative.to_string_lossy().replace('\\', "/");
+        let end = offset.checked_add(bytes).context("VFS read range overflows u64")?;
+        out.push((relative, ReadRange {
+            start: offset,
+            end,
+            completion_ms: None,
+            elapsed_ms: None,
+            completion_ns: Some(completion_ns),
+            elapsed_ns: Some(elapsed_ns),
+        }));
     }
     Ok(out)
 }
@@ -1068,28 +1109,31 @@ fn title_rel(p: &str) -> String {
 
 /// `mod reads`: from the loader's log (reads of the rebuilt files) and, with `dstorage`, VIctory's request
 /// log, the entries and store textures the game read, and which of them mods changed.
-pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, all: bool) -> Result<()> {
+pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_read: Option<&Path>, all: bool) -> Result<()> {
     use vicerpf_core::rpf::Archive;
     let rpf = root.join("rpf");
     let mut by: BTreeMap<String, Vec<ReadRange>> = BTreeMap::new();
     let log = root.join("vicerpf_mods.log");
-    match std::fs::read_to_string(&log) {
-        Ok(text) => {
-            for l in text.lines() {
-                let Some(rest) = l.strip_prefix("read ") else { continue };
-                let mut it = rest.rsplitn(3, ' ');
-                let (len, off, path) = (it.next(), it.next(), it.next());
-                let parse = |s: Option<&str>, p: &str| s.and_then(|s| s.strip_prefix(p)).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x").trim_start_matches("0X"), 16).ok());
-                if let (Some(len), Some(off), Some(path)) = (parse(len, "+"), parse(off, ""), path) {
-                    let p = Path::new(path);
-                    let rel = p.strip_prefix(&rpf).unwrap_or(p).to_string_lossy().replace('\\', "/");
-                    let end = off.checked_add(len).context("mod-loader read range overflows u64")?;
-                    by.entry(rel).or_default().push(ReadRange { start: off, end, completion_ms: None, elapsed_ms: None });
+    // Keep sources separate: each selected input produces its own statistics.
+    if dstorage.is_none() && vfs_read.is_none() {
+        match std::fs::read_to_string(&log) {
+            Ok(text) => {
+                for l in text.lines() {
+                    let Some(rest) = l.strip_prefix("read ") else { continue };
+                    let mut it = rest.rsplitn(3, ' ');
+                    let (len, off, path) = (it.next(), it.next(), it.next());
+                    let parse = |s: Option<&str>, p: &str| s.and_then(|s| s.strip_prefix(p)).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x").trim_start_matches("0X"), 16).ok());
+                    if let (Some(len), Some(off), Some(path)) = (parse(len, "+"), parse(off, ""), path) {
+                        let p = Path::new(path);
+                        let rel = p.strip_prefix(&rpf).unwrap_or(p).to_string_lossy().replace('\\', "/");
+                        let end = off.checked_add(len).context("mod-loader read range overflows u64")?;
+                        by.entry(rel).or_default().push(ReadRange { start: off, end, completion_ms: None, elapsed_ms: None, completion_ns: None, elapsed_ns: None });
+                    }
                 }
             }
+            Err(e) if dstorage.is_none() && vfs_read.is_none() => return Err(e).with_context(|| format!("reading {}", log.display())),
+            Err(_) => {}
         }
-        Err(e) if dstorage.is_none() => return Err(e).with_context(|| format!("reading {}", log.display())),
-        Err(_) => {}
     }
     if let Some(d) = dstorage {
         for (p, range) in dstorage_reads(d)? {
@@ -1099,7 +1143,20 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, all: 
             }
         }
     }
-    ensure!(!by.is_empty(), "no reads of rebuilt archives in {}{} (an older loader, or the game read none)", log.display(), dstorage.map(|d| format!(" or {}", d.display())).unwrap_or_default());
+    if let Some(v) = vfs_read {
+        for (rel, range) in vfs_read_ranges(v, game)? {
+            if rel.to_ascii_lowercase().ends_with(".rpf") && rpf.join(&rel).is_file() {
+                by.entry(rel).or_default().push(range);
+            }
+        }
+    }
+    ensure!(
+        !by.is_empty(),
+        "no archive reads found in {}{}{} (an older loader, or the game read none)",
+        log.display(),
+        dstorage.map(|d| format!(" or {}", d.display())).unwrap_or_default(),
+        vfs_read.map(|v| format!(" or {}", v.display())).unwrap_or_default()
+    );
     for (rel, ranges) in by {
         let p = rpf.join(&rel);
         if rel.to_ascii_lowercase().ends_with(".ttpf") {
@@ -1116,6 +1173,7 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, all: 
                 .collect();
             let name = |h: u64| named.get(&h).map(String::as_str).or(ctx.names.get(h)).map_or_else(|| format!("{h:016x}"), |n| format!("{n} ({h:016x})"));
             let mut read = 0;
+            let mut changed_read = 0;
             let mut lines = Vec::new();
             for (h, span) in st.spans() {
                 let hits: Vec<&ReadRange> = ranges.iter().filter(|range| range.start < span.end && range.end > span.start).collect();
@@ -1141,39 +1199,142 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, all: 
                     let hi = range.end.min(span.end);
                     format!("0x{lo:x}+0x{:x}", hi - lo)
                 }).collect();
-                lines.push(format!("  changed ({how}), read: {} at 0x{:x}..0x{:x}, {} requests: {}", name(h), span.start, span.end, hits.len(), at.join(" ")));
+                changed_read += 1;
+                if ctx.json {
+                    println!("{}", json!({
+                        "record": "ttpf-texture-read",
+                        "archive": rel,
+                        "texture": name(h),
+                        "status": how,
+                        "offset": span.start,
+                        "end": span.end,
+                        "request_count": hits.len(),
+                        "intersections": at
+                    }));
+                } else {
+                    lines.push(format!("  changed ({how}), read: {} at 0x{:x}..0x{:x}, {} requests: {}", name(h), span.start, span.end, hits.len(), at.join(" ")));
+                }
             }
-            println!("{rel}: {} reads, {read} textures read, {} of them changed by mods", ranges.len(), lines.len());
-            for l in lines {
-                println!("{l}");
+            if ctx.json {
+                println!("{}", json!({
+                    "record": "ttpf-summary",
+                    "archive": rel,
+                    "request_count": ranges.len(),
+                    "textures_read": read,
+                    "changed_read_textures": changed_read
+                }));
+            } else {
+                println!("{rel}: {} reads, {read} textures read, {changed_read} of them changed by mods", ranges.len());
+                for l in lines {
+                    println!("{l}");
+                }
             }
             continue;
         }
-        let a = Archive::open(&ctx.exe, &p)?;
+        let mut a = Archive::open(&ctx.exe, &p)?;
+        // Keep entry labels rooted at the same game-relative archive path used by JSON
+        // summaries; nested() then appends each child RPF without losing parent folders.
+        a.label = rel.clone();
         let orig = Archive::open(&ctx.exe, &game.join(&rel)).ok();
         let mut out = Vec::new();
-        walk_reads(ctx, &a, orig.as_ref(), &ranges, &mut out)?;
+        walk_reads(ctx, &a, orig.as_ref(), &ranges, &[], &mut out)?;
+        let requested_intervals = merge_ranges(ranges.iter().map(|range| (range.start, range.end)));
+        let mapped_intervals = merge_ranges(out.iter().flat_map(|entry| entry.covered_ranges.iter().copied()));
+        let unmapped_intervals = subtract_ranges(&requested_intervals, &mapped_intervals)?;
+        let requested_unique_bytes = total_range_bytes(&requested_intervals)?;
+        let mapped_unique_bytes = total_range_bytes(&mapped_intervals)?;
+        let unmapped_unique_bytes = total_range_bytes(&unmapped_intervals)?;
+        ensure!(
+            mapped_unique_bytes.checked_add(unmapped_unique_bytes) == Some(requested_unique_bytes),
+            "RPF read coverage accounting does not reconcile for {rel}"
+        );
         let changed = out.iter().filter(|entry| entry.changed).count();
-        println!("{rel}: {} reads, {} entries read, {changed} of them changed by mods", ranges.len(), out.len());
-        for entry in out.iter().filter(|entry| entry.changed || all) {
-            let timing = match (entry.source_op_p50_ms, entry.source_op_p95_ms, entry.source_op_max_ms) {
-                (Some(p50), Some(p95), Some(max)) => format!("; source-op ms p50/p95/max {p50}/{p95}/{max}"),
-                _ => String::new(),
-            };
-            let completion = match (entry.first_completion_ms, entry.last_completion_ms) {
-                (Some(first), Some(last)) => format!("; completion epoch-ms {first}..{last}"),
-                _ => String::new(),
-            };
+        let source = if dstorage.is_some() {
+            "directstorage"
+        } else if vfs_read.is_some() {
+            "vfs-read"
+        } else {
+            "mod-loader"
+        };
+        if ctx.json {
+            println!("{}", json!({
+                "record": "rpf-summary",
+                "archive": rel,
+                "source": source,
+                "request_count": ranges.len(),
+                "entries_read": out.len(),
+                "changed_entries_read": changed,
+                "requested_unique_bytes": requested_unique_bytes,
+                "mapped_unique_bytes": mapped_unique_bytes,
+                "unmapped_unique_bytes": unmapped_unique_bytes,
+                "unmapped_intervals": unmapped_intervals.iter().map(|(start, end)| json!({
+                    "offset": start,
+                    "size": end - start
+                })).collect::<Vec<_>>()
+            }));
+            for entry in out.iter().filter(|entry| entry.changed || all) {
+                println!("{}", json!({
+                    "record": "rpf-entry-read",
+                    "archive": rel,
+                    "source": source,
+                    "entry": entry.name,
+                    "container_chain": entry.container_chain,
+                    "entry_path": entry.entry_path,
+                    "changed": entry.changed,
+                    "request_count": entry.request_count,
+                    "overlapping_bytes": entry.source_bytes,
+                    "unique_byte_coverage": entry.unique_bytes,
+                    "directstorage": {
+                        "source_worker_elapsed_ms_p50": entry.source_op_p50_ms,
+                        "source_worker_elapsed_ms_p95": entry.source_op_p95_ms,
+                        "source_worker_elapsed_ms_max": entry.source_op_max_ms,
+                        "first_completion_epoch_ms": entry.first_completion_ms,
+                        "last_completion_epoch_ms": entry.last_completion_ms
+                    },
+                    "vfs_read": {
+                        "call_elapsed_ns_p50": entry.vfs_read_p50_ns,
+                        "call_elapsed_ns_p95": entry.vfs_read_p95_ns,
+                        "call_elapsed_ns_max": entry.vfs_read_max_ns,
+                        "first_completion_monotonic_ns": entry.vfs_first_completion_ns,
+                        "last_completion_monotonic_ns": entry.vfs_last_completion_ns
+                    }
+                }));
+            }
+        } else {
             println!(
-                "  {}read: {} — {} requests, {} source bytes ({} unique){}{}",
-                if entry.changed { "changed, " } else { "" },
-                entry.name,
-                entry.request_count,
-                entry.source_bytes,
-                entry.unique_bytes,
-                timing,
-                completion
+                "{rel}: {} reads, {} entries read, {changed} changed; {mapped_unique_bytes}/{} unique bytes mapped, {unmapped_unique_bytes} unclassified",
+                ranges.len(), out.len(), requested_unique_bytes
             );
+            for entry in out.iter().filter(|entry| entry.changed || all) {
+                let timing = match (entry.source_op_p50_ms, entry.source_op_p95_ms, entry.source_op_max_ms) {
+                    (Some(p50), Some(p95), Some(max)) => format!("; source-op ms p50/p95/max {p50}/{p95}/{max}"),
+                    _ => String::new(),
+                };
+                let completion = match (entry.first_completion_ms, entry.last_completion_ms) {
+                    (Some(first), Some(last)) => format!("; DirectStorage completion epoch-ms {first}..{last}"),
+                    _ => String::new(),
+                };
+                let vfs_timing = match (entry.vfs_read_p50_ns, entry.vfs_read_p95_ns, entry.vfs_read_max_ns) {
+                    (Some(p50), Some(p95), Some(max)) => format!("; VFS read-call ns p50/p95/max {p50}/{p95}/{max}"),
+                    _ => String::new(),
+                };
+                let vfs_completion = match (entry.vfs_first_completion_ns, entry.vfs_last_completion_ns) {
+                    (Some(first), Some(last)) => format!("; VFS completion monotonic-ns {first}..{last}"),
+                    _ => String::new(),
+                };
+                println!(
+                    "  {}read: {} — {} requests, {} source bytes ({} unique){}{}{}{}",
+                    if entry.changed { "changed, " } else { "" },
+                    entry.name,
+                    entry.request_count,
+                    entry.source_bytes,
+                    entry.unique_bytes,
+                    timing,
+                    completion,
+                    vfs_timing,
+                    vfs_completion
+                );
+            }
         }
     }
     Ok(())
@@ -1182,6 +1343,8 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, all: 
 #[derive(Debug)]
 struct EntryRead {
     name: String,
+    container_chain: Vec<String>,
+    entry_path: String,
     changed: bool,
     request_count: usize,
     source_bytes: u64,
@@ -1191,6 +1354,12 @@ struct EntryRead {
     source_op_p50_ms: Option<u64>,
     source_op_p95_ms: Option<u64>,
     source_op_max_ms: Option<u64>,
+    vfs_read_p50_ns: Option<u64>,
+    vfs_read_p95_ns: Option<u64>,
+    vfs_read_max_ns: Option<u64>,
+    vfs_first_completion_ns: Option<u64>,
+    vfs_last_completion_ns: Option<u64>,
+    covered_ranges: Vec<(u64, u64)>,
 }
 
 fn percentile(values: &[u64], percentile: u64) -> Option<u64> {
@@ -1203,11 +1372,13 @@ fn percentile(values: &[u64], percentile: u64) -> Option<u64> {
     sorted.get((rank - 1) as usize).copied()
 }
 
-fn entry_read(name: String, changed: bool, start: u64, end: u64, ranges: &[ReadRange]) -> Result<EntryRead> {
+fn entry_read(name: String, container_chain: Vec<String>, entry_path: String, changed: bool, start: u64, end: u64, ranges: &[ReadRange]) -> Result<EntryRead> {
     let mut intersections = Vec::new();
     let mut source_bytes = 0_u64;
     let mut elapsed = Vec::new();
     let mut completion = Vec::new();
+    let mut vfs_elapsed = Vec::new();
+    let mut vfs_completion = Vec::new();
     for range in ranges {
         let lo = range.start.max(start);
         let hi = range.end.min(end);
@@ -1222,26 +1393,21 @@ fn entry_read(name: String, changed: bool, start: u64, end: u64, ranges: &[ReadR
         if let Some(ms) = range.completion_ms {
             completion.push(ms);
         }
-    }
-    intersections.sort_unstable();
-    let mut unique_bytes = 0_u64;
-    let mut merged: Option<(u64, u64)> = None;
-    for (lo, hi) in intersections.iter().copied() {
-        match merged {
-            Some((start, end)) if lo <= end => merged = Some((start, end.max(hi))),
-            Some((start, end)) => {
-                unique_bytes = unique_bytes.checked_add(end - start).context("entry unique-byte total overflows u64")?;
-                merged = Some((lo, hi));
-            }
-            None => merged = Some((lo, hi)),
+        if let Some(ns) = range.elapsed_ns {
+            vfs_elapsed.push(ns);
+        }
+        if let Some(ns) = range.completion_ns {
+            vfs_completion.push(ns);
         }
     }
-    if let Some((start, end)) = merged {
-        unique_bytes = unique_bytes.checked_add(end - start).context("entry unique-byte total overflows u64")?;
-    }
+    let covered_ranges = merge_ranges(intersections.iter().copied());
+    let unique_bytes = total_range_bytes(&covered_ranges)?;
     completion.sort_unstable();
+    vfs_completion.sort_unstable();
     Ok(EntryRead {
         name,
+        container_chain,
+        entry_path,
         changed,
         request_count: intersections.len(),
         source_bytes,
@@ -1251,10 +1417,66 @@ fn entry_read(name: String, changed: bool, start: u64, end: u64, ranges: &[ReadR
         source_op_p50_ms: percentile(&elapsed, 50),
         source_op_p95_ms: percentile(&elapsed, 95),
         source_op_max_ms: elapsed.iter().copied().max(),
+        vfs_read_p50_ns: percentile(&vfs_elapsed, 50),
+        vfs_read_p95_ns: percentile(&vfs_elapsed, 95),
+        vfs_read_max_ns: vfs_elapsed.iter().copied().max(),
+        vfs_first_completion_ns: vfs_completion.first().copied(),
+        vfs_last_completion_ns: vfs_completion.last().copied(),
+        covered_ranges,
     })
 }
 
-fn walk_reads(ctx: &Ctx, a: &vicerpf_core::rpf::Archive, orig: Option<&vicerpf_core::rpf::Archive>, ranges: &[ReadRange], out: &mut Vec<EntryRead>) -> Result<()> {
+fn merge_ranges<I>(ranges: I) -> Vec<(u64, u64)>
+where
+    I: IntoIterator<Item = (u64, u64)>,
+{
+    let mut sorted: Vec<(u64, u64)> = ranges.into_iter().filter(|(start, end)| start < end).collect();
+    sorted.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::new();
+    for (start, end) in sorted {
+        match merged.last_mut() {
+            Some((_, prior_end)) if start <= *prior_end => *prior_end = (*prior_end).max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    merged
+}
+
+fn total_range_bytes(ranges: &[(u64, u64)]) -> Result<u64> {
+    ranges.iter().try_fold(0_u64, |sum, (start, end)| {
+        sum.checked_add(end - start).context("range coverage total overflows u64")
+    })
+}
+
+fn subtract_ranges(requested: &[(u64, u64)], mapped: &[(u64, u64)]) -> Result<Vec<(u64, u64)>> {
+    let mut out = Vec::new();
+    let mut mapped_index = 0;
+    for &(start, end) in requested {
+        let mut cursor = start;
+        while mapped_index < mapped.len() && mapped[mapped_index].1 <= cursor {
+            mapped_index += 1;
+        }
+        let mut index = mapped_index;
+        while index < mapped.len() && mapped[index].0 < end {
+            let (mapped_start, mapped_end) = mapped[index];
+            if mapped_start > cursor {
+                out.push((cursor, mapped_start.min(end)));
+            }
+            cursor = cursor.max(mapped_end);
+            if cursor >= end {
+                break;
+            }
+            index += 1;
+        }
+        if cursor < end {
+            out.push((cursor, end));
+        }
+        mapped_index = index;
+    }
+    Ok(out)
+}
+
+fn walk_reads(ctx: &Ctx, a: &vicerpf_core::rpf::Archive, orig: Option<&vicerpf_core::rpf::Archive>, ranges: &[ReadRange], container_chain: &[String], out: &mut Vec<EntryRead>) -> Result<()> {
     for e in &a.entries {
         let (s, t) = (a.base + e.offset, a.base + e.offset + e.stored);
         if !ranges.iter().any(|range| range.start < t && range.end > s) {
@@ -1262,9 +1484,12 @@ fn walk_reads(ctx: &Ctx, a: &vicerpf_core::rpf::Archive, orig: Option<&vicerpf_c
         }
         let o = orig.and_then(|o| o.entries.iter().find(|x| x.name == e.name && x.ty == e.ty));
         if a.is_archive(e) {
-            let inner = a.nested(&ctx.exe, e, &ctx.name(e))?;
-            let inner_orig = match (orig, o) { (Some(oa), Some(oe)) => oa.nested(&ctx.exe, oe, &ctx.name(oe)).ok(), _ => None };
-            walk_reads(ctx, &inner, inner_orig.as_ref(), ranges, out)?;
+            let nested_name = ctx.name(e);
+            let inner = a.nested(&ctx.exe, e, &nested_name)?;
+            let inner_orig = match (orig, o) { (Some(oa), Some(oe)) => oa.nested(&ctx.exe, oe, &nested_name).ok(), _ => None };
+            let mut nested_chain = container_chain.to_vec();
+            nested_chain.push(nested_name);
+            walk_reads(ctx, &inner, inner_orig.as_ref(), ranges, &nested_chain, out)?;
             continue;
         }
         // an entry written in place keeps its size and digest: its stored bytes tell
@@ -1272,7 +1497,16 @@ fn walk_reads(ctx: &Ctx, a: &vicerpf_core::rpf::Archive, orig: Option<&vicerpf_c
             (Some(oa), Some(o)) => o.size != e.size || o.digest != e.digest || o.stored != e.stored || oa.read_raw(o)? != a.read_raw(e)?,
             _ => true,
         };
-        out.push(entry_read(format!("{}/{}", a.label, ctx.name(e)), changed, s, t, ranges)?);
+        let entry_path = ctx.name(e);
+        out.push(entry_read(
+            format!("{}/{}", a.label, entry_path),
+            container_chain.to_vec(),
+            entry_path,
+            changed,
+            s,
+            t,
+            ranges,
+        )?);
     }
     Ok(())
 }
@@ -1291,6 +1525,7 @@ mod tests {
         assert_eq!(r[0].1.start, 274246336);
         assert_eq!(r[0].1.end, 274246336 + 17978);
         assert_eq!(r[0].1.elapsed_ms, None);
+        assert_eq!(r[0].1.elapsed_ns, None);
         assert_eq!(r[1].0, "G:\\data.rpf");
         assert_eq!(r[1].1.start, 4096);
         assert_eq!(r[1].1.end, 4608);
@@ -1316,11 +1551,21 @@ mod tests {
     #[test]
     fn entry_stats_separate_repeated_bytes_from_unique_coverage() {
         let ranges = [
-            ReadRange { start: 100, end: 200, completion_ms: Some(1005), elapsed_ms: Some(5) },
-            ReadRange { start: 100, end: 150, completion_ms: Some(1006), elapsed_ms: Some(7) },
-            ReadRange { start: 175, end: 225, completion_ms: Some(1008), elapsed_ms: Some(9) },
+            ReadRange { start: 100, end: 200, completion_ms: Some(1005), elapsed_ms: Some(5), completion_ns: None, elapsed_ns: None },
+            ReadRange { start: 100, end: 150, completion_ms: Some(1006), elapsed_ms: Some(7), completion_ns: None, elapsed_ns: None },
+            ReadRange { start: 175, end: 225, completion_ms: Some(1008), elapsed_ms: Some(9), completion_ns: None, elapsed_ns: None },
         ];
-        let result = entry_read("nested/item".into(), false, 125, 210, &ranges).unwrap();
+        let result = entry_read(
+            "levels.rpf/hash-container/item".into(),
+            vec!["hash-container".into()],
+            "item".into(),
+            false,
+            125,
+            210,
+            &ranges,
+        ).unwrap();
+        assert_eq!(result.container_chain, vec!["hash-container".to_string()]);
+        assert_eq!(result.entry_path, "item");
         assert_eq!(result.request_count, 3);
         assert_eq!(result.source_bytes, 135);
         assert_eq!(result.unique_bytes, 85);
@@ -1329,6 +1574,48 @@ mod tests {
         assert_eq!(result.source_op_max_ms, Some(9));
         assert_eq!(result.first_completion_ms, Some(1005));
         assert_eq!(result.last_completion_ms, Some(1008));
+        assert_eq!(result.vfs_read_p50_ns, None);
+    }
+
+    #[test]
+    fn vfs_read_trace_maps_only_files_inside_the_game_folder() {
+        let dir = std::env::temp_dir().join(format!("vicerpf-vfs-read-{}", std::process::id()));
+        let game = dir.join("game");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(game.join("data.rpf"), b"fake rpf").unwrap();
+        std::fs::write(outside.join("other.rpf"), b"not game data").unwrap();
+        let log = dir.join("vfs.tsv");
+        std::fs::write(
+            &log,
+            format!(
+                "schema\tvictory-vfs-read-trace\t1\nrecord\tmono_ns\ttgid\ttid\tcomm\tpath\toffset\trequested\treturned\telapsed_ns\nR\t2000\t9\t9\twine\t{}\t4096\t1024\t512\t250000\nR\t3000\t10\t10\tother\t{}\t0\t512\t512\t100000\n",
+                game.join("data.rpf").display(),
+                outside.join("other.rpf").display(),
+            ),
+        ).unwrap();
+        let reads = vfs_read_ranges(&log, &game).unwrap();
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].0, "data.rpf");
+        assert_eq!(reads[0].1.start, 4096);
+        assert_eq!(reads[0].1.end, 4608);
+        assert_eq!(reads[0].1.elapsed_ns, Some(250_000));
+        assert_eq!(reads[0].1.completion_ns, Some(2_000));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn requested_ranges_are_split_into_mapped_and_unmapped_bytes() {
+        let requested = merge_ranges([(100, 200), (150, 250), (400, 450)]);
+        let mapped = merge_ranges([(120, 180), (170, 210), (430, 440)]);
+        let unmapped = subtract_ranges(&requested, &mapped).unwrap();
+        assert_eq!(requested, vec![(100, 250), (400, 450)]);
+        assert_eq!(mapped, vec![(120, 210), (430, 440)]);
+        assert_eq!(unmapped, vec![(100, 120), (210, 250), (400, 430), (440, 450)]);
+        assert_eq!(total_range_bytes(&requested).unwrap(), 200);
+        assert_eq!(total_range_bytes(&mapped).unwrap(), 100);
+        assert_eq!(total_range_bytes(&unmapped).unwrap(), 100);
     }
 
     #[test]
