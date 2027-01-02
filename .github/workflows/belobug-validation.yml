@@ -249,7 +249,7 @@ jobs:
 
   linux-host-telemetry:
     if: ${{ github.event_name == 'workflow_dispatch' }}
-    name: Linux host telemetry parser tests (synthetic)
+    name: Linux telemetry and RPF candidate planner tests (synthetic)
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -268,10 +268,10 @@ jobs:
           python-version: "3.11"
       - name: Run synthetic Linux procfs capture and summary tests
         working-directory: belobug
-        run: python -m unittest discover -s scripts/linux -p 'test-host-telemetry.py' -v
+        run: python -m unittest discover -s scripts/linux -p 'test-*.py' -v
       - name: Compile Linux capture and summary scripts
         working-directory: belobug
-        run: python -m py_compile scripts/linux/capture-host-telemetry.py scripts/linux/summarize-host-telemetry.py
+        run: python -m py_compile scripts/linux/capture-host-telemetry.py scripts/linux/summarize-host-telemetry.py scripts/linux/plan-rpf-bundle.py
 
   bundle-tooling:
     # Publisher scripts are required only for an explicit private-bundle validation.
