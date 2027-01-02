@@ -201,14 +201,31 @@ jobs:
           foreach ($file in @($dxc, (Join-Path $bin 'dxcompiler.dll'), (Join-Path $bin 'dxil.dll'))) {
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Required DXC package file is missing: $file" }
           }
-          # NuGet lists both licenses, but the header-specific MIT license need not
-          # be at the archive root. Search the extracted package without weakening
-          # the requirement that both license texts are present.
-          foreach ($licenseName in @('LICENSE-LLVM.txt', 'LICENSE-MIT.txt')) {
-            $licenseFile = Get-ChildItem -LiteralPath $expanded -Filter $licenseName -File -Recurse -ErrorAction Stop | Select-Object -First 1
-            if ($null -eq $licenseFile) { throw "Required DXC package license is missing: $licenseName" }
-            "DXC package license: $($licenseFile.FullName)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          # The pinned release identifies LICENSE-LLVM.txt as the license for the
+          # compiler and other package files. Keep that file from the NuGet archive.
+          $llvmLicense = Get-ChildItem -LiteralPath $expanded -Filter 'LICENSE-LLVM.txt' -File -Recurse -ErrorAction Stop | Select-Object -First 1
+          if ($null -eq $llvmLicense) { throw "Required DXC package license is missing: LICENSE-LLVM.txt" }
+
+          # The same release identifies d3d12shader.h as the MIT-licensed exception.
+          # Its notice is embedded in the header; the NuGet archive omits a separate
+          # LICENSE-MIT.txt. Verify the actual packaged header and stage the full MIT
+          # license from the exact DirectX-Headers submodule revision pinned by DXC.
+          $header = Get-ChildItem -LiteralPath $expanded -Filter 'd3d12shader.h' -File -Recurse -ErrorAction Stop | Select-Object -First 1
+          if ($null -eq $header) { throw "DXC package is missing the MIT-licensed d3d12shader.h header." }
+          $headerText = Get-Content -LiteralPath $header.FullName -Raw
+          if ($headerText -notmatch '(?im)Copyright\s+\(c\)\s+Microsoft Corporation' -or $headerText -notmatch '(?im)Licensed under the MIT license') {
+            throw "Packaged d3d12shader.h does not contain the expected Microsoft MIT license notice."
           }
+          $mitLicense = Join-Path $env:RUNNER_TEMP 'DirectX-Headers-LICENSE-MIT.txt'
+          $mitLicenseUrl = 'https://raw.githubusercontent.com/microsoft/DirectX-Headers/980971e835876dc0cde415e8f9bc646e64667bf7/LICENSE'
+          Invoke-WebRequest -Uri $mitLicenseUrl -OutFile $mitLicense
+          $mitLicenseText = Get-Content -LiteralPath $mitLicense -Raw
+          if ($mitLicenseText -notmatch '(?im)MIT License' -or $mitLicenseText -notmatch '(?im)Copyright\s+\(c\)\s+Microsoft Corporation') {
+            throw "Pinned DirectX-Headers license is not the expected Microsoft MIT license."
+          }
+          "DXC package LLVM license: $($llvmLicense.FullName)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          "DXC package MIT header: $($header.FullName) (embedded notice verified)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          "DXC MIT license source: microsoft/DirectX-Headers@980971e835876dc0cde415e8f9bc646e64667bf7/LICENSE" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           & $dxc -help > $null 2>&1
           if ($LASTEXITCODE -ne 0) { throw "The staged x64 DXC compiler failed its startup check: $LASTEXITCODE" }
           "VICTORY_PC_DXC=$dxc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
