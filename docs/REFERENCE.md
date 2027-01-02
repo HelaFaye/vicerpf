@@ -1914,8 +1914,14 @@ load order, on top of what the mods before did:
 **What the game read.** `vicerpf mod reads <game folder>` reads the mod loader's log in the mods folder
 after the game ran. It lists, for each rebuilt archive, how many entries the game read and which of them
 mods changed. `--dstorage <file>` adds VIctory's DirectStorage request log (`--set
-VICTORY_DSTORAGE_LOG=<file>`). For a rebuilt texture store, it says which textures mods added or replaced
-were read, at which bytes, by name when a mod's file names them:
+VICTORY_DSTORAGE_LOG=<file>`). For RPF entries, each `--all` line also reports the number of intersecting
+requests, the sum of source bytes that overlapped the entry (repeated reads counted again), and the unique
+offset coverage (overlap counted once). When the VIctory record has timing fields, it reports p50/p95/max
+source-worker elapsed milliseconds and the first-to-last completion epoch-millisecond range. These are
+source-worker timings, not physical SSD service latency. Older short request records still map byte ranges
+but have no timing statistics. Nested RPFs are walked recursively; only leaf entries are counted, so a
+nested archive is not double-counted as both its parent and its contents. For a rebuilt texture store, it
+says which textures mods added or replaced were read, at which bytes, by name when a mod's file names them:
 
 ```
 data/ttdb/ui/ttdb_ui.ttpf: 203 reads, 192 textures read, 4 of them changed by mods
