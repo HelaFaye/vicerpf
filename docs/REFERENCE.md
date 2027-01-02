@@ -1938,8 +1938,11 @@ vicerpf --exe game_scarlett_master.exe mod reads <game-folder> --mods <map-root>
 
 The DirectStorage path remains the one that attributes DirectStorage requests and texture-store reads.
 Use the global `--json` option before `mod reads` to emit newline-delimited JSON summary and leaf-entry
-records (archive-relative paths, request counts, overlapping bytes, unique coverage and source-specific
-timing fields). This is intended for local, task-scoped analysis and selection; keep those records off public
+records. Each leaf record contains the top-level `archive`, the parser-provided `container_chain` (each
+nested archive entry on the route to the leaf), and its `entry_path` within the deepest container, as well
+as request counts, overlapping bytes, unique coverage and source-specific timing fields. The container chain
+comes from RPF entry metadata, not filename suffixes, so unnamed/hash-named nested archives remain
+unambiguous. This is intended for local, task-scoped analysis and selection; keep those records off public
 CI artifacts. For a rebuilt texture store, it says which textures mods added or replaced were read, at which
 bytes, by name when a mod's file names them:
 
