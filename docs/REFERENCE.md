@@ -1923,8 +1923,8 @@ byte ranges but have no timing statistics. Nested RPFs are walked recursively; o
 counted, so a nested archive is not double-counted as both its parent and its contents.
 
 For ordinary synchronous Linux file reads, `--vfs-read <file>` accepts the TSV output of
-`scripts/linux/trace-vfs-reads.bt`. It maps only successfully resolved files beneath the supplied game
-folder, so unrelated system-wide reads are ignored. It reports the same cumulative-vs-unique byte
+`scripts/linux/trace-vfs-reads.bt`. It maps only successfully resolved `.rpf` files beneath the supplied game
+folder, so unrelated system-wide reads and non-RPF files are ignored. It reports the same cumulative-vs-unique byte
 accounting and VFS read-call p50/p95/max nanoseconds plus the first-to-last monotonic completion window.
 These timings are VFS call durations (including cache hits), not physical device latency. The VFS trace is
 a separate input from `--dstorage`; the two options are mutually exclusive and should be analyzed as
