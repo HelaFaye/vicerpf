@@ -1,0 +1,1 @@
+- `convert --clip` can take one clip out of a file that holds several. Put the clip's name after the file, like `--clip walks.zcd/idle_a`, and you get only what that clip shows. Without a name you get the whole animations as before, and now a note lists the clips.

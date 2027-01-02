@@ -85,7 +85,7 @@ pub fn glb(name: &str, parts: Vec<Part>) -> Result<Vec<u8>> {
         .into_iter()
         .filter(|p| !p.indices.is_empty())
         .map(|p| Drawable {
-            geometries: vec![Geometry { positions: p.positions, uvs: None, normals: Vec::new(), indices: p.indices, shader: 0, joints: Vec::new(), weights: Vec::new() }],
+            geometries: vec![Geometry { positions: p.positions, uvs: None, more_uvs: Vec::new(), normals: Vec::new(), indices: p.indices, shader: 0, joints: Vec::new(), weights: Vec::new() }],
             // the colour stands where a texture's hash would: `tex` below makes it into a pixel
             diffuse: vec![Some(u32::from_le_bytes(p.colour) as u64)],
             bump: Vec::new(),
@@ -108,10 +108,41 @@ pub fn collision(name: &str, meshes: Vec<crate::bound::Mesh>, first: usize) -> V
     meshes.into_iter().enumerate().map(|(i, m)| Part { name: format!("{name}_{i}"), positions: m.positions, indices: m.triangles.into_iter().flatten().collect(), colour: palette(first + i) }).collect()
 }
 
-/// A navmesh's polygons as triangles, each a fan from its first vertex.
+/// The polygons as triangles, each a fan from its first vertex.
+fn fans<'a>(polygons: impl Iterator<Item = &'a crate::navmesh::Polygon>) -> Vec<u32> {
+    polygons.flat_map(|p| (2..p.edges.len()).flat_map(move |k| [0, k - 1, k].map(|k| p.edges[k].vertex))).collect()
+}
+
+/// A navmesh's polygons in one colour.
 pub fn navmesh(name: String, n: crate::navmesh::Navmesh, colour: [u8; 4]) -> Part {
-    let indices = n.polygons.iter().filter(|p| p.len() >= 3).flat_map(|p| (1..p.len() - 1).flat_map(move |k| [p[0], p[k], p[k + 1]])).collect();
-    Part { name, positions: n.positions, indices, colour }
+    Part { name, indices: fans(n.polygons.iter()), positions: n.positions, colour }
+}
+
+/// A navmesh's polygons as a part for each kind of ground, `<name>_road` and so on.
+pub fn navmesh_kinds(name: &str, n: &crate::navmesh::Navmesh) -> Vec<Part> {
+    // a polygon goes to the first of its kinds here
+    const GROUND: [(&str, [u8; 4]); 6] = [
+        ("water", [40, 110, 200, 255]), ("interior", [225, 140, 50, 255]), ("road", [70, 70, 75, 255]), ("pavement", [185, 185, 180, 255]),
+        ("foliage", [60, 140, 60, 255]), ("ground", [200, 180, 140, 255]),
+    ];
+    // the strips on the edge of the cell stand upright, so they are no ground
+    let of = |p: &crate::navmesh::Polygon| GROUND.iter().position(|g| p.is(g.0)).unwrap_or(GROUND.len() - 1);
+    let mut parts = vec![];
+    for (i, (kind, colour)) in GROUND.into_iter().enumerate() {
+        let mut indices = fans(n.polygons.iter().filter(|p| !p.is("cell_edge") && of(p) == i));
+        let mut place = std::collections::HashMap::new();
+        let mut positions = vec![];
+        for v in &mut indices {
+            *v = *place.entry(*v).or_insert_with(|| {
+                positions.push(n.positions[*v as usize]);
+                positions.len() as u32 - 1
+            });
+        }
+        if !indices.is_empty() {
+            parts.push(Part { name: format!("{name}_{kind}"), positions, indices, colour });
+        }
+    }
+    parts
 }
 
 /// A box of `half` around `c` turned 45 degrees (an octahedron): a light's mark.

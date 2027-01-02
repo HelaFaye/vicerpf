@@ -296,9 +296,37 @@ pub fn rename(text: &str, own: &str, names: &HashMap<(String, String), String>) 
     out
 }
 
+/// An entry's name without `.zscript`, its folders apart by `/`.
+fn entry_path(name: &str) -> String {
+    let n = name.replace('\\', "/");
+    let end = n.len().saturating_sub(".zscript".len());
+    if n.get(end..).is_some_and(|x| x.eq_ignore_ascii_case(".zscript")) { n[..end].to_string() } else { n }
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// The name each program has in the text: its file name up to the first dot. Where several share that (`shared` and
+/// `shared.story000`), each has its whole file name, and where that is shared too, its hash after it.
+fn shown(paths: &[String], hashes: &[u32]) -> Vec<String> {
+    fn stem(p: &str) -> &str {
+        file_name(p).split('.').next().unwrap_or(p)
+    }
+    let alone = |of: fn(&str) -> &str, p: &str| paths.iter().filter(|x| of(x).eq_ignore_ascii_case(of(p))).count() == 1;
+    paths.iter().zip(hashes).map(|(p, h)| match p {
+        p if alone(stem, p) => stem(p).to_string(),
+        p if alone(file_name, p) => file_name(p).to_string(),
+        p => format!("{}_{h:08x}", file_name(p)),
+    }).collect()
+}
+
 /// Every program of a script archive, with what one needs from the others: function signatures, types, vtables.
 pub struct Package<'a> {
     progs: Vec<Program<'a>>,
+    /// per program: its entry's name, folders and all, without `.zscript`
+    paths: Vec<String>,
+    /// per program: the name the text shows ([`shown`]), one of its own
     names: Vec<String>,
     by_hash: HashMap<u32, usize>,
     /// per program: each function's first and last-plus-one code offsets
@@ -316,16 +344,16 @@ impl<'a> Package<'a> {
     /// The programs (name, bytes); natives by handler address. Solves the package's unknown stack effects.
     pub fn new(entries: &'a [(String, Vec<u8>)], natives: &'a HashMap<u32, String>) -> Result<Self> {
         let mut progs = Vec::new();
-        let mut names = Vec::new();
+        let mut paths = Vec::new();
         for (n, d) in entries {
             if let Ok(p) = Program::new(d) {
                 progs.push(p);
-                let stem = n.rsplit(['/', '\\']).next().unwrap_or(n);
-                names.push(stem.split('.').next().unwrap_or(stem).to_string());
+                paths.push(entry_path(n));
             }
         }
+        let names = shown(&paths, &progs.iter().map(|p| p.hash).collect::<Vec<_>>());
         let by_hash = progs.iter().enumerate().map(|(i, p)| (p.hash, i)).collect();
-        let mut pk = Package { progs, names, by_hash, funcs: Vec::new(), sig: HashMap::new(), sub: HashMap::new(), imp: HashMap::new(), solved: HashMap::new(), natives, consts: None };
+        let mut pk = Package { progs, paths, names, by_hash, funcs: Vec::new(), sig: HashMap::new(), sub: HashMap::new(), imp: HashMap::new(), solved: HashMap::new(), natives, consts: None };
         pk.index();
         pk.solve();
         Ok(pk)
@@ -733,12 +761,25 @@ impl<'a> Package<'a> {
         (r.len(), r.iter().filter(|x| x.0).count(), r.iter().filter(|x| x.1).count())
     }
 
-    /// The program named `name` (its entry name, without folders or extension), as text; `only` keeps one function
-    /// (its code offset).
+    /// The place of the program of entry `name`: its whole name, else its file name or the name the text shows, when
+    /// that is one program's only.
+    fn find(&self, name: &str) -> Result<usize> {
+        let want = entry_path(name);
+        if let Some(p) = self.paths.iter().position(|x| x.eq_ignore_ascii_case(&want)) {
+            return Ok(p);
+        }
+        let is = |p: &usize| file_name(&self.paths[*p]).eq_ignore_ascii_case(&want) || self.names[*p].eq_ignore_ascii_case(&want);
+        let found: Vec<usize> = (0..self.paths.len()).filter(is).collect();
+        match found[..] {
+            [p] => Ok(p),
+            [] => bail!("{name} is not one of the package's script programs"),
+            _ => bail!("{name} names {} of the package's script programs: give its whole name", found.len()),
+        }
+    }
+
+    /// The program of entry `name` ([`Self::find`]), as text; `only` keeps one function (its code offset).
     pub fn program(&self, name: &str, only: Option<usize>) -> Result<String> {
-        let stem = name.rsplit(['/', '\\']).next().unwrap_or(name);
-        let stem = stem.split('.').next().unwrap_or(stem);
-        let Some(p) = self.names.iter().position(|n| n.eq_ignore_ascii_case(stem)) else { bail!("{name} is not one of the package's script programs") };
+        let p = self.find(name)?;
         let mut out = String::new();
         let (mut done, mut listed) = (0, 0);
         let mut text = String::new();
@@ -2288,7 +2329,7 @@ fn closes_loop(out: &[String], i: usize) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     enum A {
@@ -2344,7 +2385,7 @@ mod tests {
     }
 
     /// An uncoded program: its hash, code, data and the programs it imports (after itself).
-    fn program(hash: u32, (code, data): (Vec<u8>, Vec<u8>), imports: &[u32]) -> Vec<u8> {
+    pub(crate) fn program(hash: u32, (code, data): (Vec<u8>, Vec<u8>), imports: &[u32]) -> Vec<u8> {
         let mut d = vec![0u8; 0x410 + code.len() + data.len()];
         d[0x10..0x14].copy_from_slice(&hash.to_le_bytes());
         d[0x1C..0x24].copy_from_slice(&0x5936_CAB2_EADB_CE67u64.to_le_bytes());
@@ -2445,6 +2486,36 @@ mod tests {
         let progs = [("x/a.zscript".to_string(), a), ("x/b.zscript".to_string(), b)];
         assert_eq!(text(&progs, "a"), "var f_0(arg0)  // +0x0\n{\n    return b.f_0(arg0, 7);\n}\n\n");
         assert_eq!(text(&progs, "b"), "var f_0(arg0, arg1)  // +0x0\n{\n    return arg0 + arg1;\n}\n\n");
+    }
+
+    /// Entries whose names differ only after the first dot are programs of their own: each is found by its own name,
+    /// and a call says which one it goes to.
+    #[test]
+    fn programs_with_one_first_name_stay_apart() {
+        use A::*;
+        let gives = |hash, op| program(hash, asm(&[I(131, vec![0x00]), I(op, vec![]), I(145, vec![])]), &[]);
+        let calls = |m| asm(&[I(131, vec![0x00]), I(133, vec![m, 0, 0, 0, 0]), I(145, vec![])]);
+        let mut progs = vec![
+            ("x/lib.zscript".to_string(), gives(1, 34)),
+            ("x/lib.extra.zscript".to_string(), gives(2, 35)),
+            ("x/one.zscript".to_string(), program(3, calls(1), &[1, 2])),
+            ("x/two.zscript".to_string(), program(4, calls(2), &[1, 2])),
+        ];
+        for _ in 0..2 {
+            for (name, value) in [("x/lib.zscript", 1), ("x/lib.extra.zscript", 2), ("lib", 1), ("lib.extra", 2), ("X\\LIB.EXTRA.ZSCRIPT", 2)] {
+                assert_eq!(text(&progs, name), format!("var f_0()  // +0x0\n{{\n    return {value};\n}}\n\n"), "{name}");
+            }
+            assert!(text(&progs, "one").contains("return lib.f_0();"), "{}", text(&progs, "one"));
+            assert!(text(&progs, "two").contains("return lib.extra.f_0();"), "{}", text(&progs, "two"));
+            progs.reverse(); // whichever comes first
+        }
+        // one name in two folders: the file name alone is not enough
+        let twice = [("x/lib.zscript".to_string(), gives(1, 34)), ("y/lib.zscript".to_string(), gives(2, 35))];
+        assert!(text(&twice, "y/lib.zscript").contains("return 2;"));
+        assert!(text(&twice, "lib_00000001").contains("return 1;"));
+        let natives = HashMap::new();
+        let why = Package::new(&twice, &natives).unwrap().program("lib", None).unwrap_err().to_string();
+        assert_eq!(why, "lib names 2 of the package's script programs: give its whole name");
     }
 
     #[test]

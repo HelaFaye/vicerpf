@@ -1,0 +1,1 @@
+- Packing a very large part of a texture or model (over 6 MB) uses up to eight processor cores, on a PC with ten threads or more. It was four before. What is written is the same.

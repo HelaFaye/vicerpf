@@ -1,0 +1,61 @@
+# Words people type in the wiki's search that a page says in another way.
+# A line is a page, #heading if it's about one, then | and the words.
+install.md#update-vicerpf | upgrade new version newer
+install.md#the-first-start | name list slow long wait minutes hashes
+check-your-download.md#windows-protected-your-pc | smartscreen unknown publisher more info run anyway
+check-your-download.md#check-the-hash | sha256 checksum
+check-your-download.md#where-to-get-it | virus malware fake openiv pc port
+install-a-mod.md#remove-a-mod | uninstall delete disable turn off
+install-a-mod.md#after-a-game-update | patch new version redeploy broken
+mod-loader.md | vicerpf_mods.dll dll download loader
+load-order.md | priority conflict order two mods first last wins
+launchers.md | victory larp darner vodka coroq layer mods folder path
+mod-problems.md#the-game-stops-when-it-starts | crash crashes boot black screen closes
+mod-problems.md#it-says-the-mod-was-not-installed | error rar 7z zip refused
+window.md | gui app desktop open view preview browse openiv extract export
+window.md#find-a-file | search find name text
+window-changes.md | edit replace stage staged drop build install import
+window-tools.md | verify index name list compare job slow
+browser.md | tui terminal console ssh web wasm firefox chrome linux
+first-mod.md | start beginner tutorial make create mod icon pause menu
+how-a-mod-is-laid-out.md | folder structure manifest vicerpf-mod.json build pack
+how-a-mod-is-laid-out.md#mods-that-need-each-other | requires conflicts dependency depends load_after
+textures.md | png dds ztd ttpf ytd image picture icon retexture skin
+text-and-languages.md | translate translation language subtitle label string gxt po
+sounds.md | awc audio music speech voice opus wav radio
+data-files.md | xml zmt meta values handling psin pso rbf
+patches.md | xpath patch.json merge change one value
+models.md | blender glb gltf obj mesh zdr zdd zft ydr 3d car ped prop
+models.md#use-a-new-shape | fit donor custom own model replace
+animations.md | zcd clip blender anim ycd
+map-edits.md | ymap zmap entity placement coordinates move delete object world map
+loose-files.md | loose folder stream no rebuild disk space
+loose-files.md#change-a-few-bytes-in-a-very-large-file | patch bytes makepatch large big file levels.rpf
+live-edits.md | reload restart hot reload while running
+share-a-mod.md | upload zip publish release nexus
+from-gta5.md | gta v gta 5 convert converter port porting oiv lua asi compatible weapon script
+gta5-handling.md | gta v gta 5 handling.meta speed brake grip
+gta5-cars.md | gta v gta 5 add-on addon car vehicle yft ytd vehicles.meta banshee replace copy blender glb
+gta5-bikes-vans.md | gta v gta 5 motorcycle motorbike bike van truck double boxville add-on
+gta5-peds.md | gta v gta 5 ped skin character model ydd addonpeds add-on person npc
+gta5-maps.md | gta v gta 5 map mlo ymap ytyp interior building house garage collision ybn
+gta5-car-commands.md | gta5 addon body car textures handling car copy donor zion2 stanier
+gta5-ped-commands.md | gta5 addon-ped ped copy ped install donor wear pick
+gta5-map-commands.md | gta5 addon-map map place collision model prop lamp
+gta5-props.md | gta v gta 5 ydr model object map bridge replace blender glb
+browse-and-extract.md | list open unpack read extract mount drive webdav hex toc rpf openiv
+names.md | hash joaat murmur jenkins name64 unnamed numbers names.txt
+search.md | find grep index full text references who uses native calls
+compare-builds.md | update patch difference changelog new build
+scripts.md | decompile decompiler zscript asm ysc source code
+catalogues.md | weapon id vehicle spawn name ped clothing prop interior csv json spreadsheet
+convert.md | export png xml json ogg wav glb dds navmesh navigation motion matching audio settings
+write-archives.md | replace add delete rename repack import new archive
+ai-agents.md | mcp server agent json
+verify-and-speed.md | corrupt damaged integrity check time slow fast
+rust-and-python.md | crate pip pypi library import module binding api
+plugins.md | converter hook custom format script json manifest extension
+loader-for-plugins.md | asi dll export getprocaddress vicerpf_stream_files c++
+loader-inside.md | hook signature createfile entry point internals or_loader
+limits.md | can't unsupported pc ps5 xbox version build maximum size
+tested-in-game.md | proof works verified release check larp victory vodka

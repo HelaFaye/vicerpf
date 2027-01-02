@@ -1,0 +1,1 @@
+- `vicerpf convert` writes joint limits (`.zjd`) as JSON: how far each joint of a ped may turn and swing. All 3 files of the game read.

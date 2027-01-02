@@ -1,0 +1,1 @@
+- A `.patch.json` that changes a data file by path takes less time to go in. The file it makes is the same.

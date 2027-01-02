@@ -1,0 +1,1 @@
+- `map build` (**Build the map index**) takes much less time: it reads the places straight from the map files, not from their whole text. The index is the same.

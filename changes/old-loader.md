@@ -1,0 +1,1 @@
+`mod install`, `mod redeploy`, `mod loader`, `mod check --mods <folder>` and the window now say when the mod loader is too old for a mod that brings its own pack. With such a loader the pack isn't mounted, and the game can stop at start.

@@ -1,0 +1,1 @@
+- `--mods "%LOCALAPPDATA%\larp\mods"` in PowerShell made a folder named `%LOCALAPPDATA%`. vicerpf now stops and shows what to write there: `$env:LOCALAPPDATA`.

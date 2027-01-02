@@ -1,0 +1,2 @@
+- `gta5 addon-map` now hangs lamps in rooms that the mod's own lights leave dark. Many maps have no lights in their models, and their rooms were almost black. Tried in the game in two houses. Ceilings and far corners can stay close to black.
+- `gta5 addon-map` now prints a spot on the map to go to: open floor or ground, or its roof when nothing else is open. The window shows it too. The window's spot could be on top of the map before, or under it. Tried in the game with two houses.

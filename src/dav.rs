@@ -8,6 +8,7 @@
 use vicerpf_core::rpf::{Archive, Entry};
 use crate::Ctx;
 use anyhow::{Context, Result};
+use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -35,12 +36,19 @@ impl Tree {
         let labels: HashSet<String> = archives.iter().map(|a| a.label.to_ascii_lowercase()).collect();
         for (ai, a) in archives.iter().enumerate() {
             t.dir(&a.label);
-            for (ei, e) in a.entries.iter().enumerate() {
-                let path = format!("{}/{}", a.label, ctx.name(e));
-                if labels.contains(&path.to_ascii_lowercase()) {
-                    continue; // a nested archive: a folder of its own
-                }
-                t.add(&path, ai, ei, e.size);
+            // none for a nested archive: a folder of its own
+            let paths: Vec<Option<String>> = a.entries.par_iter().with_min_len(256).map(|e| Some(format!("{}/{}", a.label, ctx.name(e))).filter(|p| !labels.contains(&p.to_ascii_lowercase()))).collect();
+            // the folder of the entry before, which most often is this one's too: a file put into a folder never takes the folder's place
+            let mut last: Option<(&str, usize)> = None;
+            for ((ei, e), path) in a.entries.iter().enumerate().zip(&paths) {
+                let Some(path) = path else { continue };
+                let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+                let p = match last {
+                    Some((l, p)) if l == parent => p,
+                    _ => t.dir(parent),
+                };
+                last = Some((parent, p));
+                t.put(p, name, Node::File { archive: ai, entry: ei, size: e.size });
             }
         }
         t.archives = archives;
@@ -51,9 +59,14 @@ impl Tree {
     pub fn add(&mut self, path: &str, archive: usize, entry: usize, size: u64) {
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
         let p = self.dir(parent);
+        self.put(p, name, Node::File { archive, entry, size });
+    }
+
+    /// `node` as `name` in the folder `parent`.
+    fn put(&mut self, parent: usize, name: &str, node: Node) {
         let id = self.nodes.len();
-        self.nodes.push(Node::File { archive, entry, size });
-        if let Node::Dir(c) = &mut self.nodes[p] {
+        self.nodes.push(node);
+        if let Node::Dir(c) = &mut self.nodes[parent] {
             c.insert(name.to_string(), id);
         }
     }
@@ -312,5 +325,49 @@ mod tests {
         assert_eq!(pct_decode("/a%2"), "/a%2");
         assert_eq!(pct_decode("/a%41"), "/aA");
         assert_eq!(pct_decode("?x=%a\u{e9}&y=%+1"), "?x=%a\u{e9}&y=%+1");
+    }
+
+    /// The tree is the one that putting in every entry by its whole path makes, node by node: with an archive in an archive, entries
+    /// that share a folder, a name that is a file's and a folder's, and entries without a name.
+    #[test]
+    fn a_tree_is_the_one_its_paths_make() {
+        use vicerpf_core::rpf::{COL_LOC, COL_NAME};
+        let mut ctx = Ctx { exe: vicerpf_core::exe::Exe::with_exts(&["rpf"]), ..crate::modpack::tests::ctx() };
+        let named = ["a/b/one", "a/b/two", "a/three", "a/b", "a/b/four", "Inner/x", "inner", "a//five", "six"];
+        for n in named {
+            ctx.names.add(n);
+        }
+        let dir = vicerpf_core::temp::folder("tree-paths").unwrap();
+        let cols = [(COL_LOC, 24), (COL_NAME, 8)];
+        let files = |more: &[&'static str]| named.iter().chain(more).filter(|n| **n != "inner").map(|n| (*n, None, n.as_bytes().to_vec())).collect::<Vec<_>>();
+        crate::modpack::tests::archive(&ctx, &dir.join("in.rpf"), &cols, files(&["no-name-1"]));
+        let mut outer = files(&["no-name-2", "no-name-3"]);
+        outer.push(("inner", Some(0), std::fs::read(dir.join("in.rpf")).unwrap()));
+        std::fs::create_dir_all(dir.join("game/sub")).unwrap();
+        crate::modpack::tests::archive(&ctx, &dir.join("game/sub/t.rpf"), &cols, outer);
+        crate::modpack::tests::archive(&ctx, &dir.join("game/u.rpf"), &cols, files(&[]));
+        let game = dir.join("game");
+        let tree = Tree::build(&ctx, &game).unwrap();
+        assert_eq!(tree.archives.iter().map(|a| a.label.as_str()).collect::<Vec<_>>(), ["sub/t.rpf", "sub/t.rpf/inner.rpf", "u.rpf"]);
+
+        let mut want = Tree { nodes: vec![Node::Dir(BTreeMap::new())], archives: Vec::new() };
+        for (ai, a) in tree.archives.iter().enumerate() {
+            want.dir(&a.label);
+            for (ei, e) in a.entries.iter().enumerate() {
+                let path = format!("{}/{}", a.label, ctx.name(e));
+                if !tree.archives.iter().any(|a| a.label.eq_ignore_ascii_case(&path)) {
+                    want.add(&path, ai, ei, e.size);
+                }
+            }
+        }
+        let shown = |t: &Tree| {
+            let node = |n: &Node| match n {
+                Node::Dir(c) => format!("{c:?}"),
+                Node::File { archive, entry, size } => format!("{archive} {entry} {size}"),
+            };
+            t.nodes.iter().map(node).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&tree), shown(&want));
+        assert!(tree.find("/sub/t.rpf/inner.rpf/a/three").is_some() && tree.nodes.len() > 30);
     }
 }

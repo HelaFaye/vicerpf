@@ -1,0 +1,2 @@
+- The window now asks once which launcher you play with (VIctory, larp, darner or VODKA) and puts your mods in that launcher's folder. It remembers the pick, and you can change it under Installed mods. Before this, a mod always went into VIctory's folder unless you started vicerpf with `--layer` or `--mods`.
+- With no name list on disk, Verify, Compare, Check, Redeploy, Live, the map and both indexes stopped at once with "no such file". They now run and show names as hashes.

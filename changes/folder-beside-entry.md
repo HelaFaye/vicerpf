@@ -1,0 +1,1 @@
+`mod check` and `mod pack` now take an edit in a folder that has the same name as a file next to it, like `default/misc.zmt.xml` beside `default.zmt`. Before, they said it was not a converted form of `default.zmt`.

@@ -1,0 +1,1 @@
+A car made with `gta5 addon` now keeps the make in its `vehicles.meta` when GTA VI has that make too, such as `OBEY` or `KARIN`. Before, it kept only the make of the stock car it is built on. The command lists a make GTA VI doesn't have. We have not looked at the make in the game yet.

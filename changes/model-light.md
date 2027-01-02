@@ -1,0 +1,3 @@
+- The normal maps in an exported `.glb` had their green the wrong way up for glTF, so the light fell on the wrong side of folds and seams. It is turned over now. Export a model again if you still use an older `.glb`.
+- The window's 3D view lights a model by its own normals and draws its normal maps. Models looked faceted and flat before.
+- `vicerpf convert --join`: the clothes of a ped now move with its body when you pose it in Blender. They stayed behind before.

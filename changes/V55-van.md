@@ -1,0 +1,1 @@
+You can now put a GTA V van on a stock car: `vicerpf gta5 body` and `gta5 addon --to` take `boxville` as the donor. A van only goes on the boxville when you ask for it. Lamps also find their glass on cars that name it `taillight_glass_l`. One converted van has been driven in the game with a test loader.

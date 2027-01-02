@@ -73,7 +73,7 @@ pub struct Effect {
 
 pub struct Technique {
     pub name: String,
-    pub first: u8,
+    pub first: u16,
     pub count: u8,
 }
 
@@ -223,7 +223,7 @@ fn effect(r: &mut Rd, shaders: &[Vec<Shader>]) -> Result<Effect> {
             };
         }
         let names = r.block()?;
-        let techniques = tech.iter().map(|&v| Technique { name: cstr(names, (v & 0x7FFF) as usize), first: (v >> 16) as u8, count: (v >> 24) as u8 }).collect();
+        let techniques = tech.iter().map(|&v| Technique { name: cstr(names, (v & 0x7FFF) as usize), first: (v >> 15 & 0x1FF) as u16, count: (v >> 24) as u8 }).collect();
         let passes = passes
             .chunks(24)
             .map(|p| {
@@ -483,6 +483,14 @@ mod tests {
                 println!("{}/{name}: {got:?} (effects, shaders, techniques, passes, parameter records)", a.label);
                 let want = if name.contains("_init") { (22, 1_699, 1_099, 1_262, 947) } else { (910, 24_804, 23_938, 27_536, 120_786) };
                 assert_eq!(got, want, "{name}");
+                // each technique's passes follow those of the one before it, from the first pass to the last
+                for e in &f.effects {
+                    let end = e.techniques.iter().fold(0, |at, t| {
+                        assert_eq!(t.first as usize, at, "{name}: {} {}", e.name, t.name);
+                        at + t.count as usize
+                    });
+                    assert_eq!(end, e.passes.len(), "{name}: {}", e.name);
+                }
                 seen += 1;
             }
         }

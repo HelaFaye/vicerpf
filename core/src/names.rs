@@ -3,18 +3,45 @@
 //! keeps how it found each name (a game file, or one of the [`RULES`]), which `names build --with-source`
 //! writes beside the list: names/vicerpf-names.tsv.gz in the repository is that file for Xbox 1.0.2.1.
 
-use crate::hash::name64;
-use anyhow::{Context, Result};
+use crate::hash::{murmur3_lo, name64};
+use anyhow::{ensure, Context, Result};
+use rayon::prelude::*;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub struct Names {
-    by_hash: HashMap<u64, String>,
+    /// every name, lowercase, in one piece: a list has over a million, too many to allocate one by one
+    text: String,
+    /// where in `text` the name with a hash starts and how long it is
+    by_hash: HashMap<u64, (u32, u32), BuildHasherDefault<Hashed>>,
     /// how each name added by `add_how` was found: a game file or a rule of [`RULES`]
     how: HashMap<u64, String>,
     pub path: Option<PathBuf>,
+    /// the list's file as it was just before `load` read it
+    pub read: Option<Stamp>,
 }
+
+/// The hasher of keys that are a `name64` already: their bits are mixed, so they are taken as they are.
+#[derive(Default)]
+struct Hashed(u64);
+
+impl Hasher for Hashed {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("only u64 keys");
+    }
+    fn write_u64(&mut self, h: u64) {
+        self.0 = h;
+    }
+}
+
+/// A list's file as it was at one time: its length and when it was last written.
+pub type Stamp = (u64, std::time::SystemTime);
 
 /// The rules `names build` makes names by, each a name and what it does. Every name a rule makes is
 /// kept only when an entry of the package has its 64-bit hash.
@@ -62,6 +89,11 @@ fn joaat_end(mut h: u32) -> u32 {
     h = h.wrapping_add(h << 3);
     h ^= h >> 11;
     h.wrapping_add(h << 15)
+}
+
+/// The joaat of `s` that goes on from the running value `h`: `joaat_from(0, s)` is its joaat.
+pub fn joaat_from(h: u32, s: &str) -> u32 {
+    joaat_end(joaat_more(h, s.as_bytes()))
 }
 
 /// Names made of `stem` and, joined by `_` in every order, at most one of `words`, a counter below 64
@@ -510,24 +542,50 @@ impl Names {
 
     /// The list at `path`; empty when there is none yet.
     pub fn load(path: Option<PathBuf>) -> Result<Names> {
-        let mut n = Names { path: path.clone(), ..Names::default() };
+        let mut n = Names { path: path.clone(), read: path.as_deref().and_then(Names::stamp), ..Names::default() };
         let Some(p) = path else { return Ok(n) };
-        let text = match std::fs::read_to_string(&p) {
+        let mut text = match std::fs::read_to_string(&p) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(n),
             Err(e) => return Err(e).with_context(|| format!("reading {}", p.display())),
         };
-        for line in text.lines() {
-            n.add(line.trim());
-        }
+        ensure!(u32::try_from(text.len()).is_ok(), "{} is too large for a name list", p.display());
+        text.make_ascii_lowercase();
+        let start = text.as_ptr() as usize;
+        let lines = text.par_lines().map(str::trim).filter(|l| !l.is_empty());
+        let found: Vec<_> = lines.map(|l| (murmur3_lo(l.as_bytes()), ((l.as_ptr() as usize - start) as u32, l.len() as u32))).collect();
+        n.by_hash.reserve(found.len());
+        n.by_hash.extend(found);
+        n.text = text;
         Ok(n)
+    }
+
+    /// The list's file as it is now. None when there is none.
+    pub fn stamp(path: &Path) -> Option<Stamp> {
+        let m = std::fs::metadata(path).ok()?;
+        Some((m.len(), m.modified().ok()?))
     }
 
     pub fn add(&mut self, name: &str) -> bool {
         if name.is_empty() {
             return false;
         }
-        self.by_hash.insert(name64(name), name.to_ascii_lowercase()).is_none()
+        let name = name.to_ascii_lowercase();
+        let end = u32::try_from(self.text.len() + name.len()).expect("a name list under 4 GB");
+        let place = (end - name.len() as u32, name.len() as u32);
+        match self.by_hash.entry(murmur3_lo(name.as_bytes())) {
+            Entry::Occupied(e) if at(&self.text, *e.get()) == name => false,
+            Entry::Occupied(mut e) => {
+                e.insert(place);
+                self.text.push_str(&name);
+                false
+            }
+            Entry::Vacant(e) => {
+                e.insert(place);
+                self.text.push_str(&name);
+                true
+            }
+        }
     }
 
     /// `add`, keeping `how` the name was found when the list has no way for it yet.
@@ -561,16 +619,16 @@ impl Names {
         } else {
             text.into_bytes()
         };
-        std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?;
+        write_whole(path, &bytes)?;
         Ok(all.len())
     }
 
     pub fn get(&self, hash: u64) -> Option<&str> {
-        self.by_hash.get(&hash).map(String::as_str)
+        self.by_hash.get(&hash).map(|p| at(&self.text, *p))
     }
 
     pub fn all(&self) -> impl Iterator<Item = &str> {
-        self.by_hash.values().map(String::as_str)
+        self.by_hash.values().map(|p| at(&self.text, *p))
     }
 
     pub fn len(&self) -> usize {
@@ -578,15 +636,116 @@ impl Names {
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        let mut all: Vec<&str> = self.by_hash.values().map(String::as_str).collect();
+        let mut all: Vec<&str> = self.all().collect();
         all.sort_unstable();
         if let Some(d) = path.parent() {
             std::fs::create_dir_all(d)?;
         }
         let mut text = all.join("\n");
         text.push('\n');
-        std::fs::write(path, text).with_context(|| format!("writing {}", path.display()))
+        write_whole(path, text.as_bytes())
     }
+
+    /// Takes the lock of the list at `path` (`<list>.lock` beside it), so that one build at a time writes it.
+    /// `wait` is called when another program holds it, and then this waits for that one. The lock ends with the
+    /// file returned, also when its program is killed. None in the file's place on a file system without locks.
+    pub fn lock(path: &Path, wait: impl FnOnce()) -> (Option<std::fs::File>, bool) {
+        if let Some(d) = path.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let Ok(f) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(beside(path, ".lock")) else { return (None, false) };
+        let waited = match f.try_lock() {
+            Ok(()) => false,
+            Err(std::fs::TryLockError::WouldBlock) => {
+                wait();
+                if f.lock().is_err() {
+                    return (None, true);
+                }
+                true
+            }
+            Err(std::fs::TryLockError::Error(_)) => return (None, false),
+        };
+        // what builds that were killed while writing left: nobody else writes the list now
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        for e in path.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let pid = n.strip_prefix(&name).and_then(|r| r.strip_prefix('.')).and_then(|r| r.strip_suffix(".partial"));
+            if pid.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        (Some(f), waited)
+    }
+
+    /// Why the list at `path` is not all it could be, one of the `PART_` texts, from the file beside it that
+    /// `set_part` wrote: the next start of the window goes on with it.
+    pub fn part(path: &Path) -> Option<String> {
+        Some(std::fs::read_to_string(beside(path, ".part")).ok()?.trim().to_string())
+    }
+
+    pub fn set_part(path: &Path, why: Option<&str>) -> Result<()> {
+        let mark = beside(path, ".part");
+        match why {
+            Some(w) => std::fs::write(&mark, w).with_context(|| format!("writing {}", mark.display()))?,
+            None => {
+                if let Err(e) = std::fs::remove_file(&mark) {
+                    ensure!(e.kind() == std::io::ErrorKind::NotFound, "removing {}: {e}", mark.display());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `Names::part`: the first names were saved, and the build did not get to its end (yet).
+pub const PART_STOPPED: &str = "the last run stopped before its end";
+/// `Names::part`: the public list did not download.
+pub const PART_DOWNLOAD: &str = "ViceViewerVI's list could not be downloaded";
+/// `Names::part`: the quick part is in the list, and the build goes on with the rest or has yet to.
+pub const PART_QUICK: &str = "the game's archives were not read yet";
+
+/// The name at `place` of a list's `text`.
+fn at(text: &str, place: (u32, u32)) -> &str {
+    &text[place.0 as usize..][..place.1 as usize]
+}
+
+fn beside(path: &Path, end: &str) -> PathBuf {
+    let mut n = path.file_name().unwrap_or_default().to_os_string();
+    n.push(end);
+    path.with_file_name(n)
+}
+
+/// Writes `path` whole or not at all: a new file beside it takes its name once it is written, so a program that is
+/// closed half way leaves the old list, or none, and never the start of one.
+fn write_whole(path: &Path, bytes: &[u8]) -> Result<()> {
+    let writing = || format!("writing {}", path.display());
+    let there = std::fs::metadata(path).ok();
+    if there.as_ref().is_some_and(|m| !m.is_file()) {
+        return std::fs::write(path, bytes).with_context(writing);
+    }
+    // a link stays one: the file it names is replaced
+    let to = if there.is_some() { std::fs::canonicalize(path).with_context(writing)? } else { path.to_path_buf() };
+    let tmp = beside(&to, &format!(".{}.partial", std::process::id()));
+    let done = (|| {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        // Windows refuses while another program has the old list open: a window that is starting reads it in a second
+        let mut tries = 0;
+        loop {
+            match std::fs::rename(&tmp, &to) {
+                Err(e) if tries < 100 && (e.kind() == std::io::ErrorKind::PermissionDenied || (cfg!(windows) && e.raw_os_error() == Some(32))) => tries += 1,
+                r => return r,
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    })();
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done.with_context(writing)
 }
 
 fn path_char(c: u8) -> bool {
@@ -1046,6 +1205,104 @@ mod tests {
         n.save(&p).unwrap();
         let m = Names::load(Some(p)).unwrap();
         assert_eq!(m.get(0xb251_91f9_e85d_fda4), Some("data/version.txt"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A list written by hand: Windows line ends, spaces around a name, empty lines, a name twice in other
+    /// case, no line end after the last one. Names added later stand beside the ones of the file.
+    #[test]
+    fn a_list_reads_the_same_as_its_names_added_one_by_one() {
+        let dir = std::env::temp_dir().join(format!("vicerpf-names-hand-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("names.txt");
+        let text = "Data/Version.txt\r\n\r\n  a b \t\ndata/version.TXT\n\u{a0}caf\u{c9}\u{a0}\n\n   \nLast_One";
+        std::fs::write(&p, text).unwrap();
+        let mut one = Names::default();
+        for l in text.lines() {
+            one.add(l.trim());
+        }
+        let sorted = |n: &Names| {
+            let mut v: Vec<String> = n.all().map(str::to_string).collect();
+            v.sort();
+            v
+        };
+        let mut n = Names::load(Some(p.clone())).unwrap();
+        assert_eq!(sorted(&n), ["a b", "caf\u{c9}", "data/version.txt", "last_one"]);
+        assert_eq!((sorted(&n), n.len()), (sorted(&one), one.len()));
+        let size = n.text.len();
+        assert!(!n.add("DATA/version.txt") && !n.add("") && n.text.len() == size);
+        assert!(n.add("New") && !n.add("new"));
+        for name in ["a b", "caf\u{c9}", "data/version.txt", "last_one", "new"] {
+            assert_eq!(n.get(name64(name)), Some(name));
+        }
+        assert_eq!((n.get(name64("b")), n.len()), (None, 5));
+        std::fs::write(&p, "").unwrap();
+        assert_eq!(Names::load(Some(p.clone())).unwrap().len(), 0);
+        std::fs::write(&p, b"ok\n\xff\n").unwrap();
+        assert!(Names::load(Some(p.clone())).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A build that was killed while writing leaves its `.partial` file: the list is still the old one, and the next build
+    /// takes that file away. Files that only look like one stay.
+    #[test]
+    fn a_list_half_written_is_never_the_list() {
+        let dir = std::env::temp_dir().join(format!("vicerpf-names-half-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = dir.join("names.txt");
+        let mut n = Names::default();
+        n.add("data/version.txt");
+        n.save(&p).unwrap();
+        let old = std::fs::read(&p).unwrap();
+        let (half, other) = (dir.join("names.txt.4711.partial"), dir.join("names.txt.mine.partial"));
+        std::fs::write(&half, "data/ver").unwrap();
+        std::fs::write(&other, "x").unwrap();
+        assert_eq!((std::fs::read(&p).unwrap(), Names::load(Some(p.clone())).unwrap().len()), (old, 1));
+        let (lock, waited) = Names::lock(&p, || panic!("nobody has it"));
+        assert!(lock.is_some() && !waited && !half.exists() && other.exists());
+        n.add("data/other.txt");
+        n.save(&p).unwrap();
+        assert_eq!(Names::load(Some(p.clone())).unwrap().len(), 2);
+        // what this program wrote beside the list is gone again
+        assert!(!dir.join(format!("names.txt.{}.partial", std::process::id())).exists());
+        drop(lock);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_second_build_waits_for_the_first() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = std::env::temp_dir().join(format!("vicerpf-names-lock-{}", std::process::id()));
+        let p = dir.join("names.txt");
+        let (first, _) = Names::lock(&p, || panic!("nobody has it"));
+        let (told, ended) = (AtomicBool::new(false), AtomicBool::new(false));
+        std::thread::scope(|s| {
+            let second = s.spawn(|| {
+                let (lock, waited) = Names::lock(&p, || told.store(true, Ordering::SeqCst));
+                assert!(ended.load(Ordering::SeqCst), "both had it");
+                assert!(lock.is_some() && waited);
+            });
+            while !told.load(Ordering::SeqCst) {
+                assert!(!second.is_finished());
+                std::thread::yield_now();
+            }
+            ended.store(true, Ordering::SeqCst);
+            drop(first);
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_list_says_why_it_is_not_whole() {
+        let dir = std::env::temp_dir().join(format!("vicerpf-names-part-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("names.txt");
+        assert_eq!(Names::part(&p), None);
+        Names::set_part(&p, None).unwrap();
+        Names::set_part(&p, Some(PART_STOPPED)).unwrap();
+        assert_eq!(Names::part(&p).as_deref(), Some(PART_STOPPED));
+        Names::set_part(&p, None).unwrap();
+        assert_eq!(Names::part(&p), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

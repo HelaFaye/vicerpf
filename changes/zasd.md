@@ -1,0 +1,1 @@
+- `vicerpf convert` writes the saved script objects (`.zasd`) as JSON: how each vehicle's doors, bonnet, boot and steering wheel move. The game has one such file, with 30,683 objects, and all of them read. What its fields are called is not known.

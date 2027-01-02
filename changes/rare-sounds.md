@@ -1,0 +1,1 @@
+- `vicerpf convert` reads the last two kinds of sound in the sound packs (`.awc`): 227 impulse responses (reverbs) go to a WAV of 32-bit floats and 1,818 XMA2 sounds to an `.xma` file that ffmpeg plays. All of them read. The window saves both kinds and plays the reverbs. They cannot be replaced yet.

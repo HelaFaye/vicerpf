@@ -1,0 +1,1 @@
+- `catalog glb` writes clothing: 269 items of the export that are parts of the two playable characters' kits. Each is the piece on its own, without the colours the game gives it. Other clothing still gives an error.

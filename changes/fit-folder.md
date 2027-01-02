@@ -1,0 +1,1 @@
+- `fit` makes the folder it writes to. Before, a mod folder that wasn't there yet was an error.

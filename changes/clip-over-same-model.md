@@ -1,0 +1,1 @@
+- `convert --clip` with `--overwrite` now works when the model is in the output folder already without the animation. Before this it said that no model was written, and the model stayed without it.

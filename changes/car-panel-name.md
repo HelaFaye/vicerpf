@@ -1,0 +1,1 @@
+- The panel over the map now shows the name of a car made with `vicerpf gta5 addon`. Before 0.17.0 it showed only the maker, because the label the car's own record names had no text. Convert an older car again to get it. Seen in the game on three cars.

@@ -1,0 +1,1 @@
+- `vicerpf convert` writes the game's audio settings (`.dat<number>.rel`) as JSON: every item with its name, its bytes and the sounds, curves and mixes it uses from other files. All 34 files of the game read, 724,619 items. What the bytes mean is only known for the numbers and texts of the audio config.

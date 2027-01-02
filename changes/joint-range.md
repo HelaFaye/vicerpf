@@ -1,0 +1,1 @@
+- An edited `.zft` JSON no longer refuses a joint whose min is over its max by a last bit, as a few of the game's own are.

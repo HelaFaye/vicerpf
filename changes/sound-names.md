@@ -1,0 +1,1 @@
+- The JSON of the game's Sounds and Speech settings (`.dat166.rel`, `.dat18.rel`) says which sound pack an item plays from, and for Sounds which sound in it. You can change both, so an item can play a sound you added. Where the name of a pack is not known, the JSON says which file it is if the sounds in it show that. Not tried in the game yet.

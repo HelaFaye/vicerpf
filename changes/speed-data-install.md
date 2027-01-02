@@ -1,0 +1,1 @@
+- Installing a mod that changes a data file is faster: the check that the changed file still reads no longer writes it all out as XML.

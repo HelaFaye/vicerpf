@@ -1,0 +1,1 @@
+- Installing an edited texture or model with a very large part (over 6 MB) is much faster, and more of them fit their old place, so their archive is not built again.

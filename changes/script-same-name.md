@@ -1,0 +1,2 @@
+- `vicerpf script` and `convert` write the right C text when two scripts of an archive have the same name up to the first dot. Before, `gamemodes.zscript` came out as the text of `gamemodes.story000.zscript`, and `shared.story000.zscript` as the text of `shared.zscript`. Calls into them now show which of the two they go to.
+- When two names of your name list have the same hash, `convert`, `script` and the window show the same one every time.

@@ -1,0 +1,1 @@
+- A PNG with see-through pixels for a BC1 texture (a decal, a sign, a fence) keeps them. They came out solid before. A pixel with alpha under 128 is see-through and loses its colour, the rest are solid. Save the PNG without alpha if its alpha is a mask for something else. The mip levels made from a DDS follow the same rule.

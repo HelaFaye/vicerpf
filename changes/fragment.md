@@ -1,0 +1,1 @@
+- `vicerpf convert` writes the pieces of a fragment (`.zft`) beside its model: what comes off, what it takes to break it off, its health and weight, how far a door or a bonnet opens, and the shape of each part. It reads all 55,488 fragments of the game.

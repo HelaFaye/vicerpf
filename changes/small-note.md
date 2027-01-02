@@ -1,0 +1,1 @@
+- A small install no longer says that an archive in `levels.rpf` or `packs.rpf` is rebuilt. Only the mod's copy of it is made, in `script.rpf`, and those big files are left alone.

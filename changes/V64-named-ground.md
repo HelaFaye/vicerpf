@@ -1,0 +1,1 @@
+- `gta5 addon-map` left out a building's collision when the mod's `.ytyp` names it in an entry with no model that no map places, so you fell through its floors. It goes along now when it lies among the map's models. When it lies near GTA V's zero point, vicerpf can't tell it from a model's own collision, so it stays out as before.

@@ -1,0 +1,1 @@
+- `vicerpf diff --mods` works without a folder after it, as its help says: it looks at the mods of the launcher you name with `--layer`.
