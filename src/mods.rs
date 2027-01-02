@@ -1023,19 +1023,33 @@ fn hit_by(st: &State, d: &crate::package::Diff, exts: &[String]) -> Vec<(String,
 
 /// The reads of VIctory's DirectStorage request log (`F <id> <path>` names a file, `R <queue> <kind> <id>
 /// <offset> <size> ...` is a request), as (the file's path as the title names it, start, end).
-fn dstorage_reads(log: &Path) -> Result<Vec<(String, u64, u64)>> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ReadRange {
+    start: u64,
+    end: u64,
+    completion_ms: Option<u64>,
+    elapsed_ms: Option<u64>,
+}
+
+fn dstorage_reads(log: &Path) -> Result<Vec<(String, ReadRange)>> {
     let text = std::fs::read_to_string(log).with_context(|| format!("reading {}", log.display()))?;
     let mut files = std::collections::HashMap::new();
     let mut out = Vec::new();
     for l in text.lines() {
         let f: Vec<&str> = l.split('\t').collect();
-        match f[..] {
+        match f.as_slice() {
             ["F", id, path, ..] => {
-                files.insert(id.to_string(), path.to_string());
+                files.insert((*id).to_string(), (*path).to_string());
             }
-            ["R", _, _, id, off, size, ..] => {
-                if let (Some(p), Ok(off), Ok(size)) = (files.get(id), off.parse::<u64>(), size.parse::<u64>()) {
-                    out.push((p.clone(), off, off + size));
+            fields if fields.first() == Some(&"R") && fields.len() >= 6 => {
+                let (id, off, size) = (fields[3], fields[4], fields[5]);
+                if let (Some(path), Ok(start), Ok(size)) = (files.get(id), off.parse::<u64>(), size.parse::<u64>()) {
+                    let end = start.checked_add(size).context("DirectStorage source range overflows u64")?;
+                    // VIctory field 10 is source-worker elapsed-ms; field 11 is completion epoch-ms.
+                    // Older short records remain readable, but have no timing fields.
+                    let elapsed_ms = fields.get(10).and_then(|v| v.parse::<u64>().ok());
+                    let completion_ms = fields.get(11).and_then(|v| v.parse::<u64>().ok());
+                    out.push((path.clone(), ReadRange { start, end, completion_ms, elapsed_ms }));
                 }
             }
             _ => {}
@@ -1056,7 +1070,7 @@ fn title_rel(p: &str) -> String {
 pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, all: bool) -> Result<()> {
     use vicerpf_core::rpf::Archive;
     let rpf = root.join("rpf");
-    let mut by: BTreeMap<String, Vec<(u64, u64)>> = BTreeMap::new();
+    let mut by: BTreeMap<String, Vec<ReadRange>> = BTreeMap::new();
     let log = root.join("vicerpf_mods.log");
     match std::fs::read_to_string(&log) {
         Ok(text) => {
@@ -1068,7 +1082,8 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, all: 
                 if let (Some(len), Some(off), Some(path)) = (parse(len, "+"), parse(off, ""), path) {
                     let p = Path::new(path);
                     let rel = p.strip_prefix(&rpf).unwrap_or(p).to_string_lossy().replace('\\', "/");
-                    by.entry(rel).or_default().push((off, off + len));
+                    let end = off.checked_add(len).context("mod-loader read range overflows u64")?;
+                    by.entry(rel).or_default().push(ReadRange { start: off, end, completion_ms: None, elapsed_ms: None });
                 }
             }
         }
@@ -1076,10 +1091,10 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, all: 
         Err(_) => {}
     }
     if let Some(d) = dstorage {
-        for (p, lo, hi) in dstorage_reads(d)? {
+        for (p, range) in dstorage_reads(d)? {
             let rel = title_rel(&p);
             if rpf.join(&rel).is_file() {
-                by.entry(rel).or_default().push((lo, hi));
+                by.entry(rel).or_default().push(range);
             }
         }
     }
@@ -1102,7 +1117,7 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, all: 
             let mut read = 0;
             let mut lines = Vec::new();
             for (h, span) in st.spans() {
-                let hits: Vec<&(u64, u64)> = ranges.iter().filter(|&&(lo, hi)| lo < span.end && hi > span.start).collect();
+                let hits: Vec<&ReadRange> = ranges.iter().filter(|range| range.start < span.end && range.end > span.start).collect();
                 if hits.is_empty() {
                     continue;
                 }
@@ -1120,7 +1135,11 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, all: 
                     Some(o) if bytes(&p, &span)? != bytes(&game.join(&rel), o)? => "replaced",
                     Some(_) => continue,
                 };
-                let at: Vec<String> = hits.iter().map(|&&(lo, hi)| format!("0x{lo:x}+0x{:x}", hi - lo)).collect();
+                let at: Vec<String> = hits.iter().map(|range| {
+                    let lo = range.start.max(span.start);
+                    let hi = range.end.min(span.end);
+                    format!("0x{lo:x}+0x{:x}", hi - lo)
+                }).collect();
                 lines.push(format!("  changed ({how}), read: {} at 0x{:x}..0x{:x}, {} requests: {}", name(h), span.start, span.end, hits.len(), at.join(" ")));
             }
             println!("{rel}: {} reads, {read} textures read, {} of them changed by mods", ranges.len(), lines.len());
@@ -1133,19 +1152,111 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, all: 
         let orig = Archive::open(&ctx.exe, &game.join(&rel)).ok();
         let mut out = Vec::new();
         walk_reads(ctx, &a, orig.as_ref(), &ranges, &mut out)?;
-        let changed = out.iter().filter(|o| o.1).count();
+        let changed = out.iter().filter(|entry| entry.changed).count();
         println!("{rel}: {} reads, {} entries read, {changed} of them changed by mods", ranges.len(), out.len());
-        for (name, changed) in out.iter().filter(|o| o.1 || all) {
-            println!("  {}read: {name}", if *changed { "changed, " } else { "" });
+        for entry in out.iter().filter(|entry| entry.changed || all) {
+            let timing = match (entry.source_op_p50_ms, entry.source_op_p95_ms, entry.source_op_max_ms) {
+                (Some(p50), Some(p95), Some(max)) => format!("; source-op ms p50/p95/max {p50}/{p95}/{max}"),
+                _ => String::new(),
+            };
+            let completion = match (entry.first_completion_ms, entry.last_completion_ms) {
+                (Some(first), Some(last)) => format!("; completion epoch-ms {first}..{last}"),
+                _ => String::new(),
+            };
+            println!(
+                "  {}read: {} — {} requests, {} source bytes ({} unique){}{}",
+                if entry.changed { "changed, " } else { "" },
+                entry.name,
+                entry.request_count,
+                entry.source_bytes,
+                entry.unique_bytes,
+                timing,
+                completion
+            );
         }
     }
     Ok(())
 }
 
-fn walk_reads(ctx: &Ctx, a: &vicerpf_core::rpf::Archive, orig: Option<&vicerpf_core::rpf::Archive>, ranges: &[(u64, u64)], out: &mut Vec<(String, bool)>) -> Result<()> {
+#[derive(Debug)]
+struct EntryRead {
+    name: String,
+    changed: bool,
+    request_count: usize,
+    source_bytes: u64,
+    unique_bytes: u64,
+    first_completion_ms: Option<u64>,
+    last_completion_ms: Option<u64>,
+    source_op_p50_ms: Option<u64>,
+    source_op_p95_ms: Option<u64>,
+    source_op_max_ms: Option<u64>,
+}
+
+fn percentile(values: &[u64], percentile: u64) -> Option<u64> {
+    if values.is_empty() {
+        return None;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_unstable();
+    let rank = (percentile * sorted.len() as u64).div_ceil(100).max(1);
+    sorted.get((rank - 1) as usize).copied()
+}
+
+fn entry_read(name: String, changed: bool, start: u64, end: u64, ranges: &[ReadRange]) -> Result<EntryRead> {
+    let mut intersections = Vec::new();
+    let mut source_bytes = 0_u64;
+    let mut elapsed = Vec::new();
+    let mut completion = Vec::new();
+    for range in ranges {
+        let lo = range.start.max(start);
+        let hi = range.end.min(end);
+        if lo >= hi {
+            continue;
+        }
+        source_bytes = source_bytes.checked_add(hi - lo).context("entry source-byte total overflows u64")?;
+        intersections.push((lo, hi));
+        if let Some(ms) = range.elapsed_ms {
+            elapsed.push(ms);
+        }
+        if let Some(ms) = range.completion_ms {
+            completion.push(ms);
+        }
+    }
+    intersections.sort_unstable();
+    let mut unique_bytes = 0_u64;
+    let mut merged: Option<(u64, u64)> = None;
+    for (lo, hi) in intersections.iter().copied() {
+        match merged {
+            Some((start, end)) if lo <= end => merged = Some((start, end.max(hi))),
+            Some((start, end)) => {
+                unique_bytes = unique_bytes.checked_add(end - start).context("entry unique-byte total overflows u64")?;
+                merged = Some((lo, hi));
+            }
+            None => merged = Some((lo, hi)),
+        }
+    }
+    if let Some((start, end)) = merged {
+        unique_bytes = unique_bytes.checked_add(end - start).context("entry unique-byte total overflows u64")?;
+    }
+    completion.sort_unstable();
+    Ok(EntryRead {
+        name,
+        changed,
+        request_count: intersections.len(),
+        source_bytes,
+        unique_bytes,
+        first_completion_ms: completion.first().copied(),
+        last_completion_ms: completion.last().copied(),
+        source_op_p50_ms: percentile(&elapsed, 50),
+        source_op_p95_ms: percentile(&elapsed, 95),
+        source_op_max_ms: elapsed.iter().copied().max(),
+    })
+}
+
+fn walk_reads(ctx: &Ctx, a: &vicerpf_core::rpf::Archive, orig: Option<&vicerpf_core::rpf::Archive>, ranges: &[ReadRange], out: &mut Vec<EntryRead>) -> Result<()> {
     for e in &a.entries {
         let (s, t) = (a.base + e.offset, a.base + e.offset + e.stored);
-        if !ranges.iter().any(|&(lo, hi)| lo < t && hi > s) {
+        if !ranges.iter().any(|range| range.start < t && range.end > s) {
             continue;
         }
         let o = orig.and_then(|o| o.entries.iter().find(|x| x.name == e.name && x.ty == e.ty));
@@ -1160,7 +1271,7 @@ fn walk_reads(ctx: &Ctx, a: &vicerpf_core::rpf::Archive, orig: Option<&vicerpf_c
             (Some(oa), Some(o)) => o.size != e.size || o.digest != e.digest || o.stored != e.stored || oa.read_raw(o)? != a.read_raw(e)?,
             _ => true,
         };
-        out.push((format!("{}/{}", a.label, ctx.name(e)), changed));
+        out.push(entry_read(format!("{}/{}", a.label, ctx.name(e)), changed, s, t, ranges)?);
     }
     Ok(())
 }
@@ -1175,9 +1286,58 @@ mod tests {
         let log = std::env::temp_dir().join(format!("vicerpf-dslog-{}.log", std::process::id()));
         std::fs::write(&log, "M\t1\t5\nF\t19f\tG:\\.\\data\\ttdb\\ui\\ttdb_ui.ttpf\nR\t16\t3\t19f\t274246336\t17978\t65536\t1\t0\nR\t16\t3\tnope\t1\t2\t3\nF\t1a0\tG:\\data.rpf\nR\t16\t5\t1a0\t4096\t512\t512\n").unwrap();
         let r = dstorage_reads(&log).unwrap();
-        assert_eq!(r, [("G:\\.\\data\\ttdb\\ui\\ttdb_ui.ttpf".to_string(), 274246336, 274246336 + 17978), ("G:\\data.rpf".to_string(), 4096, 4608)]);
+        assert_eq!(r[0].0, "G:\\.\\data\\ttdb\\ui\\ttdb_ui.ttpf");
+        assert_eq!(r[0].1.start, 274246336);
+        assert_eq!(r[0].1.end, 274246336 + 17978);
+        assert_eq!(r[0].1.elapsed_ms, None);
+        assert_eq!(r[1].0, "G:\\data.rpf");
+        assert_eq!(r[1].1.start, 4096);
+        assert_eq!(r[1].1.end, 4608);
         assert_eq!(title_rel(&r[0].0), "data/ttdb/ui/ttdb_ui.ttpf");
         assert_eq!(title_rel(&r[1].0), "data.rpf");
+        let _ = std::fs::remove_file(log);
+    }
+
+    #[test]
+    fn directstorage_ranges_keep_source_worker_timing_and_completion_time() {
+        let log = std::env::temp_dir().join(format!("vicerpf-ds-time-{}.log", std::process::id()));
+        std::fs::write(
+            &log,
+            "F\\t19f\\tG:\\data.rpf\\nR\\t16\\t3\\t19f\\t4096\\t512\\t768\\t1\\t8\\t4\\t2\\t1700000000123\\t0\\n",
+        ).unwrap();
+        let r = dstorage_reads(&log).unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].1.elapsed_ms, Some(2));
+        assert_eq!(r[0].1.completion_ms, Some(1_700_000_000_123));
+        let _ = std::fs::remove_file(log);
+    }
+
+    #[test]
+    fn entry_stats_separate_repeated_bytes_from_unique_coverage() {
+        let ranges = [
+            ReadRange { start: 100, end: 200, completion_ms: Some(1005), elapsed_ms: Some(5) },
+            ReadRange { start: 100, end: 150, completion_ms: Some(1006), elapsed_ms: Some(7) },
+            ReadRange { start: 175, end: 225, completion_ms: Some(1008), elapsed_ms: Some(9) },
+        ];
+        let result = entry_read("nested/item".into(), false, 125, 210, &ranges).unwrap();
+        assert_eq!(result.request_count, 3);
+        assert_eq!(result.source_bytes, 135);
+        assert_eq!(result.unique_bytes, 85);
+        assert_eq!(result.source_op_p50_ms, Some(7));
+        assert_eq!(result.source_op_p95_ms, Some(9));
+        assert_eq!(result.source_op_max_ms, Some(9));
+        assert_eq!(result.first_completion_ms, Some(1005));
+        assert_eq!(result.last_completion_ms, Some(1008));
+    }
+
+    #[test]
+    fn directstorage_range_overflow_is_rejected() {
+        let log = std::env::temp_dir().join(format!("vicerpf-ds-overflow-{}.log", std::process::id()));
+        std::fs::write(
+            &log,
+            "F\\t19f\\tG:\\data.rpf\\nR\\t16\\t3\\t19f\\t18446744073709551615\\t2\\t2\\t1\\t8\\t4\\t2\\t1700000000123\\t0\\n",
+        ).unwrap();
+        assert!(dstorage_reads(&log).is_err());
         let _ = std::fs::remove_file(log);
     }
 
