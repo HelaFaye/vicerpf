@@ -1113,9 +1113,8 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_r
     let rpf = root.join("rpf");
     let mut by: BTreeMap<String, Vec<ReadRange>> = BTreeMap::new();
     let log = root.join("vicerpf_mods.log");
-    // Keep sources separate: VFS mode reports system-wide kernel read calls,
-    // while the loader log is a distinct instrumentation source.
-    if vfs_read.is_none() {
+    // Keep sources separate: each selected input produces its own statistics.
+    if dstorage.is_none() && vfs_read.is_none() {
         match std::fs::read_to_string(&log) {
             Ok(text) => {
                 for l in text.lines() {
@@ -1173,6 +1172,7 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_r
                 .collect();
             let name = |h: u64| named.get(&h).map(String::as_str).or(ctx.names.get(h)).map_or_else(|| format!("{h:016x}"), |n| format!("{n} ({h:016x})"));
             let mut read = 0;
+            let mut changed_read = 0;
             let mut lines = Vec::new();
             for (h, span) in st.spans() {
                 let hits: Vec<&ReadRange> = ranges.iter().filter(|range| range.start < span.end && range.end > span.start).collect();
@@ -1198,11 +1198,35 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_r
                     let hi = range.end.min(span.end);
                     format!("0x{lo:x}+0x{:x}", hi - lo)
                 }).collect();
-                lines.push(format!("  changed ({how}), read: {} at 0x{:x}..0x{:x}, {} requests: {}", name(h), span.start, span.end, hits.len(), at.join(" ")));
+                changed_read += 1;
+                if ctx.json {
+                    println!("{}", json!({
+                        "record": "ttpf-texture-read",
+                        "archive": rel,
+                        "texture": name(h),
+                        "status": how,
+                        "offset": span.start,
+                        "end": span.end,
+                        "request_count": hits.len(),
+                        "intersections": at
+                    }));
+                } else {
+                    lines.push(format!("  changed ({how}), read: {} at 0x{:x}..0x{:x}, {} requests: {}", name(h), span.start, span.end, hits.len(), at.join(" ")));
+                }
             }
-            println!("{rel}: {} reads, {read} textures read, {} of them changed by mods", ranges.len(), lines.len());
-            for l in lines {
-                println!("{l}");
+            if ctx.json {
+                println!("{}", json!({
+                    "record": "ttpf-summary",
+                    "archive": rel,
+                    "request_count": ranges.len(),
+                    "textures_read": read,
+                    "changed_read_textures": changed_read
+                }));
+            } else {
+                println!("{rel}: {} reads, {read} textures read, {changed_read} of them changed by mods", ranges.len());
+                for l in lines {
+                    println!("{l}");
+                }
             }
             continue;
         }
@@ -1211,36 +1235,80 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_r
         let mut out = Vec::new();
         walk_reads(ctx, &a, orig.as_ref(), &ranges, &mut out)?;
         let changed = out.iter().filter(|entry| entry.changed).count();
-        println!("{rel}: {} reads, {} entries read, {changed} of them changed by mods", ranges.len(), out.len());
-        for entry in out.iter().filter(|entry| entry.changed || all) {
-            let timing = match (entry.source_op_p50_ms, entry.source_op_p95_ms, entry.source_op_max_ms) {
-                (Some(p50), Some(p95), Some(max)) => format!("; source-op ms p50/p95/max {p50}/{p95}/{max}"),
-                _ => String::new(),
-            };
-            let completion = match (entry.first_completion_ms, entry.last_completion_ms) {
-                (Some(first), Some(last)) => format!("; DirectStorage completion epoch-ms {first}..{last}"),
-                _ => String::new(),
-            };
-            let vfs_timing = match (entry.vfs_read_p50_ns, entry.vfs_read_p95_ns, entry.vfs_read_max_ns) {
-                (Some(p50), Some(p95), Some(max)) => format!("; VFS read-call ns p50/p95/max {p50}/{p95}/{max}"),
-                _ => String::new(),
-            };
-            let vfs_completion = match (entry.vfs_first_completion_ns, entry.vfs_last_completion_ns) {
-                (Some(first), Some(last)) => format!("; VFS completion monotonic-ns {first}..{last}"),
-                _ => String::new(),
-            };
-            println!(
-                "  {}read: {} — {} requests, {} source bytes ({} unique){}{}{}{}",
-                if entry.changed { "changed, " } else { "" },
-                entry.name,
-                entry.request_count,
-                entry.source_bytes,
-                entry.unique_bytes,
-                timing,
-                completion,
-                vfs_timing,
-                vfs_completion
-            );
+        let source = if dstorage.is_some() {
+            "directstorage"
+        } else if vfs_read.is_some() {
+            "vfs-read"
+        } else {
+            "mod-loader"
+        };
+        if ctx.json {
+            println!("{}", json!({
+                "record": "rpf-summary",
+                "archive": rel,
+                "source": source,
+                "request_count": ranges.len(),
+                "entries_read": out.len(),
+                "changed_entries_read": changed
+            }));
+            for entry in out.iter().filter(|entry| entry.changed || all) {
+                println!("{}", json!({
+                    "record": "rpf-entry-read",
+                    "archive": rel,
+                    "source": source,
+                    "entry": entry.name,
+                    "changed": entry.changed,
+                    "request_count": entry.request_count,
+                    "overlapping_bytes": entry.source_bytes,
+                    "unique_byte_coverage": entry.unique_bytes,
+                    "directstorage": {
+                        "source_worker_elapsed_ms_p50": entry.source_op_p50_ms,
+                        "source_worker_elapsed_ms_p95": entry.source_op_p95_ms,
+                        "source_worker_elapsed_ms_max": entry.source_op_max_ms,
+                        "first_completion_epoch_ms": entry.first_completion_ms,
+                        "last_completion_epoch_ms": entry.last_completion_ms
+                    },
+                    "vfs_read": {
+                        "call_elapsed_ns_p50": entry.vfs_read_p50_ns,
+                        "call_elapsed_ns_p95": entry.vfs_read_p95_ns,
+                        "call_elapsed_ns_max": entry.vfs_read_max_ns,
+                        "first_completion_monotonic_ns": entry.vfs_first_completion_ns,
+                        "last_completion_monotonic_ns": entry.vfs_last_completion_ns
+                    }
+                }));
+            }
+        } else {
+            println!("{rel}: {} reads, {} entries read, {changed} of them changed by mods", ranges.len(), out.len());
+            for entry in out.iter().filter(|entry| entry.changed || all) {
+                let timing = match (entry.source_op_p50_ms, entry.source_op_p95_ms, entry.source_op_max_ms) {
+                    (Some(p50), Some(p95), Some(max)) => format!("; source-op ms p50/p95/max {p50}/{p95}/{max}"),
+                    _ => String::new(),
+                };
+                let completion = match (entry.first_completion_ms, entry.last_completion_ms) {
+                    (Some(first), Some(last)) => format!("; DirectStorage completion epoch-ms {first}..{last}"),
+                    _ => String::new(),
+                };
+                let vfs_timing = match (entry.vfs_read_p50_ns, entry.vfs_read_p95_ns, entry.vfs_read_max_ns) {
+                    (Some(p50), Some(p95), Some(max)) => format!("; VFS read-call ns p50/p95/max {p50}/{p95}/{max}"),
+                    _ => String::new(),
+                };
+                let vfs_completion = match (entry.vfs_first_completion_ns, entry.vfs_last_completion_ns) {
+                    (Some(first), Some(last)) => format!("; VFS completion monotonic-ns {first}..{last}"),
+                    _ => String::new(),
+                };
+                println!(
+                    "  {}read: {} — {} requests, {} source bytes ({} unique){}{}{}{}",
+                    if entry.changed { "changed, " } else { "" },
+                    entry.name,
+                    entry.request_count,
+                    entry.source_bytes,
+                    entry.unique_bytes,
+                    timing,
+                    completion,
+                    vfs_timing,
+                    vfs_completion
+                );
+            }
         }
     }
     Ok(())
