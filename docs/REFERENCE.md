@@ -1937,8 +1937,11 @@ vicerpf --exe game_scarlett_master.exe mod reads <game-folder> --mods <map-root>
 ```
 
 The DirectStorage path remains the one that attributes DirectStorage requests and texture-store reads.
-For a rebuilt texture store, it says which textures mods added or replaced were read, at which bytes, by
-name when a mod's file names them:
+Use the global `--json` option before `mod reads` to emit newline-delimited JSON summary and leaf-entry
+records (archive-relative paths, request counts, overlapping bytes, unique coverage and source-specific
+timing fields). This is intended for local, task-scoped analysis and selection; keep those records off public
+CI artifacts. For a rebuilt texture store, it says which textures mods added or replaced were read, at which
+bytes, by name when a mod's file names them:
 
 ```
 data/ttdb/ui/ttdb_ui.ttpf: 203 reads, 192 textures read, 4 of them changed by mods
