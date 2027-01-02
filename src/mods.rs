@@ -1506,7 +1506,7 @@ mod tests {
             210,
             &ranges,
         ).unwrap();
-        assert_eq!(result.container_chain, ["hash-container"]);
+        assert_eq!(result.container_chain, vec!["hash-container".to_string()]);
         assert_eq!(result.entry_path, "item");
         assert_eq!(result.request_count, 3);
         assert_eq!(result.source_bytes, 135);
