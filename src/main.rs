@@ -14,6 +14,7 @@ mod dav;
 mod decompile;
 mod foreign;
 mod fxdb;
+mod gta5;
 mod gui;
 mod hashtool;
 mod heightmap;
@@ -85,6 +86,29 @@ struct Cli {
     layer: Option<mods::Layer>,
     #[command(subcommand)]
     cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Gta5Cmd {
+    /// Every file in a mod, with its kind, size and resource version, and where an .oiv package puts it
+    Ls {
+        /// An .oiv package, an .rpf archive that isn't encrypted, a folder, or a single file
+        path: PathBuf,
+    },
+    /// A car's values from a GTA V handling.meta as a mod for one GTA VI car; fields GTA VI has no match for are listed
+    Handling {
+        /// The handling.meta
+        meta: PathBuf,
+        /// The GTA VI car that gets the values, by its handling name (banshee)
+        #[arg(long)]
+        to: String,
+        /// The car in the handling.meta, when it has more than one
+        #[arg(long)]
+        car: Option<String>,
+        /// The mod folder to write, for `mod init` and `mod pack`
+        #[arg(short, long)]
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -414,6 +438,11 @@ enum Cmd {
     Lang {
         #[command(subcommand)]
         cmd: LangCmd,
+    },
+    /// Reads GTA V mods, with no game folder: `ls` lists what is in one
+    Gta5 {
+        #[command(subcommand)]
+        cmd: Gta5Cmd,
     },
     /// A texture by itself, with no game folder: `encode` makes its stored bytes from a PNG
     Texture {
@@ -1062,6 +1091,12 @@ fn run(cli: Cli) -> Result<()> {
         }
         return Ok(());
     }
+    if let Cmd::Gta5 { cmd } = &cli.cmd {
+        return match cmd {
+            Gta5Cmd::Ls { path } => gta5::print_ls(path, cli.json),
+            Gta5Cmd::Handling { meta, to, car, out } => gta5::print_handling(meta, car.as_deref(), to, out, cli.json),
+        };
+    }
     if let Cmd::Fit { donor, model, out } = &cli.cmd {
         let tris = modeledit::model_triangles(&std::fs::read(model).with_context(|| model.display().to_string())?)?;
         let (glb, used, could) = modeledit::fit(&std::fs::read(donor).with_context(|| donor.display().to_string())?, &tris)?;
@@ -1079,7 +1114,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Mod { cmd: ModCmd::Pack { game, .. } | ModCmd::Install { game, .. } | ModCmd::Uninstall { game, .. } | ModCmd::Order { game, .. } | ModCmd::Redeploy { game, .. } | ModCmd::Check { game, .. } | ModCmd::Reads { game, .. } | ModCmd::Live { game, .. } } => game.clone(),
         Cmd::Lang { cmd: LangCmd::Export { game, .. } | LangCmd::Import { game, .. } } => game.clone(),
         Cmd::Mod { cmd: ModCmd::Init { .. } | ModCmd::List { .. } | ModCmd::Loader { .. } | ModCmd::Zip { .. } } | Cmd::Hash { .. } | Cmd::Whatis { .. } | Cmd::Names { cmd: NamesCmd::Export { .. } } => unreachable!(),
-        Cmd::Update { .. } | Cmd::Fit { .. } | Cmd::Texture { .. } => unreachable!("handled before the game is looked for"),
+        Cmd::Update { .. } | Cmd::Fit { .. } | Cmd::Gta5 { .. } | Cmd::Texture { .. } => unreachable!("handled before the game is looked for"),
         Cmd::Grep { path, .. } | Cmd::Diff { old: path, .. } | Cmd::Tui { path, .. } => path.clone(),
         Cmd::Verify { path, .. } => if Path::new(path).is_dir() { PathBuf::from(path) } else { split(path)?.0 },
         Cmd::Replace { path, .. } | Cmd::Delete { path, .. } | Cmd::Rename { path, .. } | Cmd::Add { archive: path, .. } | Cmd::Repack { archive: path, .. } => split(path)?.0,
@@ -1207,7 +1242,7 @@ fn run(cli: Cli) -> Result<()> {
             "interiors" => catalog::interiors(&ctx, &exe_path, &dir, glb.as_deref()),
             k => bail!("no catalog of {k}: vicerpf lists weapons, items, peds, props and interiors, exports them with export, and writes one's model with glb"),
         },
-        Cmd::Update { .. } | Cmd::Fit { .. } | Cmd::Texture { .. } => unreachable!("handled before the game is looked for"),
+        Cmd::Update { .. } | Cmd::Fit { .. } | Cmd::Gta5 { .. } | Cmd::Texture { .. } => unreachable!("handled before the game is looked for"),
         Cmd::Map { what, dir, out } => match what.as_str() {
             "build" => map::build(&ctx, &exe_path, &dir, out.as_deref()),
             "export" => {

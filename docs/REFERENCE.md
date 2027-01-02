@@ -200,11 +200,11 @@ when that button is clicked. On Windows neither the app nor its backend opens a 
   position, coloured by its file's layer (hd, lod, slod or other; each can be switched off). **2D** looks from above:
   drag to move, wheel to zoom, and a click on an entity shows its archetype, layer and position, highlights its point,
   and **Center on entity** recentres the active camera on it; **Open its map file** shows that file's XML. **Jump to map
-  file** accepts a full archive path or filename fragment; choose a match to
-  enable its layer, isolate that file's entities and fit the view to its bounds. **Show all** returns to the whole map.
-  **Jump to coordinates** accepts game-world `X, Y` or `X, Y, Z`, separated by commas or spaces; omitted Z defaults
-  to zero. It centres the 2D or 3D camera on that position, clears file isolation and enables all four layers. Pan or
-  zoom to adjust the initial surrounding view. **3D**: drag to turn, right-drag to move, wheel to zoom. The points are drawn with
+  file** accepts a full archive path or filename fragment; choose a match to enable its layer, isolate that file's entities
+  and fit the view to its bounds. **Show all** returns to the whole map. **Jump to coordinates** accepts game-world
+  `X, Y` or `X, Y, Z`, separated by commas or spaces; omitted Z defaults to zero. It centres the 2D or 3D camera
+  on that position, clears file isolation and enables all four layers. Pan or zoom to adjust the initial surrounding view.
+  **3D**: drag to turn, right-drag to move, wheel to zoom. The points are drawn with
   wgpu from one buffer. Here (RTX 5060 Ti) the map opens 0.23 s after the backend is ready, and 100 frames of
   panning take 3.1 ms a frame on average (6 ms at most; `VICERPF_APP_MAPTIME=<file>` measures it). It reads
   `map.bin`, which **Build the map index** or `vicerpf map build <game folder>` writes once (1 min 43 s here, 69 MB).
@@ -1115,6 +1115,27 @@ ViceHook logged of `ttdb_vehicles_loose_1_1.ttpf` under larp: each offset found,
 sizes, and with the texture's own image every chunk equal to the game's chunk inflated
 (`ttpf::tests::a_stores_chunks_are_the_reads_the_game_makes`, VICERPF_GAME_DIR).
 
+## GTA V mods
+
+`vicerpf gta5 ls <mod>` lists what is in a GTA V mod, with no game folder. It takes an `.oiv` package, an `.rpf`
+archive, a folder or a single file, and reads the archives inside archives too. Each line has the file's path and its
+kind. A resource (`.ydr`, `.yft`, `.ytd`, `.ybn`, `.ytyp`) shows its version and its virtual and physical bytes once
+inflated. An `.oiv` file also shows where its `assembly.xml` puts it. `--json` prints one object a line.
+
+It doesn't read encrypted archives: those stop with an error.
+
+`vicerpf gta5 handling handling.meta --to banshee -o <mod folder>` puts a GTA V car's handling on one GTA VI car. It
+writes a patch of `data.rpf/data/vehiclehandling.zmt` into the mod folder, which you pack like any other mod. `--car
+NAME` picks the car when the file has more than one. The result has not been tried in the game yet.
+
+- These fields carry over: `fMass`, `vecInertiaMultiplier`, `fDriveBiasFront`, `fBrakeForce`, `fBrakeBiasFront`,
+  `fHandBrakeForce`, `fTractionBiasFront`, `fLowSpeedTractionLossMult`, `fSuspensionUpperLimit`,
+  `fSuspensionLowerLimit` and `fSuspensionRaise`.
+- `fSteeringLock` goes from degrees to radians, and `fInitialDriveMaxFlatVel` to the top speed in m/s.
+- Every other field is listed with why it was left out. The grip curve is one of them: GTA VI keeps it by tyre.
+- The GTA VI car needs its own handling records. If it takes one from another car, `mod pack` says the path finds
+  nothing.
+
 ## Mods
 
 `vicerpf mod pack <game folder> <mod folder> -o <mods>\rpf` rebuilds every archive that the mod's
@@ -1609,6 +1630,12 @@ code of 852b450, the icon): `vicerpf mod loader --yes` fetched vicerpf-modloader
 `mod install` took V10's billboards zip. Both runs read all three changed models, and the steel below the billboard's
 sign was 0.1247 and 0.1675 against 0.3871 and 0.4192 with no mod. Logs in
 `H:\GTA6\layers\results\vicerpf-v27-v83-rel096-1-larp-20261221-104913` and `vicerpf-v27-v83-rel096-2-larp-20261221-105708`.
+
+A release check for 0.9.7 (2026-12-21, larp 16:31 and 16:39, ViceHook 0.25.0) did the same with the code of d0c1bff:
+`vicerpf mod loader --yes` fetched vicerpf-modloader v0.2.5 (SHA-256 `345c13d1...`), and `mod install` took V10's
+billboards zip. Both runs read all three changed models with no exceptions, and the steel below the billboard's sign was
+0.1988 and 0.1937 against 0.3871 and 0.4192 with no mod. Logs in
+`H:\GTA6\layers\results\vicerpf-v27-v94-rel097-1-larp-20261221-163126` and `vicerpf-v27-v94-rel097-2-larp-20261221-163913`.
 
 A launch on 2026-12-20 (larp 13:44, V43) installed V10's three billboards as sized resource files (`VRES`) with each
 block 4 KiB larger than the game's, from a zip. The game read all three and drew them: the steel below the sign was

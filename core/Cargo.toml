@@ -1,6 +1,6 @@
 [package]
 name = "vicerpf-core"
-version = "0.9.6"
+version = "0.9.7"
 edition = "2021"
 description = "Read, name, verify and rebuild GTA VI RPF9 archives (keys come from the user's own executable)"
 license = "MIT"

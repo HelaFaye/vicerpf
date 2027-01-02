@@ -232,6 +232,34 @@ pub(crate) mod tests {
         assert_eq!(to_xml(&e, nv as u64, &Dict(&none)).unwrap().unwrap(), added);
     }
 
+    /// A struct copied into its region lands a whole struct on from the last, never at the next 16 bytes:
+    /// the game steps through a region one struct at a time (a 0xB8-byte archetype put 8 bytes on in a
+    /// .ztyp was never constructed, and the game crashed on its null vtable), and the region's size stays
+    /// whole structs.
+    #[test]
+    fn a_copied_struct_lands_a_whole_struct_on() {
+        let rec: &[_] = &[(0x51, 0, 21, 0, 0), (0x52, 4, 33, 0, 0), (0x53, 8, 22, 0, 0), (0x54, 16, 22, 0, 0)];
+        let top: &[_] = &[(0x61, 0, 21, 0, 0), (0x63, 8, 82, 2, 0), (0x100, 0, 7, 0, 0)];
+        let recs: Vec<u8> = (0..3u8).flat_map(|k| [vec![k; 4], 1.5f32.to_le_bytes().to_vec(), vec![0; 16]].concat()).collect();
+        let refs: Vec<u8> = (0..3u64).flat_map(|k| (1 | (k * 0x18) << 20).to_le_bytes()).collect();
+        let mut root = [5u32.to_le_bytes(), 0u32.to_le_bytes()].concat();
+        root.extend(2u64.to_le_bytes());
+        root.extend([3, 0, 3, 0, 0, 0, 0, 0]);
+        let (d, virt) = resource(&[(0xA1, 0x18, rec), (0xB2, 0x18, top)], (0xE1, &[(1, 0x71)]), &[(0xA1, recs), (0xC3, refs), (0xB2, root)], 3);
+        let none = |_: u32| None;
+        let x = to_xml(&d, virt, &Dict(&none)).unwrap().unwrap();
+        let i = x[..x.rfind("<Item").unwrap()].rfind('\n').unwrap() + 1;
+        let j = i + x[i..].find("</Item>\n").unwrap() + 8;
+        let added = format!("{}{}{}", &x[..j], x[i..j].replace(">1.5<", ">-3<"), &x[j..]).replace("n=\"3\"", "n=\"4\"");
+        let e = apply(&d, virt, &added).unwrap();
+        let nv = e.len() - (d.len() - virt as usize);
+        assert_eq!(to_xml(&e, nv as u64, &Dict(&none)).unwrap().unwrap(), added);
+        let doc = super::parse(&e, nv as usize).unwrap();
+        let (_, at, len) = doc.blocks[0];
+        assert_eq!(len, 4 * 0x18, "four whole structs, no padding");
+        assert_eq!(f32::from_le_bytes(e[at + 3 * 0x18 + 4..at + 3 * 0x18 + 8].try_into().unwrap()), -3.0, "the copy a whole struct on");
+    }
+
     /// A pair added to a map (113: { u8 1, 7 bytes, u64 reference, u16 count, u16 capacity }): the pairs
     /// move to a copy of their region at the end of the virtual block, the reference points there, count
     /// and capacity are 2, nothing else in the physical block changes, and the resource reads back as

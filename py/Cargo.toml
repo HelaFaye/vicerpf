@@ -1,6 +1,6 @@
 [package]
 name = "vicerpf-py"
-version = "0.9.6"
+version = "0.9.7"
 edition = "2021"
 description = "Python bindings of vicerpf-core: read GTA VI RPF9 archives"
 license = "MIT"

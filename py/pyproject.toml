@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "vicerpf"
-version = "0.9.6"
+version = "0.9.7"
 description = "Read GTA VI RPF9 archives (keys from your own game executable)"
 license = { text = "MIT" }
 requires-python = ">=3.8"

@@ -467,13 +467,14 @@ impl<'a> Doc<'a> {
         Ok((slots.len() == count).then_some((k, v, slots)))
     }
 
-    /// Where new items of block `bi` may start: a multiple of its struct's size in a PSIN file, where the
-    /// game steps through a block one struct at a time (stock blocks are whole structs: the copy of an
-    /// item 8 bytes off in catalog_sp's 0x102B3CF2 block had its array's capacity set from the bytes
-    /// before it); else 16.
+    /// Where new items of block `bi` may start: a multiple of its struct's size, where the game steps
+    /// through a block one struct at a time, in a PSIN file and a PSO resource's region alike (stock blocks
+    /// are whole structs: the copy of an item 8 bytes off in catalog_sp's 0x102B3CF2 block had its array's
+    /// capacity set from the bytes before it, and an archetype 8 bytes off in a .ztyp was never constructed);
+    /// else 16.
     fn unit(&self, bi: usize) -> usize {
         let s = self.blocks.get(bi.wrapping_sub(1)).and_then(|b| self.structs.get(&b.0)).map_or(0, |s| s.0 as usize);
-        if self.d.starts_with(b"PSIN") && s > 0 { s } else { 16 }
+        if s > 0 { s } else { 16 }
     }
 
     fn stride(&self, m: &Member) -> Option<usize> {
@@ -1087,7 +1088,9 @@ fn append(doc: &Doc, d: &[u8], virt: usize, bi: usize, extra: &[u8]) -> Result<(
     }
     let &(_, at, len) = doc.blocks.get(bi.wrapping_sub(1)).context("a region not in the resource")?;
     let mut region = d[at..at + len].to_vec();
-    region.resize(len.next_multiple_of(16), 0);
+    // whole structures: the game steps through a region one structure at a time (0x144E95360), so a copy
+    // put 16 bytes on, as before 0.9.7, was never constructed (V49: an added archetype's vtable stayed null)
+    region.resize(len.next_multiple_of(doc.unit(bi)), 0);
     let start = region.len();
     region.extend_from_slice(extra);
     ensure!(region.len() <= u32::MAX as usize, "a region would pass 4 GiB");

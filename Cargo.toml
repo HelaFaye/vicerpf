@@ -1,6 +1,6 @@
 [package]
 name = "vicerpf"
-version = "0.9.6"
+version = "0.9.7"
 edition = "2021"
 description = "OpenIV-style command line tool for GTA VI RPF9 archives: list, extract, name, verify, rebuild, mount"
 repository = "https://github.com/0x000NULL/vicerpf"
@@ -14,7 +14,7 @@ exclude = ["fuzz"]
 default-members = [".", "core"]
 
 [dependencies]
-vicerpf-core = { path = "core", version = "0.9.6" }
+vicerpf-core = { path = "core", version = "0.9.7" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 rayon = "1.12.0"
