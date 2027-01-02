@@ -630,8 +630,8 @@ enum ModCmd {
         #[arg(long, hide = true)]
         stop_on_stdin_close: bool,
     },
-    /// Which rebuilt RPF entries the game read, including request counts, overlapping and unique source
-    /// bytes, source-worker timing where logged, and which entries mods changed
+    /// Which RPF entries the game read, from loader logs, DirectStorage or a system-wide Linux VFS trace;
+    /// recursively maps byte ranges into nested archives and reports per-entry access statistics
     Reads {
         /// The game folder
         game: PathBuf,
