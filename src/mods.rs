@@ -1231,7 +1231,10 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_r
             }
             continue;
         }
-        let a = Archive::open(&ctx.exe, &p)?;
+        let mut a = Archive::open(&ctx.exe, &p)?;
+        // Keep entry labels rooted at the same game-relative archive path used by JSON
+        // summaries; nested() then appends each child RPF without losing parent folders.
+        a.label = rel.clone();
         let orig = Archive::open(&ctx.exe, &game.join(&rel)).ok();
         let mut out = Vec::new();
         walk_reads(ctx, &a, orig.as_ref(), &ranges, &mut out)?;
