@@ -1942,8 +1942,11 @@ records. Each leaf record contains the top-level `archive`, the parser-provided 
 nested archive entry on the route to the leaf), and its `entry_path` within the deepest container, as well
 as request counts, overlapping bytes, unique coverage and source-specific timing fields. The container chain
 comes from RPF entry metadata, not filename suffixes, so unnamed/hash-named nested archives remain
-unambiguous. This is intended for local, task-scoped analysis and selection; keep those records off public
-CI artifacts. For a rebuilt texture store, it says which textures mods added or replaced were read, at which
+unambiguous. Each archive summary also reports the unique requested, leaf-mapped and unclassified byte
+counts, plus the unclassified offset intervals. Unclassified bytes may be archive headers, TOCs, padding or
+other data not attributed to a leaf entry; they are intentionally not guessed into an entry. A downstream
+minimal-bundle planner must preserve the original RPF whenever any observed bytes remain unclassified.
+This is intended for local, task-scoped analysis and selection; keep those records off public CI artifacts. For a rebuilt texture store, it says which textures mods added or replaced were read, at which
 bytes, by name when a mod's file names them:
 
 ```
