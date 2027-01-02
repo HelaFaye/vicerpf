@@ -630,15 +630,15 @@ enum ModCmd {
         #[arg(long, hide = true)]
         stop_on_stdin_close: bool,
     },
-    /// Which entries of the rebuilt archives the game read in its last run (from the mod loader's log),
-    /// and which of those mods changed: whether a mod was used
+    /// Which rebuilt RPF entries the game read, including request counts, overlapping and unique source
+    /// bytes, source-worker timing where logged, and which entries mods changed
     Reads {
         /// The game folder
         game: PathBuf,
         #[arg(long)]
         mods: Option<PathBuf>,
-        /// VIctory's DirectStorage request log (`VICTORY_DSTORAGE_LOG`) as well: the textures of rebuilt
-        /// stores the game read, and whether it read the bytes mods changed
+        /// VIctory's DirectStorage request log (`VICTORY_DSTORAGE_LOG`): source byte ranges and request
+        /// timing, mapped recursively to RPF entries; physical device latency is not inferred
         #[arg(long)]
         dstorage: Option<PathBuf>,
         /// List every entry of the rebuilt archives the game read, not only the changed ones
