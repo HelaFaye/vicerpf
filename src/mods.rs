@@ -1303,7 +1303,7 @@ mod tests {
         let log = std::env::temp_dir().join(format!("vicerpf-ds-time-{}.log", std::process::id()));
         std::fs::write(
             &log,
-            "F\\t19f\\tG:\\data.rpf\\nR\\t16\\t3\\t19f\\t4096\\t512\\t768\\t1\\t8\\t4\\t2\\t1700000000123\\t0\\n",
+            "F\t19f\tG:\\data.rpf\nR\t16\t3\t19f\t4096\t512\t768\t1\t8\t4\t2\t1700000000123\t0\n",
         ).unwrap();
         let r = dstorage_reads(&log).unwrap();
         assert_eq!(r.len(), 1);
@@ -1335,7 +1335,7 @@ mod tests {
         let log = std::env::temp_dir().join(format!("vicerpf-ds-overflow-{}.log", std::process::id()));
         std::fs::write(
             &log,
-            "F\\t19f\\tG:\\data.rpf\\nR\\t16\\t3\\t19f\\t18446744073709551615\\t2\\t2\\t1\\t8\\t4\\t2\\t1700000000123\\t0\\n",
+            "F\t19f\tG:\\data.rpf\nR\t16\t3\t19f\t18446744073709551615\t2\t2\t1\t8\t4\t2\t1700000000123\t0\n",
         ).unwrap();
         assert!(dstorage_reads(&log).is_err());
         let _ = std::fs::remove_file(log);
