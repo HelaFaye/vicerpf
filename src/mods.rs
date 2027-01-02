@@ -1237,7 +1237,7 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_r
         a.label = rel.clone();
         let orig = Archive::open(&ctx.exe, &game.join(&rel)).ok();
         let mut out = Vec::new();
-        walk_reads(ctx, &a, orig.as_ref(), &ranges, &mut out)?;
+        walk_reads(ctx, &a, orig.as_ref(), &ranges, &[], &mut out)?;
         let changed = out.iter().filter(|entry| entry.changed).count();
         let source = if dstorage.is_some() {
             "directstorage"
@@ -1261,6 +1261,8 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_r
                     "archive": rel,
                     "source": source,
                     "entry": entry.name,
+                    "container_chain": entry.container_chain,
+                    "entry_path": entry.entry_path,
                     "changed": entry.changed,
                     "request_count": entry.request_count,
                     "overlapping_bytes": entry.source_bytes,
@@ -1321,6 +1323,8 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_r
 #[derive(Debug)]
 struct EntryRead {
     name: String,
+    container_chain: Vec<String>,
+    entry_path: String,
     changed: bool,
     request_count: usize,
     source_bytes: u64,
@@ -1347,7 +1351,7 @@ fn percentile(values: &[u64], percentile: u64) -> Option<u64> {
     sorted.get((rank - 1) as usize).copied()
 }
 
-fn entry_read(name: String, changed: bool, start: u64, end: u64, ranges: &[ReadRange]) -> Result<EntryRead> {
+fn entry_read(name: String, container_chain: Vec<String>, entry_path: String, changed: bool, start: u64, end: u64, ranges: &[ReadRange]) -> Result<EntryRead> {
     let mut intersections = Vec::new();
     let mut source_bytes = 0_u64;
     let mut elapsed = Vec::new();
@@ -1395,6 +1399,8 @@ fn entry_read(name: String, changed: bool, start: u64, end: u64, ranges: &[ReadR
     vfs_completion.sort_unstable();
     Ok(EntryRead {
         name,
+        container_chain,
+        entry_path,
         changed,
         request_count: intersections.len(),
         source_bytes,
@@ -1412,7 +1418,7 @@ fn entry_read(name: String, changed: bool, start: u64, end: u64, ranges: &[ReadR
     })
 }
 
-fn walk_reads(ctx: &Ctx, a: &vicerpf_core::rpf::Archive, orig: Option<&vicerpf_core::rpf::Archive>, ranges: &[ReadRange], out: &mut Vec<EntryRead>) -> Result<()> {
+fn walk_reads(ctx: &Ctx, a: &vicerpf_core::rpf::Archive, orig: Option<&vicerpf_core::rpf::Archive>, ranges: &[ReadRange], container_chain: &[String], out: &mut Vec<EntryRead>) -> Result<()> {
     for e in &a.entries {
         let (s, t) = (a.base + e.offset, a.base + e.offset + e.stored);
         if !ranges.iter().any(|range| range.start < t && range.end > s) {
@@ -1420,9 +1426,12 @@ fn walk_reads(ctx: &Ctx, a: &vicerpf_core::rpf::Archive, orig: Option<&vicerpf_c
         }
         let o = orig.and_then(|o| o.entries.iter().find(|x| x.name == e.name && x.ty == e.ty));
         if a.is_archive(e) {
-            let inner = a.nested(&ctx.exe, e, &ctx.name(e))?;
-            let inner_orig = match (orig, o) { (Some(oa), Some(oe)) => oa.nested(&ctx.exe, oe, &ctx.name(oe)).ok(), _ => None };
-            walk_reads(ctx, &inner, inner_orig.as_ref(), ranges, out)?;
+            let nested_name = ctx.name(e);
+            let inner = a.nested(&ctx.exe, e, &nested_name)?;
+            let inner_orig = match (orig, o) { (Some(oa), Some(oe)) => oa.nested(&ctx.exe, oe, &nested_name).ok(), _ => None };
+            let mut nested_chain = container_chain.to_vec();
+            nested_chain.push(nested_name);
+            walk_reads(ctx, &inner, inner_orig.as_ref(), ranges, &nested_chain, out)?;
             continue;
         }
         // an entry written in place keeps its size and digest: its stored bytes tell
@@ -1430,7 +1439,16 @@ fn walk_reads(ctx: &Ctx, a: &vicerpf_core::rpf::Archive, orig: Option<&vicerpf_c
             (Some(oa), Some(o)) => o.size != e.size || o.digest != e.digest || o.stored != e.stored || oa.read_raw(o)? != a.read_raw(e)?,
             _ => true,
         };
-        out.push(entry_read(format!("{}/{}", a.label, ctx.name(e)), changed, s, t, ranges)?);
+        let entry_path = ctx.name(e);
+        out.push(entry_read(
+            format!("{}/{}", a.label, entry_path),
+            container_chain.to_vec(),
+            entry_path,
+            changed,
+            s,
+            t,
+            ranges,
+        )?);
     }
     Ok(())
 }
