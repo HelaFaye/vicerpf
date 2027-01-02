@@ -1238,6 +1238,16 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_r
         let orig = Archive::open(&ctx.exe, &game.join(&rel)).ok();
         let mut out = Vec::new();
         walk_reads(ctx, &a, orig.as_ref(), &ranges, &[], &mut out)?;
+        let requested_intervals = merge_ranges(ranges.iter().map(|range| (range.start, range.end)));
+        let mapped_intervals = merge_ranges(out.iter().flat_map(|entry| entry.covered_ranges.iter().copied()));
+        let unmapped_intervals = subtract_ranges(&requested_intervals, &mapped_intervals)?;
+        let requested_unique_bytes = total_range_bytes(&requested_intervals)?;
+        let mapped_unique_bytes = total_range_bytes(&mapped_intervals)?;
+        let unmapped_unique_bytes = total_range_bytes(&unmapped_intervals)?;
+        ensure!(
+            mapped_unique_bytes.checked_add(unmapped_unique_bytes) == Some(requested_unique_bytes),
+            "RPF read coverage accounting does not reconcile for {rel}"
+        );
         let changed = out.iter().filter(|entry| entry.changed).count();
         let source = if dstorage.is_some() {
             "directstorage"
@@ -1253,7 +1263,14 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_r
                 "source": source,
                 "request_count": ranges.len(),
                 "entries_read": out.len(),
-                "changed_entries_read": changed
+                "changed_entries_read": changed,
+                "requested_unique_bytes": requested_unique_bytes,
+                "mapped_unique_bytes": mapped_unique_bytes,
+                "unmapped_unique_bytes": unmapped_unique_bytes,
+                "unmapped_intervals": unmapped_intervals.iter().map(|(start, end)| json!({
+                    "offset": start,
+                    "size": end - start
+                })).collect::<Vec<_>>()
             }));
             for entry in out.iter().filter(|entry| entry.changed || all) {
                 println!("{}", json!({
@@ -1284,7 +1301,10 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_r
                 }));
             }
         } else {
-            println!("{rel}: {} reads, {} entries read, {changed} of them changed by mods", ranges.len(), out.len());
+            println!(
+                "{rel}: {} reads, {} entries read, {changed} changed; {mapped_unique_bytes}/{} unique bytes mapped, {unmapped_unique_bytes} unclassified",
+                ranges.len(), out.len(), requested_unique_bytes
+            );
             for entry in out.iter().filter(|entry| entry.changed || all) {
                 let timing = match (entry.source_op_p50_ms, entry.source_op_p95_ms, entry.source_op_max_ms) {
                     (Some(p50), Some(p95), Some(max)) => format!("; source-op ms p50/p95/max {p50}/{p95}/{max}"),
@@ -1339,6 +1359,7 @@ struct EntryRead {
     vfs_read_max_ns: Option<u64>,
     vfs_first_completion_ns: Option<u64>,
     vfs_last_completion_ns: Option<u64>,
+    covered_ranges: Vec<(u64, u64)>,
 }
 
 fn percentile(values: &[u64], percentile: u64) -> Option<u64> {
@@ -1379,22 +1400,8 @@ fn entry_read(name: String, container_chain: Vec<String>, entry_path: String, ch
             vfs_completion.push(ns);
         }
     }
-    intersections.sort_unstable();
-    let mut unique_bytes = 0_u64;
-    let mut merged: Option<(u64, u64)> = None;
-    for (lo, hi) in intersections.iter().copied() {
-        match merged {
-            Some((start, end)) if lo <= end => merged = Some((start, end.max(hi))),
-            Some((start, end)) => {
-                unique_bytes = unique_bytes.checked_add(end - start).context("entry unique-byte total overflows u64")?;
-                merged = Some((lo, hi));
-            }
-            None => merged = Some((lo, hi)),
-        }
-    }
-    if let Some((start, end)) = merged {
-        unique_bytes = unique_bytes.checked_add(end - start).context("entry unique-byte total overflows u64")?;
-    }
+    let covered_ranges = merge_ranges(intersections.iter().copied());
+    let unique_bytes = total_range_bytes(&covered_ranges)?;
     completion.sort_unstable();
     vfs_completion.sort_unstable();
     Ok(EntryRead {
@@ -1415,7 +1422,58 @@ fn entry_read(name: String, container_chain: Vec<String>, entry_path: String, ch
         vfs_read_max_ns: vfs_elapsed.iter().copied().max(),
         vfs_first_completion_ns: vfs_completion.first().copied(),
         vfs_last_completion_ns: vfs_completion.last().copied(),
+        covered_ranges,
     })
+}
+
+fn merge_ranges<I>(ranges: I) -> Vec<(u64, u64)>
+where
+    I: IntoIterator<Item = (u64, u64)>,
+{
+    let mut sorted: Vec<(u64, u64)> = ranges.into_iter().filter(|(start, end)| start < end).collect();
+    sorted.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::new();
+    for (start, end) in sorted {
+        match merged.last_mut() {
+            Some((_, prior_end)) if start <= *prior_end => *prior_end = (*prior_end).max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    merged
+}
+
+fn total_range_bytes(ranges: &[(u64, u64)]) -> Result<u64> {
+    ranges.iter().try_fold(0_u64, |sum, (start, end)| {
+        sum.checked_add(end - start).context("range coverage total overflows u64")
+    })
+}
+
+fn subtract_ranges(requested: &[(u64, u64)], mapped: &[(u64, u64)]) -> Result<Vec<(u64, u64)>> {
+    let mut out = Vec::new();
+    let mut mapped_index = 0;
+    for &(start, end) in requested {
+        let mut cursor = start;
+        while mapped_index < mapped.len() && mapped[mapped_index].1 <= cursor {
+            mapped_index += 1;
+        }
+        let mut index = mapped_index;
+        while index < mapped.len() && mapped[index].0 < end {
+            let (mapped_start, mapped_end) = mapped[index];
+            if mapped_start > cursor {
+                out.push((cursor, mapped_start.min(end)));
+            }
+            cursor = cursor.max(mapped_end);
+            if cursor >= end {
+                break;
+            }
+            index += 1;
+        }
+        if cursor < end {
+            out.push((cursor, end));
+        }
+        mapped_index = index;
+    }
+    Ok(out)
 }
 
 fn walk_reads(ctx: &Ctx, a: &vicerpf_core::rpf::Archive, orig: Option<&vicerpf_core::rpf::Archive>, ranges: &[ReadRange], container_chain: &[String], out: &mut Vec<EntryRead>) -> Result<()> {
@@ -1545,6 +1603,19 @@ mod tests {
         assert_eq!(reads[0].1.elapsed_ns, Some(250_000));
         assert_eq!(reads[0].1.completion_ns, Some(2_000));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn requested_ranges_are_split_into_mapped_and_unmapped_bytes() {
+        let requested = merge_ranges([(100, 200), (150, 250), (400, 450)]);
+        let mapped = merge_ranges([(120, 180), (170, 210), (430, 440)]);
+        let unmapped = subtract_ranges(&requested, &mapped).unwrap();
+        assert_eq!(requested, vec![(100, 250), (400, 450)]);
+        assert_eq!(mapped, vec![(120, 210), (430, 440)]);
+        assert_eq!(unmapped, vec![(100, 120), (210, 250), (400, 430), (440, 450)]);
+        assert_eq!(total_range_bytes(&requested).unwrap(), 200);
+        assert_eq!(total_range_bytes(&mapped).unwrap(), 100);
+        assert_eq!(total_range_bytes(&unmapped).unwrap(), 100);
     }
 
     #[test]
