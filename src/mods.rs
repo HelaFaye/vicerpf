@@ -1113,23 +1113,27 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_r
     let rpf = root.join("rpf");
     let mut by: BTreeMap<String, Vec<ReadRange>> = BTreeMap::new();
     let log = root.join("vicerpf_mods.log");
-    match std::fs::read_to_string(&log) {
-        Ok(text) => {
-            for l in text.lines() {
-                let Some(rest) = l.strip_prefix("read ") else { continue };
-                let mut it = rest.rsplitn(3, ' ');
-                let (len, off, path) = (it.next(), it.next(), it.next());
-                let parse = |s: Option<&str>, p: &str| s.and_then(|s| s.strip_prefix(p)).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x").trim_start_matches("0X"), 16).ok());
-                if let (Some(len), Some(off), Some(path)) = (parse(len, "+"), parse(off, ""), path) {
-                    let p = Path::new(path);
-                    let rel = p.strip_prefix(&rpf).unwrap_or(p).to_string_lossy().replace('\\', "/");
-                    let end = off.checked_add(len).context("mod-loader read range overflows u64")?;
-                    by.entry(rel).or_default().push(ReadRange { start: off, end, completion_ms: None, elapsed_ms: None, completion_ns: None, elapsed_ns: None });
+    // Keep sources separate: VFS mode reports system-wide kernel read calls,
+    // while the loader log is a distinct instrumentation source.
+    if vfs_read.is_none() {
+        match std::fs::read_to_string(&log) {
+            Ok(text) => {
+                for l in text.lines() {
+                    let Some(rest) = l.strip_prefix("read ") else { continue };
+                    let mut it = rest.rsplitn(3, ' ');
+                    let (len, off, path) = (it.next(), it.next(), it.next());
+                    let parse = |s: Option<&str>, p: &str| s.and_then(|s| s.strip_prefix(p)).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x").trim_start_matches("0X"), 16).ok());
+                    if let (Some(len), Some(off), Some(path)) = (parse(len, "+"), parse(off, ""), path) {
+                        let p = Path::new(path);
+                        let rel = p.strip_prefix(&rpf).unwrap_or(p).to_string_lossy().replace('\\', "/");
+                        let end = off.checked_add(len).context("mod-loader read range overflows u64")?;
+                        by.entry(rel).or_default().push(ReadRange { start: off, end, completion_ms: None, elapsed_ms: None, completion_ns: None, elapsed_ns: None });
+                    }
                 }
             }
+            Err(e) if dstorage.is_none() && vfs_read.is_none() => return Err(e).with_context(|| format!("reading {}", log.display())),
+            Err(_) => {}
         }
-        Err(e) if dstorage.is_none() && vfs_read.is_none() => return Err(e).with_context(|| format!("reading {}", log.display())),
-        Err(_) => {}
     }
     if let Some(d) = dstorage {
         for (p, range) in dstorage_reads(d)? {
@@ -1148,7 +1152,7 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_r
     }
     ensure!(
         !by.is_empty(),
-        "no reads of rebuilt archives in {}{}{} (an older loader, or the game read none)",
+        "no archive reads found in {}{}{} (an older loader, or the game read none)",
         log.display(),
         dstorage.map(|d| format!(" or {}", d.display())).unwrap_or_default(),
         vfs_read.map(|v| format!(" or {}", v.display())).unwrap_or_default()
