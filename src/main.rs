@@ -630,8 +630,8 @@ enum ModCmd {
         #[arg(long, hide = true)]
         stop_on_stdin_close: bool,
     },
-    /// Which rebuilt RPF entries the game read, including request counts, overlapping and unique source
-    /// bytes, source-worker timing where logged, and which entries mods changed
+    /// Which RPF entries the game read, from loader logs, DirectStorage or a system-wide Linux VFS trace;
+    /// recursively maps byte ranges into nested archives and reports per-entry access statistics
     Reads {
         /// The game folder
         game: PathBuf,
@@ -639,8 +639,12 @@ enum ModCmd {
         mods: Option<PathBuf>,
         /// VIctory's DirectStorage request log (`VICTORY_DSTORAGE_LOG`): source byte ranges and request
         /// timing, mapped recursively to RPF entries; physical device latency is not inferred
-        #[arg(long)]
+        #[arg(long, conflicts_with = "vfs_read")]
         dstorage: Option<PathBuf>,
+        /// Optional bpftrace trace-vfs-reads.bt output: ordinary Linux VFS read paths and offsets,
+        /// mapped only when the resolved file is inside the game folder; separate from DirectStorage
+        #[arg(long, conflicts_with = "dstorage")]
+        vfs_read: Option<PathBuf>,
         /// List every entry of the rebuilt archives the game read, not only the changed ones
         #[arg(long)]
         all: bool,
@@ -1242,7 +1246,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Mod { cmd: ModCmd::Order { game, name, position, mods } } => mods::order(&ctx, &game, &mods_root(&mods)?, &name, position),
         Cmd::Mod { cmd: ModCmd::Redeploy { game, mods } } => mods::redeploy(&ctx, &game, &mods_root(&mods)?),
         Cmd::Mod { cmd: ModCmd::Check { game, src, mods } } => modpack::check(&ctx, &game, &src, mods.as_deref()),
-        Cmd::Mod { cmd: ModCmd::Reads { game, mods, dstorage, all } } => mods::reads(&ctx, &game, &mods_root(&mods)?, dstorage.as_deref(), all),
+        Cmd::Mod { cmd: ModCmd::Reads { game, mods, dstorage, vfs_read, all } } => mods::reads(&ctx, &game, &mods_root(&mods)?, dstorage.as_deref(), vfs_read.as_deref(), all),
         Cmd::Mod { cmd: ModCmd::Live { game, src, out, stop_on_stdin_close } } => live::live(&ctx, &game, &src, out.as_deref(), stop_on_stdin_close),
         Cmd::Gui { dir, work, mods, browser, serve } => gui::run(&ctx, &dir, &exe_path, names_path, work, mods_root(&mods)?, if serve { gui::Open::No } else if browser { gui::Open::Browser } else { gui::Open::Window }),
         Cmd::Mod { cmd: ModCmd::Init { .. } | ModCmd::List { .. } | ModCmd::Loader { .. } | ModCmd::Zip { .. } } | Cmd::Hash { .. } | Cmd::Whatis { .. } | Cmd::Names { cmd: NamesCmd::Export { .. } } => unreachable!(),
