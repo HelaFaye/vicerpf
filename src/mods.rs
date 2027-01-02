@@ -1428,7 +1428,7 @@ mod tests {
         std::fs::write(
             &log,
             format!(
-                "schema\\tvictory-vfs-read-trace\\t1\\nrecord\\tmono_ns\\ttgid\\ttid\\tcomm\\tpath\\toffset\\trequested\\treturned\\telapsed_ns\\nR\\t2000\\t9\\t9\\twine\\t{}\\t4096\\t1024\\t512\\t250000\\nR\\t3000\\t10\\t10\\tother\\t{}\\t0\\t512\\t512\\t100000\\n",
+                "schema\tvictory-vfs-read-trace\t1\nrecord\tmono_ns\ttgid\ttid\tcomm\tpath\toffset\trequested\treturned\telapsed_ns\nR\t2000\t9\t9\twine\t{}\t4096\t1024\t512\t250000\nR\t3000\t10\t10\tother\t{}\t0\t512\t512\t100000\n",
                 game.join("data.rpf").display(),
                 outside.join("other.rpf").display(),
             ),
