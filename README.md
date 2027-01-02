@@ -63,6 +63,7 @@ vicerpf names build H:\GTA6\GTA6.Xbox.v1.0.2.1     # once: collect names from yo
 vicerpf names stats H:\GTA6\GTA6.Xbox.v1.0.2.1     # how many entries of each archive have a name
 vicerpf names stats H:\GTA6\GTA6.Xbox.v1.0.2.1 --unnamed   # archives and entry types by unnamed entries
 
+vicerpf profile inspect access.json           # validate and summarize a DirectStorage access profile
 vicerpf info  common.rpf
 vicerpf ls    levels.rpf -r -l              # -r: inside nested archives, -l: sizes and storage
 vicerpf cat   common.rpf/data/version.txt

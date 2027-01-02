@@ -36,6 +36,7 @@ mod natives;
 mod navmesh;
 mod package;
 mod patch;
+mod profile;
 mod psin;
 mod pso;
 mod rbf;
@@ -158,7 +159,18 @@ enum LangCmd {
 }
 
 #[derive(Subcommand)]
+enum ProfileCmd {
+    /// Validate and summarize a DirectStorage access-profile sidecar without opening an archive
+    Inspect { profile: PathBuf },
+}
+
+#[derive(Subcommand)]
 enum Cmd {
+    /// Inspect a versioned DirectStorage access-profile sidecar (read-only)
+    Profile {
+        #[command(subcommand)]
+        cmd: ProfileCmd,
+    },
     /// Header and table-of-contents summary of an archive
     Info { path: String },
     /// List the entries of an archive
@@ -946,6 +958,10 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    // Profile inspection is independent of a game installation, executable keys and the name list.
+    if let Cmd::Profile { cmd: ProfileCmd::Inspect { profile } } = &cli.cmd {
+        return profile::inspect(profile, cli.json);
+    }
     if let Some(l) = cli.layer {
         mods::set_layer(l);
     }
@@ -1079,7 +1095,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Mod { cmd: ModCmd::Pack { game, .. } | ModCmd::Install { game, .. } | ModCmd::Uninstall { game, .. } | ModCmd::Order { game, .. } | ModCmd::Redeploy { game, .. } | ModCmd::Check { game, .. } | ModCmd::Reads { game, .. } | ModCmd::Live { game, .. } } => game.clone(),
         Cmd::Lang { cmd: LangCmd::Export { game, .. } | LangCmd::Import { game, .. } } => game.clone(),
         Cmd::Mod { cmd: ModCmd::Init { .. } | ModCmd::List { .. } | ModCmd::Loader { .. } | ModCmd::Zip { .. } } | Cmd::Hash { .. } | Cmd::Whatis { .. } | Cmd::Names { cmd: NamesCmd::Export { .. } } => unreachable!(),
-        Cmd::Update { .. } | Cmd::Fit { .. } | Cmd::Texture { .. } => unreachable!("handled before the game is looked for"),
+        Cmd::Profile { .. } | Cmd::Update { .. } | Cmd::Fit { .. } | Cmd::Texture { .. } => unreachable!("handled before the game is looked for"),
         Cmd::Grep { path, .. } | Cmd::Diff { old: path, .. } | Cmd::Tui { path, .. } => path.clone(),
         Cmd::Verify { path, .. } => if Path::new(path).is_dir() { PathBuf::from(path) } else { split(path)?.0 },
         Cmd::Replace { path, .. } | Cmd::Delete { path, .. } | Cmd::Rename { path, .. } | Cmd::Add { archive: path, .. } | Cmd::Repack { archive: path, .. } => split(path)?.0,
@@ -1207,7 +1223,7 @@ fn run(cli: Cli) -> Result<()> {
             "interiors" => catalog::interiors(&ctx, &exe_path, &dir, glb.as_deref()),
             k => bail!("no catalog of {k}: vicerpf lists weapons, items, peds, props and interiors, exports them with export, and writes one's model with glb"),
         },
-        Cmd::Update { .. } | Cmd::Fit { .. } | Cmd::Texture { .. } => unreachable!("handled before the game is looked for"),
+        Cmd::Profile { .. } | Cmd::Update { .. } | Cmd::Fit { .. } | Cmd::Texture { .. } => unreachable!("handled before the game is looked for"),
         Cmd::Map { what, dir, out } => match what.as_str() {
             "build" => map::build(&ctx, &exe_path, &dir, out.as_deref()),
             "export" => {
