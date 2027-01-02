@@ -266,12 +266,18 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Run synthetic Linux procfs capture and summary tests
+      - name: Run synthetic Linux host telemetry tests
         working-directory: belobug
-        run: python -m unittest discover -s scripts/linux -p 'test-*.py' -v
-      - name: Compile Linux capture and summary scripts
+        run: python scripts/linux/test-host-telemetry.py
+      - name: Run synthetic RPF candidate planner tests
         working-directory: belobug
-        run: python -m py_compile scripts/linux/capture-host-telemetry.py scripts/linux/summarize-host-telemetry.py scripts/linux/plan-rpf-bundle.py
+        run: python scripts/linux/test-plan-rpf-bundle.py
+      - name: Run synthetic minimal RPF builder tests
+        working-directory: belobug
+        run: python scripts/linux/test-build-minimal-rpf-bundle.py
+      - name: Compile Linux capture, summary and RPF tooling scripts
+        working-directory: belobug
+        run: python -m py_compile scripts/linux/capture-host-telemetry.py scripts/linux/summarize-host-telemetry.py scripts/linux/plan-rpf-bundle.py scripts/linux/build-minimal-rpf-bundle.py
 
   bundle-tooling:
     # Publisher scripts are required only for an explicit private-bundle validation.
