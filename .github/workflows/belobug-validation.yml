@@ -247,6 +247,32 @@ jobs:
           VICTORY_WARP: "1"
         run: cargo test --locked -p victory-gpu --features diagnostics --test replay a_frame_is_recorded_and_replayed -- --exact --test-threads=1 --nocapture
 
+  linux-host-telemetry:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    name: Linux telemetry and RPF candidate planner tests (synthetic)
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the exact private Belobug commit
+        uses: actions/checkout@v4
+        with:
+          repository: HelaFaye/Belobug-VIctory
+          ref: ${{ needs.preflight.outputs.source_sha }}
+          token: ${{ secrets.BELOBUG_READ_TOKEN }}
+          path: belobug
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run synthetic Linux procfs capture and summary tests
+        working-directory: belobug
+        run: python -m unittest discover -s scripts/linux -p 'test-*.py' -v
+      - name: Compile Linux capture and summary scripts
+        working-directory: belobug
+        run: python -m py_compile scripts/linux/capture-host-telemetry.py scripts/linux/summarize-host-telemetry.py scripts/linux/plan-rpf-bundle.py
+
   bundle-tooling:
     # Publisher scripts are required only for an explicit private-bundle validation.
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.bundle_tag != '' }}
