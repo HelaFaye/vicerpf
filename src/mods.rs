@@ -1145,7 +1145,7 @@ pub fn reads(ctx: &Ctx, game: &Path, root: &Path, dstorage: Option<&Path>, vfs_r
     }
     if let Some(v) = vfs_read {
         for (rel, range) in vfs_read_ranges(v, game)? {
-            if rpf.join(&rel).is_file() {
+            if rel.to_ascii_lowercase().ends_with(".rpf") && rpf.join(&rel).is_file() {
                 by.entry(rel).or_default().push(range);
             }
         }
